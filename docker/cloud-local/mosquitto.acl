@@ -1,0 +1,11 @@
+# Cloud broker ACL (the IoT policy stand-in). Usernames are certificate CNs.
+
+# Edge device: the cloud connector publishes what it forwards from the SIL broker.
+user taktflow-sil-001
+topic write vehicle/#
+topic write taktflow/#
+
+# Ingest: Telegraf reads everything the device publishes.
+user telegraf
+topic read vehicle/#
+topic read taktflow/#

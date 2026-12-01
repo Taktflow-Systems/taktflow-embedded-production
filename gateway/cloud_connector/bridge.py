@@ -18,12 +18,21 @@ from cloud_connector.buffer import MessageBuffer
 
 logger = logging.getLogger(__name__)
 
-# Topics forwarded to cloud (budget-safe: ~520K msgs/month within free tier)
-FORWARDED_TOPICS: list[str] = [
+# Default topics forwarded to cloud (budget-safe: ~520K msgs/month within free tier)
+DEFAULT_FORWARDED_TOPICS: list[str] = [
     "vehicle/telemetry",   # aggregated, 1 msg per 5s
     "vehicle/dtc/new",     # on-event only
     "vehicle/alerts",      # on-event only (ML anomaly alerts)
 ]
+
+
+def parse_forward_topics(raw: str | None) -> list[str]:
+    """Comma-separated topic filters from CLOUD_FORWARD_TOPICS; empty keeps the defaults."""
+    topics = [t.strip() for t in (raw or "").split(",") if t.strip()]
+    return topics or list(DEFAULT_FORWARDED_TOPICS)
+
+
+FORWARDED_TOPICS: list[str] = parse_forward_topics(os.getenv("CLOUD_FORWARD_TOPICS"))
 
 # Configuration from environment
 MQTT_HOST = os.getenv("MQTT_HOST", "localhost")

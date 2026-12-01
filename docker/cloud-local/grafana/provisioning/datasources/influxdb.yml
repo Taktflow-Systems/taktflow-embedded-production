@@ -1,0 +1,16 @@
+apiVersion: 1
+datasources:
+  - name: InfluxDB
+    uid: taktflow-influx
+    type: influxdb
+    access: proxy
+    url: http://influxdb:8086
+    isDefault: true
+    editable: false
+    jsonData:
+      version: Flux
+      organization: taktflow
+      defaultBucket: vehicle
+      timeInterval: 1s
+    secureJsonData:
+      token: $INFLUX_TOKEN
