@@ -453,7 +453,7 @@
   },
   {
    "type": "stat",
-   "title": "Telegraf written",
+   "title": "Points written/s",
    "description": "",
    "datasource": {
     "type": "influxdb",
@@ -871,7 +871,7 @@
       "type": "influxdb",
       "uid": "taktflow-influx"
      },
-     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement != \"can_frame\") |> group(columns: [\"_measurement\"]) |> aggregateWindow(every: 1m, fn: count, createEmpty: false)"
+     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement != \"can_frame\") |> aggregateWindow(every: 1m, fn: count, createEmpty: false) |> group(columns: [\"_measurement\", \"_time\"]) |> sum() |> group(columns: [\"_measurement\"]) |> sort(columns: [\"_time\"])"
     }
    ],
    "fieldConfig": {

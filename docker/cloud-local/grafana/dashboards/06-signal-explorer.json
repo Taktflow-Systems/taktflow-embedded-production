@@ -318,6 +318,19 @@
     },
     "sortBy": []
    },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "indexByName": {
+       "message": 0,
+       "signal": 1,
+       "value": 2,
+       "updated": 3
+      }
+     }
+    }
+   ],
    "id": 2,
    "gridPos": {
     "x": 0,
@@ -409,6 +422,18 @@
     },
     "sortBy": []
    },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "indexByName": {
+       "time": 0,
+       "message": 1,
+       "payload": 2
+      }
+     }
+    }
+   ],
    "id": 3,
    "gridPos": {
     "x": 12,
