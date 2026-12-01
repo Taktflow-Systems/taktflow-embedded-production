@@ -72,3 +72,49 @@ def test_filter_matching_helper():
     assert _covered("taktflow/cloud/status", "taktflow/cloud/status")
     assert _covered("taktflow/can/Motor_Status/x", "taktflow/can/Motor_Status/#")
     assert not _covered("vehicle/alerts", "vehicle/telemetry")
+
+
+DASHBOARDS = sorted((REPO / "docker" / "cloud-local" / "grafana" / "dashboards").glob("*.json"))
+DATASOURCE = REPO / "docker" / "cloud-local" / "grafana" / "provisioning" / "datasources" / "influxdb.yml"
+ALERTS = REPO / "docker" / "cloud-local" / "grafana" / "provisioning" / "alerting" / "taktflow-alerts.yaml"
+DBC = REPO / "gateway" / "taktflow_vehicle.dbc"
+
+
+def _dashboard(path):
+    import json
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_dashboards_exist_with_unique_uids():
+    uids = [_dashboard(p)["uid"] for p in DASHBOARDS]
+    assert len(uids) >= 8 and len(uids) == len(set(uids))
+
+
+@pytest.mark.parametrize("path", DASHBOARDS, ids=lambda p: p.name)
+def test_dashboard_uses_only_the_provisioned_datasource(path):
+    ds_uid = re.search(r"uid:\s*(\S+)", DATASOURCE.read_text(encoding="utf-8")).group(1)
+    text = path.read_text(encoding="utf-8")
+    for uid in set(re.findall(r'"type": "influxdb",\s*"uid": "([^"]+)"', text)):
+        assert uid == ds_uid
+
+
+@pytest.mark.parametrize("path", DASHBOARDS, ids=lambda p: p.name)
+def test_dashboard_signals_exist_in_the_dbc(path):
+    dbc = set(re.findall(r"^\s*SG_ (\w+)", DBC.read_text(encoding="utf-8"), re.M))
+    used = set(re.findall(r'r\.signal == \\"(\w+)\\"', path.read_text(encoding="utf-8")))
+    assert used <= dbc, sorted(used - dbc)
+
+
+def test_alert_rules_reference_the_datasource():
+    import json
+    text = ALERTS.read_text(encoding="utf-8")
+    rules = json.loads(text[text.index("{"):])["groups"][0]["rules"]
+    assert len(rules) >= 5
+    for r in rules:
+        assert r["data"][0]["datasourceUid"] == "taktflow-influx"
+        assert r["condition"] in {d["refId"] for d in r["data"]}
+
+
+def test_home_dashboard_file_exists():
+    home = re.search(r"GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/etc/grafana/dashboards/(\S+)", COMPOSE.read_text(encoding="utf-8")).group(1)
+    assert (REPO / "docker" / "cloud-local" / "grafana" / "dashboards" / home).is_file()
