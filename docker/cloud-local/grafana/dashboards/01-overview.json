@@ -1565,7 +1565,7 @@
        },
        {
         "id": "unit",
-        "value": "dateTimeAsLocal"
+        "value": "dateTimeAsIso"
        }
       ]
      },
@@ -1581,7 +1581,7 @@
        },
        {
         "id": "unit",
-        "value": "dateTimeAsLocal"
+        "value": "dateTimeAsIso"
        }
       ]
      },
@@ -1711,7 +1711,7 @@
        },
        {
         "id": "unit",
-        "value": "dateTimeAsLocal"
+        "value": "dateTimeAsIso"
        }
       ]
      },
@@ -1885,6 +1885,22 @@
     },
     "sortBy": []
    },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "indexByName": {
+       "_time": 0,
+       "run_id": 1,
+       "pass_rate": 2,
+       "passed": 3,
+       "failed": 4,
+       "total": 5,
+       "duration_sec": 6
+      }
+     }
+    }
+   ],
    "id": 18,
    "gridPos": {
     "x": 12,

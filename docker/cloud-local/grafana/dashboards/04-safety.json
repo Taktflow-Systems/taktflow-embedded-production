@@ -1352,7 +1352,7 @@
        },
        {
         "id": "unit",
-        "value": "dateTimeAsLocal"
+        "value": "dateTimeAsIso"
        }
       ]
      },
@@ -1368,7 +1368,7 @@
        },
        {
         "id": "unit",
-        "value": "dateTimeAsLocal"
+        "value": "dateTimeAsIso"
        }
       ]
      },
@@ -1498,7 +1498,7 @@
        },
        {
         "id": "unit",
-        "value": "dateTimeAsLocal"
+        "value": "dateTimeAsIso"
        }
       ]
      }
