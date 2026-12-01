@@ -61,7 +61,7 @@ services:
       - ./cloud-local/mosquitto.acl:/mosquitto/config/acl:ro
       - ${CLOUD_STATE_DIR}/certs/broker:/mosquitto/certs:ro
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 8883"]
+      test: ["CMD-SHELL", "pidof mosquitto"]
       interval: 30s
       timeout: 5s
       retries: 3
