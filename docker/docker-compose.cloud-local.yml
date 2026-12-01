@@ -166,6 +166,7 @@ services:
       - GF_DASHBOARDS_MIN_REFRESH_INTERVAL=1s
       - GF_USERS_DEFAULT_THEME=dark
       - GF_NEWS_NEWS_FEED_ENABLED=false
+      - GF_LIVE_ALLOWED_ORIGINS=*
       - GF_INSTALL_PLUGINS=${GRAFANA_PLUGINS:-volkovlabs-form-panel}
     volumes:
       - ./cloud-local/grafana/provisioning:/etc/grafana/provisioning:ro

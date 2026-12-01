@@ -810,16 +810,8 @@
       }
      ],
      "color": {
-      "mode": "thresholds"
-     },
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "text",
-        "value": null
-       }
-      ]
+      "mode": "fixed",
+      "fixedColor": "text"
      },
      "custom": {
       "fillOpacity": 85,
@@ -1172,26 +1164,14 @@
       "axisPlacement": "auto",
       "pointSize": 4,
       "thresholdsStyle": {
-       "mode": "line+area"
-      }
+       "mode": "off"
+      },
+      "axisSoftMin": 10
      },
      "color": {
       "mode": "palette-classic"
      },
-     "decimals": 2,
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "red",
-        "value": null
-       },
-       {
-        "color": "transparent",
-        "value": 10.5
-       }
-      ]
-     }
+     "decimals": 2
     },
     "overrides": [
      {

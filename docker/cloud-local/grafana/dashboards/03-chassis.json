@@ -1263,16 +1263,8 @@
       }
      ],
      "color": {
-      "mode": "thresholds"
-     },
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "text",
-        "value": null
-       }
-      ]
+      "mode": "fixed",
+      "fixedColor": "text"
      },
      "custom": {
       "fillOpacity": 85,
@@ -1406,16 +1398,8 @@
       }
      ],
      "color": {
-      "mode": "thresholds"
-     },
-     "thresholds": {
-      "mode": "absolute",
-      "steps": [
-       {
-        "color": "text",
-        "value": null
-       }
-      ]
+      "mode": "fixed",
+      "fixedColor": "text"
      },
      "custom": {
       "fillOpacity": 85,
