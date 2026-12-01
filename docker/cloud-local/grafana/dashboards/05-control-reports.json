@@ -1,0 +1,1684 @@
+{
+ "uid": "taktflow-control",
+ "title": "Taktflow SIL · Control and test reports",
+ "description": "Drive the live SIL (fault scenarios, reset, ISO 26262 E2E test suite) and report results.",
+ "tags": [
+  "taktflow",
+  "control",
+  "reports"
+ ],
+ "timezone": "browser",
+ "editable": false,
+ "graphTooltip": 1,
+ "refresh": "5s",
+ "schemaVersion": 39,
+ "fiscalYearStartMonth": 0,
+ "liveNow": false,
+ "time": {
+  "from": "now-30m",
+  "to": "now"
+ },
+ "timepicker": {
+  "refresh_intervals": [
+   "1s",
+   "5s",
+   "10s",
+   "30s",
+   "1m",
+   "5m"
+  ]
+ },
+ "links": [
+  {
+   "title": "Dashboards",
+   "type": "dashboards",
+   "tags": [
+    "taktflow"
+   ],
+   "asDropdown": true,
+   "includeVars": false,
+   "keepTime": true,
+   "icon": "external link"
+  },
+  {
+   "title": "Live SIL demo",
+   "type": "link",
+   "url": "https://taktflow-systems.com/embedded",
+   "targetBlank": true,
+   "icon": "external link"
+  }
+ ],
+ "annotations": {
+  "list": [
+   {
+    "builtIn": 1,
+    "datasource": {
+     "type": "grafana",
+     "uid": "-- Grafana --"
+    },
+    "enable": true,
+    "hide": true,
+    "iconColor": "rgba(0, 211, 255, 1)",
+    "name": "Annotations & Alerts",
+    "type": "dashboard"
+   },
+   {
+    "datasource": {
+     "type": "influxdb",
+     "uid": "taktflow-influx"
+    },
+    "enable": true,
+    "hide": false,
+    "iconColor": "red",
+    "name": "DTC events",
+    "target": {
+     "refId": "Anno",
+     "query": "hex = [\"0\",\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\",\"A\",\"B\",\"C\",\"D\",\"E\",\"F\"]\nh4 = (n) => hex[(n / 4096) % 16] + hex[(n / 256) % 16] + hex[(n / 16) % 16] + hex[n % 16]\ntoHex = (n) => if n < 65536 then \"0x\" + h4(n: n) else \"0x\" + hex[(n / 1048576) % 16] + hex[(n / 65536) % 16] + h4(n: n)\nfrom(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\" and r.message == \"DTC_Broadcast\") |> group(columns: [\"message\"]) |> truncateTimeColumn(unit: 100ms) |> pivot(rowKey: [\"_time\"], columnKey: [\"signal\"], valueColumn: \"_value\") |> filter(fn: (r) => exists r.DTC_Broadcast_Number and r.DTC_Broadcast_Number > 0.0) |> map(fn: (r) => ({_time: r._time, dtc: toHex(n: int(v: r.DTC_Broadcast_Number)), ecu_source: int(v: r.DTC_Broadcast_ECU_Source), status: int(v: r.DTC_Broadcast_Status), occurrence: int(v: r.DTC_Broadcast_OccurrenceCount)})) |> filter(fn: (r) => exists r.occurrence) |> group(columns: [\"dtc\"]) |> first(column: \"_time\") |> group() |> map(fn: (r) => ({_time: r._time, text: \"DTC \" + r.dtc + \" first seen (ECU source \" + string(v: r.ecu_source) + \")\"}))"
+    },
+    "mappings": {
+     "text": {
+      "source": "field",
+      "value": "text"
+     }
+    }
+   },
+   {
+    "datasource": {
+     "type": "influxdb",
+     "uid": "taktflow-influx"
+    },
+    "enable": true,
+    "hide": false,
+    "iconColor": "blue",
+    "name": "E2E test runs",
+    "target": {
+     "refId": "Anno2",
+     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"test_run\") |> pivot(rowKey: [\"_time\", \"run_id\"], columnKey: [\"_field\"], valueColumn: \"_value\") |> group() |> map(fn: (r) => ({_time: r._time, text: \"E2E run \" + r.run_id + \": \" + string(v: int(v: r.passed)) + \"/\" + string(v: int(v: r.total)) + \" passed\"}))"
+    },
+    "mappings": {
+     "text": {
+      "source": "field",
+      "value": "text"
+     }
+    }
+   }
+  ]
+ },
+ "templating": {
+  "list": []
+ },
+ "panels": [
+  {
+   "type": "text",
+   "title": "",
+   "transparent": true,
+   "options": {
+    "mode": "markdown",
+    "content": "**Control** goes through the gateway on this host to the public SIL control API (same endpoints as [taktflow-systems.com/embedded](https://taktflow-systems.com/embedded)), with client id `grafana-cloud`. *Take control* holds the SIL lock for 15 min so website visitors cannot interfere; release it when done. Limits on the SIL: 30 control calls/min, 3 suite runs per 10 min. **Reports** come from the SIL test runner (taktflow/test/*) and are kept 30 days.",
+    "code": {
+     "language": "plaintext",
+     "showLineNumbers": false
+    }
+   },
+   "id": 1,
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 3
+   }
+  },
+  {
+   "type": "volkovlabs-form-panel",
+   "title": "Scenario control",
+   "description": "POST /api/fault/* on the SIL through /sil-api/ on this host.",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [],
+   "options": {
+    "sync": false,
+    "updateEnabled": "disabled",
+    "elementValueChanged": "",
+    "initial": {
+     "method": "-",
+     "code": "",
+     "contentType": "application/json",
+     "getPayload": "return {}",
+     "highlight": false,
+     "highlightColor": "red"
+    },
+    "update": {
+     "method": "-",
+     "code": "",
+     "contentType": "application/json",
+     "payloadMode": "all",
+     "confirm": false,
+     "getPayload": "return {}"
+    },
+    "resetAction": {
+     "mode": "initial",
+     "code": "",
+     "confirm": false,
+     "getPayload": "return {}"
+    },
+    "buttonGroup": {
+     "orientation": "left",
+     "size": "md"
+    },
+    "submit": {
+     "variant": "hidden",
+     "text": "",
+     "icon": "cloud-upload",
+     "foregroundColor": "",
+     "backgroundColor": ""
+    },
+    "reset": {
+     "variant": "hidden",
+     "text": "",
+     "icon": "process",
+     "foregroundColor": "",
+     "backgroundColor": ""
+    },
+    "saveDefault": {
+     "variant": "hidden",
+     "text": "",
+     "icon": "save"
+    },
+    "layout": {
+     "variant": "single",
+     "orientation": "vertical",
+     "padding": 10,
+     "sections": []
+    },
+    "confirmModal": {
+     "title": "Confirm",
+     "body": "",
+     "columns": {
+      "include": [],
+      "name": "",
+      "oldValue": "",
+      "newValue": ""
+     },
+     "confirm": "Confirm",
+     "cancel": "Cancel",
+     "elementDisplayMode": "modified"
+    },
+    "elements": [
+     {
+      "uid": "scenario",
+      "id": "scenario",
+      "title": "Fault scenario",
+      "type": "select",
+      "labelWidth": 16,
+      "width": null,
+      "tooltip": "Scenarios with a safety goal map to the HARA.",
+      "section": "",
+      "unit": "",
+      "hidden": false,
+      "value": "normal_drive",
+      "optionsSource": "Custom",
+      "allowCustomValue": false,
+      "options": [
+       {
+        "value": "normal_drive",
+        "label": "Normal drive (pedal 50 %)"
+       },
+       {
+        "value": "overcurrent",
+        "label": "Overcurrent (SG-001, ASIL D)"
+       },
+       {
+        "value": "steer_fault",
+        "label": "Steering fault (SG-003, ASIL D)"
+       },
+       {
+        "value": "brake_fault",
+        "label": "Brake fault (SG-004, ASIL D)"
+       },
+       {
+        "value": "battery_low",
+        "label": "Battery drain (SG-006, ASIL A)"
+       },
+       {
+        "value": "estop",
+        "label": "E-stop (SG-008, ASIL C)"
+       },
+       {
+        "value": "motor_reversal",
+        "label": "Motor reversal (SG-010, ASIL C)"
+       },
+       {
+        "value": "unintended_braking",
+        "label": "Unintended braking (SG-005, ASIL A)"
+       },
+       {
+        "value": "torque_loss",
+        "label": "Torque loss (SG-002, ASIL B)"
+       },
+       {
+        "value": "runaway_accel",
+        "label": "Runaway acceleration (SG-011, ASIL C)"
+       },
+       {
+        "value": "creep_from_stop",
+        "label": "Creep from stop (SG-012, ASIL D)"
+       },
+       {
+        "value": "babbling_node",
+        "label": "Babbling node (SG-013, ASIL B)"
+       },
+       {
+        "value": "motor_overtemp",
+        "label": "Motor over-temperature"
+       },
+       {
+        "value": "heartbeat_loss",
+        "label": "Heartbeat loss"
+       },
+       {
+        "value": "sc_relay_kill",
+        "label": "SC kill relay"
+       },
+       {
+        "value": "can_loss",
+        "label": "CAN loss"
+       }
+      ]
+     },
+     {
+      "uid": "take",
+      "id": "take",
+      "title": "",
+      "type": "button",
+      "labelWidth": null,
+      "width": null,
+      "tooltip": "",
+      "section": "",
+      "unit": "",
+      "hidden": false,
+      "customCode": "const call = (path, body) => fetch('/sil-api/' + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})}).then((r) => r.text().then((t) => { if (r.ok) { context.grafana.notifySuccess(['SIL', path + ': ' + t.slice(0, 120)]); } else { context.grafana.notifyError(['SIL ' + r.status, path + ': ' + t.slice(0, 200)]); } context.grafana.refresh(); })).catch((e) => context.grafana.notifyError(['SIL', String(e)]));\nconst value = (id) => (context.panel.elements.find((e) => e.id === id) || {}).value;\ncall('fault/control/acquire', {client_id: 'grafana-cloud'});",
+      "size": "md",
+      "show": "form",
+      "variant": "secondary",
+      "foregroundColor": "",
+      "backgroundColor": "",
+      "buttonLabel": "Take control (15 min)",
+      "icon": "lock"
+     },
+     {
+      "uid": "inject",
+      "id": "inject",
+      "title": "",
+      "type": "button",
+      "labelWidth": null,
+      "width": null,
+      "tooltip": "",
+      "section": "",
+      "unit": "",
+      "hidden": false,
+      "customCode": "const call = (path, body) => fetch('/sil-api/' + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})}).then((r) => r.text().then((t) => { if (r.ok) { context.grafana.notifySuccess(['SIL', path + ': ' + t.slice(0, 120)]); } else { context.grafana.notifyError(['SIL ' + r.status, path + ': ' + t.slice(0, 200)]); } context.grafana.refresh(); })).catch((e) => context.grafana.notifyError(['SIL', String(e)]));\nconst value = (id) => (context.panel.elements.find((e) => e.id === id) || {}).value;\ncall('fault/scenario/' + value('scenario'));",
+      "size": "md",
+      "show": "form",
+      "variant": "primary",
+      "foregroundColor": "",
+      "backgroundColor": "",
+      "buttonLabel": "Inject scenario",
+      "icon": "bolt"
+     },
+     {
+      "uid": "reset",
+      "id": "reset",
+      "title": "",
+      "type": "button",
+      "labelWidth": null,
+      "width": null,
+      "tooltip": "",
+      "section": "",
+      "unit": "",
+      "hidden": false,
+      "customCode": "const call = (path, body) => fetch('/sil-api/' + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})}).then((r) => r.text().then((t) => { if (r.ok) { context.grafana.notifySuccess(['SIL', path + ': ' + t.slice(0, 120)]); } else { context.grafana.notifyError(['SIL ' + r.status, path + ': ' + t.slice(0, 200)]); } context.grafana.refresh(); })).catch((e) => context.grafana.notifyError(['SIL', String(e)]));\nconst value = (id) => (context.panel.elements.find((e) => e.id === id) || {}).value;\ncall('fault/reset');",
+      "size": "md",
+      "show": "form",
+      "variant": "destructive",
+      "foregroundColor": "",
+      "backgroundColor": "",
+      "buttonLabel": "Reset ECUs",
+      "icon": "sync"
+     },
+     {
+      "uid": "release",
+      "id": "release",
+      "title": "",
+      "type": "button",
+      "labelWidth": null,
+      "width": null,
+      "tooltip": "",
+      "section": "",
+      "unit": "",
+      "hidden": false,
+      "customCode": "const call = (path, body) => fetch('/sil-api/' + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})}).then((r) => r.text().then((t) => { if (r.ok) { context.grafana.notifySuccess(['SIL', path + ': ' + t.slice(0, 120)]); } else { context.grafana.notifyError(['SIL ' + r.status, path + ': ' + t.slice(0, 200)]); } context.grafana.refresh(); })).catch((e) => context.grafana.notifyError(['SIL', String(e)]));\nconst value = (id) => (context.panel.elements.find((e) => e.id === id) || {}).value;\ncall('fault/control/release', {client_id: 'grafana-cloud'});",
+      "size": "md",
+      "show": "form",
+      "variant": "secondary",
+      "foregroundColor": "",
+      "backgroundColor": "",
+      "buttonLabel": "Release control",
+      "icon": "unlock"
+     }
+    ]
+   },
+   "id": 2,
+   "gridPos": {
+    "x": 0,
+    "y": 3,
+    "w": 8,
+    "h": 11
+   }
+  },
+  {
+   "type": "volkovlabs-form-panel",
+   "title": "E2E test suite (ASPICE SWE.5)",
+   "description": "POST /api/test/run and /api/test/stop on the SIL.",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [],
+   "options": {
+    "sync": false,
+    "updateEnabled": "disabled",
+    "elementValueChanged": "",
+    "initial": {
+     "method": "-",
+     "code": "",
+     "contentType": "application/json",
+     "getPayload": "return {}",
+     "highlight": false,
+     "highlightColor": "red"
+    },
+    "update": {
+     "method": "-",
+     "code": "",
+     "contentType": "application/json",
+     "payloadMode": "all",
+     "confirm": false,
+     "getPayload": "return {}"
+    },
+    "resetAction": {
+     "mode": "initial",
+     "code": "",
+     "confirm": false,
+     "getPayload": "return {}"
+    },
+    "buttonGroup": {
+     "orientation": "left",
+     "size": "md"
+    },
+    "submit": {
+     "variant": "hidden",
+     "text": "",
+     "icon": "cloud-upload",
+     "foregroundColor": "",
+     "backgroundColor": ""
+    },
+    "reset": {
+     "variant": "hidden",
+     "text": "",
+     "icon": "process",
+     "foregroundColor": "",
+     "backgroundColor": ""
+    },
+    "saveDefault": {
+     "variant": "hidden",
+     "text": "",
+     "icon": "save"
+    },
+    "layout": {
+     "variant": "single",
+     "orientation": "vertical",
+     "padding": 10,
+     "sections": []
+    },
+    "confirmModal": {
+     "title": "Confirm",
+     "body": "",
+     "columns": {
+      "include": [],
+      "name": "",
+      "oldValue": "",
+      "newValue": ""
+     },
+     "confirm": "Confirm",
+     "cancel": "Cancel",
+     "elementDisplayMode": "modified"
+    },
+    "elements": [
+     {
+      "uid": "tests",
+      "id": "tests",
+      "title": "Test cases",
+      "type": "multiselect",
+      "labelWidth": 16,
+      "width": null,
+      "tooltip": "Empty = all 8 test cases.",
+      "section": "",
+      "unit": "",
+      "hidden": false,
+      "value": [],
+      "optionsSource": "Custom",
+      "allowCustomValue": false,
+      "options": [
+       {
+        "value": "overcurrent",
+        "label": "Overcurrent · SG-001 · D"
+       },
+       {
+        "value": "estop",
+        "label": "E-Stop · SG-008 · C"
+       },
+       {
+        "value": "steer_fault",
+        "label": "Steer fault · SG-003 · D"
+       },
+       {
+        "value": "brake_fault",
+        "label": "Brake fault · SG-004 · D"
+       },
+       {
+        "value": "battery_low",
+        "label": "Battery drain · SG-006 · A"
+       },
+       {
+        "value": "runaway_accel",
+        "label": "Runaway acceleration · SG-011 · C"
+       },
+       {
+        "value": "motor_reversal",
+        "label": "Motor reversal · SG-002 · C"
+       },
+       {
+        "value": "creep_from_stop",
+        "label": "Creep from stop · SG-001 · D"
+       }
+      ]
+     },
+     {
+      "uid": "run",
+      "id": "run",
+      "title": "",
+      "type": "button",
+      "labelWidth": null,
+      "width": null,
+      "tooltip": "",
+      "section": "",
+      "unit": "",
+      "hidden": false,
+      "customCode": "const call = (path, body) => fetch('/sil-api/' + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})}).then((r) => r.text().then((t) => { if (r.ok) { context.grafana.notifySuccess(['SIL', path + ': ' + t.slice(0, 120)]); } else { context.grafana.notifyError(['SIL ' + r.status, path + ': ' + t.slice(0, 200)]); } context.grafana.refresh(); })).catch((e) => context.grafana.notifyError(['SIL', String(e)]));\nconst value = (id) => (context.panel.elements.find((e) => e.id === id) || {}).value;\nconst t = value('tests'); call('test/run', {tests: (t && t.length) ? t : null});",
+      "size": "md",
+      "show": "form",
+      "variant": "primary",
+      "foregroundColor": "",
+      "backgroundColor": "",
+      "buttonLabel": "Run suite",
+      "icon": "play"
+     },
+     {
+      "uid": "stop",
+      "id": "stop",
+      "title": "",
+      "type": "button",
+      "labelWidth": null,
+      "width": null,
+      "tooltip": "",
+      "section": "",
+      "unit": "",
+      "hidden": false,
+      "customCode": "const call = (path, body) => fetch('/sil-api/' + path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})}).then((r) => r.text().then((t) => { if (r.ok) { context.grafana.notifySuccess(['SIL', path + ': ' + t.slice(0, 120)]); } else { context.grafana.notifyError(['SIL ' + r.status, path + ': ' + t.slice(0, 200)]); } context.grafana.refresh(); })).catch((e) => context.grafana.notifyError(['SIL', String(e)]));\nconst value = (id) => (context.panel.elements.find((e) => e.id === id) || {}).value;\ncall('test/stop');",
+      "size": "md",
+      "show": "form",
+      "variant": "destructive",
+      "foregroundColor": "",
+      "backgroundColor": "",
+      "buttonLabel": "Stop after current test",
+      "icon": "square-shape"
+     }
+    ]
+   },
+   "id": 3,
+   "gridPos": {
+    "x": 0,
+    "y": 14,
+    "w": 8,
+    "h": 8
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Control lock",
+   "description": "",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: -30d) |> filter(fn: (r) => r._measurement == \"control_lock\" and r._field == \"locked\") |> last() |> keep(columns: [\"_time\", \"_value\"])"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "FREE",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "green"
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "0": {
+         "text": "FREE",
+         "color": "green",
+         "index": 0
+        },
+        "1": {
+         "text": "LOCKED",
+         "color": "orange",
+         "index": 1
+        }
+       }
+      }
+     ],
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "background",
+    "graphMode": "none",
+    "textMode": "value",
+    "justifyMode": "center",
+    "orientation": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   },
+   "id": 4,
+   "gridPos": {
+    "x": 8,
+    "y": 3,
+    "w": 8,
+    "h": 4
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Lock holder",
+   "description": "",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: -30d) |> filter(fn: (r) => r._measurement == \"control_lock\" and r._field == \"client_id\") |> last() |> map(fn: (r) => ({_time: r._time, _value: if r._value == \"\" then \"nobody\" else r._value}))"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "nobody",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "text"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/^_value$/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value",
+    "justifyMode": "center",
+    "orientation": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   },
+   "id": 5,
+   "gridPos": {
+    "x": 16,
+    "y": 3,
+    "w": 8,
+    "h": 4
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Test runner",
+   "description": "",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: -1h) |> filter(fn: (r) => r._measurement == \"test_progress\" and r._field == \"state\") |> group() |> last() |> keep(columns: [\"_time\", \"_value\"])"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "IDLE",
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "green"
+     },
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "running": {
+         "text": "RUNNING",
+         "color": "blue",
+         "index": 0
+        },
+        "complete": {
+         "text": "IDLE",
+         "color": "green",
+         "index": 1
+        }
+       }
+      }
+     ],
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/^_value$/",
+     "values": false
+    },
+    "colorMode": "background",
+    "graphMode": "none",
+    "textMode": "value",
+    "justifyMode": "center",
+    "orientation": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   },
+   "id": 6,
+   "gridPos": {
+    "x": 8,
+    "y": 7,
+    "w": 8,
+    "h": 4
+   }
+  },
+  {
+   "type": "stat",
+   "title": "Current test",
+   "description": "",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: -1h) |> filter(fn: (r) => r._measurement == \"test_progress\") |> group(columns: [\"_field\"]) |> last() |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\") |> map(fn: (r) => ({_time: r._time, _value: if r.state == \"running\" then string(v: int(v: r.current_index)) + \"/\" + string(v: int(v: r.total)) + \" \" + r.current_label + \" (\" + r.current_phase + \")\" else \"—\"}))"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "noValue": "—",
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/^_value$/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none",
+    "textMode": "value",
+    "justifyMode": "center",
+    "orientation": "auto",
+    "wideLayout": true,
+    "showPercentChange": false
+   },
+   "id": 7,
+   "gridPos": {
+    "x": 16,
+    "y": 7,
+    "w": 8,
+    "h": 4
+   }
+  },
+  {
+   "type": "state-timeline",
+   "title": "Vehicle response",
+   "description": "Vehicle state (CVC), zone ECU heartbeats and safety-controller mode over time.",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\" and r.signal == \"Vehicle_State_Mode\") |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false) |> keep(columns: [\"_time\", \"_value\"]) |> rename(columns: {_value: \"Vehicle (CVC)\"})"
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\" and r.signal == \"CVC_Heartbeat_OperatingMode\") |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false) |> keep(columns: [\"_time\", \"_value\"]) |> rename(columns: {_value: \"CVC\"})"
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\" and r.signal == \"FZC_Heartbeat_OperatingMode\") |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false) |> keep(columns: [\"_time\", \"_value\"]) |> rename(columns: {_value: \"FZC\"})"
+    },
+    {
+     "refId": "D",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\" and r.signal == \"RZC_Heartbeat_OperatingMode\") |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false) |> keep(columns: [\"_time\", \"_value\"]) |> rename(columns: {_value: \"RZC\"})"
+    },
+    {
+     "refId": "E",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\" and r.signal == \"SC_Status_Mode\") |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false) |> keep(columns: [\"_time\", \"_value\"]) |> rename(columns: {_value: \"Safety controller\"})"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "0": {
+         "text": "INIT",
+         "color": "blue",
+         "index": 0
+        },
+        "1": {
+         "text": "RUN",
+         "color": "green",
+         "index": 1
+        },
+        "2": {
+         "text": "DEGRADED",
+         "color": "yellow",
+         "index": 2
+        },
+        "3": {
+         "text": "LIMP",
+         "color": "orange",
+         "index": 3
+        },
+        "4": {
+         "text": "SAFE_STOP",
+         "color": "red",
+         "index": 4
+        },
+        "5": {
+         "text": "SHUTDOWN",
+         "color": "purple",
+         "index": 5
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "fixed",
+      "fixedColor": "text"
+     },
+     "custom": {
+      "fillOpacity": 85,
+      "lineWidth": 0,
+      "spanNulls": false
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Safety controller"
+      },
+      "properties": [
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "0": {
+            "text": "INIT",
+            "color": "blue",
+            "index": 0
+           },
+           "1": {
+            "text": "MONITORING",
+            "color": "green",
+            "index": 1
+           },
+           "2": {
+            "text": "FAULT_DETECTED",
+            "color": "orange",
+            "index": 2
+           },
+           "3": {
+            "text": "SAFE_STOP",
+            "color": "red",
+            "index": 3
+           }
+          }
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "mergeValues": true,
+    "showValue": "auto",
+    "alignValue": "center",
+    "rowHeight": 0.85,
+    "legend": {
+     "showLegend": false
+    },
+    "tooltip": {
+     "mode": "single",
+     "sort": "none"
+    }
+   },
+   "id": 8,
+   "gridPos": {
+    "x": 8,
+    "y": 11,
+    "w": 16,
+    "h": 11
+   }
+  },
+  {
+   "type": "table",
+   "title": "E2E test runs",
+   "description": "One row per finished suite run (taktflow/test/result).",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: -30d) |> filter(fn: (r) => r._measurement == \"test_run\") |> pivot(rowKey: [\"_time\", \"run_id\"], columnKey: [\"_field\"], valueColumn: \"_value\") |> group() |> map(fn: (r) => ({_time: r._time, run_id: r.run_id, passed: r.passed, failed: r.failed, total: r.total, pass_rate: if r.total > 0.0 then r.passed / r.total * 100.0 else 0.0, duration_sec: r.duration_sec})) |> sort(columns: [\"_time\"], desc: true) |> limit(n: 50)"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      },
+      "filterable": true
+     },
+     "noValue": "No data in this period"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "_time"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Finished"
+       },
+       {
+        "id": "unit",
+        "value": "dateTimeAsIso"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "run_id"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Run"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "pass_rate"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Pass rate"
+       },
+       {
+        "id": "unit",
+        "value": "percent"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "gauge",
+         "mode": "basic"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "red",
+           "value": null
+          },
+          {
+           "color": "orange",
+           "value": 80
+          },
+          {
+           "color": "green",
+           "value": 100
+          }
+         ]
+        }
+       },
+       {
+        "id": "min",
+        "value": 0
+       },
+       {
+        "id": "max",
+        "value": 100
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "passed"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Passed"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "failed"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Failed"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-text"
+        }
+       },
+       {
+        "id": "thresholds",
+        "value": {
+         "mode": "absolute",
+         "steps": [
+          {
+           "color": "green",
+           "value": null
+          },
+          {
+           "color": "red",
+           "value": 1
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "total"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Total"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "duration_sec"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Duration"
+       },
+       {
+        "id": "unit",
+        "value": "s"
+       },
+       {
+        "id": "decimals",
+        "value": 1
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "count"
+     ]
+    },
+    "sortBy": []
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "indexByName": {
+       "_time": 0,
+       "run_id": 1,
+       "pass_rate": 2,
+       "passed": 3,
+       "failed": 4,
+       "total": 5,
+       "duration_sec": 6
+      }
+     }
+    }
+   ],
+   "id": 9,
+   "gridPos": {
+    "x": 0,
+    "y": 22,
+    "w": 12,
+    "h": 9
+   }
+  },
+  {
+   "type": "timeseries",
+   "title": "Pass rate per run",
+   "description": "",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: -30d) |> filter(fn: (r) => r._measurement == \"test_run\") |> pivot(rowKey: [\"_time\", \"run_id\"], columnKey: [\"_field\"], valueColumn: \"_value\") |> group() |> map(fn: (r) => ({_time: r._time, \"pass rate\": if r.total > 0.0 then r.passed / r.total * 100.0 else 0.0}))"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "custom": {
+      "drawStyle": "points",
+      "lineInterpolation": "linear",
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "gradientMode": "opacity",
+      "showPoints": "never",
+      "spanNulls": false,
+      "axisBorderShow": false,
+      "axisPlacement": "auto",
+      "pointSize": 8,
+      "thresholdsStyle": {
+       "mode": "off"
+      }
+     },
+     "color": {
+      "mode": "palette-classic"
+     },
+     "min": 0,
+     "max": 100
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "pass rate"
+      },
+      "properties": [
+       {
+        "id": "color",
+        "value": {
+         "mode": "fixed",
+         "fixedColor": "green"
+        }
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "bottom",
+     "showLegend": true,
+     "calcs": [
+      "lastNotNull",
+      "min",
+      "max"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   },
+   "id": 10,
+   "gridPos": {
+    "x": 12,
+    "y": 22,
+    "w": 12,
+    "h": 9
+   },
+   "timeFrom": "30d"
+  },
+  {
+   "type": "table",
+   "title": "Test case verdicts",
+   "description": "Every test case of every run: safety goal, ASIL, hazard, verdict and duration.",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: -30d) |> filter(fn: (r) => r._measurement == \"test_case\") |> pivot(rowKey: [\"_time\", \"run_id\", \"id\", \"sg\", \"asil\", \"he\"], columnKey: [\"_field\"], valueColumn: \"_value\") |> group() |> keep(columns: [\"_time\", \"run_id\", \"id\", \"label\", \"sg\", \"asil\", \"he\", \"injection\", \"passed\", \"duration_sec\"]) |> sort(columns: [\"_time\"], desc: true) |> limit(n: 300)"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      },
+      "filterable": true
+     },
+     "noValue": "No data in this period"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "_time"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Finished"
+       },
+       {
+        "id": "unit",
+        "value": "dateTimeAsIso"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "run_id"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Run"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "id"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Test"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "label"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Scenario"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "sg"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Safety goal"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "asil"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "ASIL"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "he"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Hazard"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "injection"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Injection"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "passed"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Verdict"
+       },
+       {
+        "id": "mappings",
+        "value": [
+         {
+          "type": "value",
+          "options": {
+           "0": {
+            "text": "FAIL",
+            "color": "red",
+            "index": 0
+           },
+           "1": {
+            "text": "PASS",
+            "color": "green",
+            "index": 1
+           }
+          }
+         }
+        ]
+       },
+       {
+        "id": "custom.cellOptions",
+        "value": {
+         "type": "color-background"
+        }
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "duration_sec"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Duration"
+       },
+       {
+        "id": "unit",
+        "value": "s"
+       },
+       {
+        "id": "decimals",
+        "value": 1
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "count"
+     ]
+    },
+    "sortBy": []
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "indexByName": {
+       "_time": 0,
+       "run_id": 1,
+       "id": 2,
+       "label": 3,
+       "passed": 4,
+       "sg": 5,
+       "asil": 6,
+       "he": 7,
+       "duration_sec": 8,
+       "injection": 9
+      }
+     }
+    }
+   ],
+   "id": 11,
+   "gridPos": {
+    "x": 0,
+    "y": 31,
+    "w": 24,
+    "h": 10
+   }
+  },
+  {
+   "type": "bargauge",
+   "title": "Pass rate by safety goal (30 d)",
+   "description": "",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: -30d) |> filter(fn: (r) => r._measurement == \"test_case\" and r._field == \"passed\") |> map(fn: (r) => ({r with _value: float(v: r._value) * 100.0})) |> group(columns: [\"sg\"]) |> mean() |> keep(columns: [\"sg\", \"_value\"])"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percent",
+     "min": 0,
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "red",
+        "value": null
+       },
+       {
+        "color": "orange",
+        "value": 80
+       },
+       {
+        "color": "green",
+        "value": 100
+       }
+      ]
+     },
+     "max": 100,
+     "displayName": "${__field.labels.sg}"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left",
+    "sizing": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   },
+   "id": 12,
+   "gridPos": {
+    "x": 0,
+    "y": 41,
+    "w": 12,
+    "h": 8
+   }
+  },
+  {
+   "type": "bargauge",
+   "title": "Mean duration by test case (30 d)",
+   "description": "",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: -30d) |> filter(fn: (r) => r._measurement == \"test_case\" and r._field == \"duration_sec\") |> group(columns: [\"id\"]) |> mean() |> keep(columns: [\"id\", \"_value\"])"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "min": 0,
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "blue",
+        "value": null
+       }
+      ]
+     },
+     "displayName": "${__field.labels.id}"
+    },
+    "overrides": []
+   },
+   "options": {
+    "orientation": "horizontal",
+    "displayMode": "basic",
+    "showUnfilled": true,
+    "valueMode": "color",
+    "namePlacement": "left",
+    "sizing": "auto",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   },
+   "id": 13,
+   "gridPos": {
+    "x": 12,
+    "y": 41,
+    "w": 12,
+    "h": 8
+   }
+  }
+ ]
+}

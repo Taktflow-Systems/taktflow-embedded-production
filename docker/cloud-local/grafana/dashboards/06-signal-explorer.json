@@ -1,0 +1,446 @@
+{
+ "uid": "taktflow-signals",
+ "title": "Taktflow SIL · CAN signal explorer",
+ "description": "Any decoded SIL CAN signal, by message.",
+ "tags": [
+  "taktflow",
+  "can"
+ ],
+ "timezone": "browser",
+ "editable": false,
+ "graphTooltip": 1,
+ "refresh": "5s",
+ "schemaVersion": 39,
+ "fiscalYearStartMonth": 0,
+ "liveNow": false,
+ "time": {
+  "from": "now-30m",
+  "to": "now"
+ },
+ "timepicker": {
+  "refresh_intervals": [
+   "1s",
+   "5s",
+   "10s",
+   "30s",
+   "1m",
+   "5m"
+  ]
+ },
+ "links": [
+  {
+   "title": "Dashboards",
+   "type": "dashboards",
+   "tags": [
+    "taktflow"
+   ],
+   "asDropdown": true,
+   "includeVars": false,
+   "keepTime": true,
+   "icon": "external link"
+  },
+  {
+   "title": "Live SIL demo",
+   "type": "link",
+   "url": "https://taktflow-systems.com/embedded",
+   "targetBlank": true,
+   "icon": "external link"
+  }
+ ],
+ "annotations": {
+  "list": [
+   {
+    "builtIn": 1,
+    "datasource": {
+     "type": "grafana",
+     "uid": "-- Grafana --"
+    },
+    "enable": true,
+    "hide": true,
+    "iconColor": "rgba(0, 211, 255, 1)",
+    "name": "Annotations & Alerts",
+    "type": "dashboard"
+   },
+   {
+    "datasource": {
+     "type": "influxdb",
+     "uid": "taktflow-influx"
+    },
+    "enable": true,
+    "hide": false,
+    "iconColor": "red",
+    "name": "DTC events",
+    "target": {
+     "refId": "Anno",
+     "query": "hex = [\"0\",\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\",\"A\",\"B\",\"C\",\"D\",\"E\",\"F\"]\nh4 = (n) => hex[(n / 4096) % 16] + hex[(n / 256) % 16] + hex[(n / 16) % 16] + hex[n % 16]\ntoHex = (n) => if n < 65536 then \"0x\" + h4(n: n) else \"0x\" + hex[(n / 1048576) % 16] + hex[(n / 65536) % 16] + h4(n: n)\nfrom(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\" and r.message == \"DTC_Broadcast\") |> group(columns: [\"message\"]) |> truncateTimeColumn(unit: 100ms) |> pivot(rowKey: [\"_time\"], columnKey: [\"signal\"], valueColumn: \"_value\") |> filter(fn: (r) => exists r.DTC_Broadcast_Number and r.DTC_Broadcast_Number > 0.0) |> map(fn: (r) => ({_time: r._time, dtc: toHex(n: int(v: r.DTC_Broadcast_Number)), ecu_source: int(v: r.DTC_Broadcast_ECU_Source), status: int(v: r.DTC_Broadcast_Status), occurrence: int(v: r.DTC_Broadcast_OccurrenceCount)})) |> filter(fn: (r) => exists r.occurrence) |> group(columns: [\"dtc\"]) |> first(column: \"_time\") |> group() |> map(fn: (r) => ({_time: r._time, text: \"DTC \" + r.dtc + \" first seen (ECU source \" + string(v: r.ecu_source) + \")\"}))"
+    },
+    "mappings": {
+     "text": {
+      "source": "field",
+      "value": "text"
+     }
+    }
+   },
+   {
+    "datasource": {
+     "type": "influxdb",
+     "uid": "taktflow-influx"
+    },
+    "enable": true,
+    "hide": false,
+    "iconColor": "blue",
+    "name": "E2E test runs",
+    "target": {
+     "refId": "Anno2",
+     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"test_run\") |> pivot(rowKey: [\"_time\", \"run_id\"], columnKey: [\"_field\"], valueColumn: \"_value\") |> group() |> map(fn: (r) => ({_time: r._time, text: \"E2E run \" + r.run_id + \": \" + string(v: int(v: r.passed)) + \"/\" + string(v: int(v: r.total)) + \" passed\"}))"
+    },
+    "mappings": {
+     "text": {
+      "source": "field",
+      "value": "text"
+     }
+    }
+   }
+  ]
+ },
+ "templating": {
+  "list": [
+   {
+    "name": "message",
+    "label": "Message",
+    "type": "query",
+    "datasource": {
+     "type": "influxdb",
+     "uid": "taktflow-influx"
+    },
+    "refresh": 2,
+    "multi": true,
+    "includeAll": false,
+    "current": {
+     "selected": true,
+     "text": [
+      "Motor_Status"
+     ],
+     "value": [
+      "Motor_Status"
+     ]
+    },
+    "sort": 1,
+    "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"vehicle\", tag: \"message\", predicate: (r) => r._measurement == \"can\", start: -1h)",
+    "definition": "CAN messages (last hour)"
+   },
+   {
+    "name": "signal",
+    "label": "Signal",
+    "type": "query",
+    "datasource": {
+     "type": "influxdb",
+     "uid": "taktflow-influx"
+    },
+    "refresh": 2,
+    "multi": true,
+    "includeAll": true,
+    "current": {
+     "selected": true,
+     "text": [
+      "All"
+     ],
+     "value": [
+      "$__all"
+     ]
+    },
+    "sort": 1,
+    "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"vehicle\", tag: \"signal\", predicate: (r) => r._measurement == \"can\" and contains(value: r.message, set: ${message:json}), start: -1h)",
+    "definition": "Signals of the selected messages"
+   }
+  ]
+ },
+ "panels": [
+  {
+   "type": "timeseries",
+   "title": "Signals",
+   "description": "",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\" and contains(value: r.message, set: ${message:json}) and contains(value: r.signal, set: ${signal:json})) |> aggregateWindow(every: v.windowPeriod, fn: last, createEmpty: false) |> keep(columns: [\"_time\", \"_value\", \"signal\"])"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "drawStyle": "line",
+      "lineInterpolation": "linear",
+      "lineWidth": 2,
+      "fillOpacity": 12,
+      "gradientMode": "opacity",
+      "showPoints": "never",
+      "spanNulls": false,
+      "axisBorderShow": false,
+      "axisPlacement": "auto",
+      "pointSize": 4,
+      "thresholdsStyle": {
+       "mode": "off"
+      }
+     },
+     "color": {
+      "mode": "palette-classic"
+     },
+     "displayName": "${__field.labels.signal}"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "table",
+     "placement": "bottom",
+     "showLegend": true,
+     "calcs": [
+      "lastNotNull",
+      "min",
+      "max"
+     ]
+    },
+    "tooltip": {
+     "mode": "multi",
+     "sort": "none"
+    }
+   },
+   "id": 1,
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 12
+   }
+  },
+  {
+   "type": "table",
+   "title": "Latest values",
+   "description": "",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: -2m) |> filter(fn: (r) => r._measurement == \"can\" and contains(value: r.message, set: ${message:json})) |> last() |> group() |> map(fn: (r) => ({message: r.message, signal: r.signal, value: r._value, updated: r._time})) |> sort(columns: [\"message\", \"signal\"])"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      },
+      "filterable": true
+     },
+     "noValue": "No data in this period"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "updated"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Updated"
+       },
+       {
+        "id": "unit",
+        "value": "dateTimeFromNow"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "value"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Value"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "message"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Message"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "signal"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Signal"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "count"
+     ]
+    },
+    "sortBy": []
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "indexByName": {
+       "message": 0,
+       "signal": 1,
+       "value": 2,
+       "updated": 3
+      }
+     }
+    }
+   ],
+   "id": 2,
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 12,
+    "h": 12
+   }
+  },
+  {
+   "type": "table",
+   "title": "Raw frames (hex)",
+   "description": "",
+   "datasource": {
+    "type": "influxdb",
+    "uid": "taktflow-influx"
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "influxdb",
+      "uid": "taktflow-influx"
+     },
+     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can_frame\" and contains(value: r.message, set: ${message:json})) |> group() |> sort(columns: [\"_time\"], desc: true) |> limit(n: 200) |> map(fn: (r) => ({time: r._time, message: r.message, payload: r._value}))"
+    }
+   ],
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "align": "auto",
+      "cellOptions": {
+       "type": "auto"
+      },
+      "filterable": true
+     },
+     "noValue": "No data in this period"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "time"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Time"
+       },
+       {
+        "id": "unit",
+        "value": "dateTimeAsIso"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "payload"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Payload (hex)"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "message"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Message"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm",
+    "footer": {
+     "show": false,
+     "reducer": [
+      "count"
+     ]
+    },
+    "sortBy": []
+   },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "indexByName": {
+       "time": 0,
+       "message": 1,
+       "payload": 2
+      }
+     }
+    }
+   ],
+   "id": 3,
+   "gridPos": {
+    "x": 12,
+    "y": 12,
+    "w": 12,
+    "h": 12
+   }
+  }
+ ]
+}

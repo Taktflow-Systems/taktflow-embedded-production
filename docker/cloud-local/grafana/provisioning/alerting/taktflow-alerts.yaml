@@ -1,0 +1,511 @@
+# Generated alongside the dashboards; JSON is valid YAML.
+{
+ "apiVersion": 1,
+ "groups": [
+  {
+   "orgId": 1,
+   "name": "taktflow-sil",
+   "folder": "Taktflow",
+   "interval": "1m",
+   "rules": [
+    {
+     "uid": "tf-link-down",
+     "title": "SIL to cloud link down",
+     "condition": "C",
+     "for": "2m",
+     "noDataState": "Alerting",
+     "execErrState": "Error",
+     "labels": {
+      "severity": "critical",
+      "system": "taktflow-sil"
+     },
+     "annotations": {
+      "summary": "cloud_connector reports no connection to the cloud broker, or sent no status for 3 minutes."
+     },
+     "data": [
+      {
+       "refId": "A",
+       "datasourceUid": "taktflow-influx",
+       "relativeTimeRange": {
+        "from": 180,
+        "to": 0
+       },
+       "model": {
+        "refId": "A",
+        "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"cloud_connector\" and r._field == \"connected\") |> last()",
+        "intervalMs": 1000,
+        "maxDataPoints": 43200
+       }
+      },
+      {
+       "refId": "B",
+       "datasourceUid": "__expr__",
+       "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+       },
+       "model": {
+        "refId": "B",
+        "type": "reduce",
+        "expression": "A",
+        "reducer": "last",
+        "settings": {
+         "mode": "dropNN"
+        }
+       }
+      },
+      {
+       "refId": "C",
+       "datasourceUid": "__expr__",
+       "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+       },
+       "model": {
+        "refId": "C",
+        "type": "threshold",
+        "expression": "B",
+        "conditions": [
+         {
+          "evaluator": {
+           "type": "lt",
+           "params": [
+            1
+           ]
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "uid": "tf-data-stale",
+     "title": "No SIL CAN data",
+     "condition": "C",
+     "for": "1m",
+     "noDataState": "Alerting",
+     "execErrState": "Error",
+     "labels": {
+      "severity": "critical",
+      "system": "taktflow-sil"
+     },
+     "annotations": {
+      "summary": "No CAN signal reached InfluxDB in the last 2 minutes (SIL, tunnel, connector, broker or Telegraf)."
+     },
+     "data": [
+      {
+       "refId": "A",
+       "datasourceUid": "taktflow-influx",
+       "relativeTimeRange": {
+        "from": 120,
+        "to": 0
+       },
+       "model": {
+        "refId": "A",
+        "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\") |> group() |> count()",
+        "intervalMs": 1000,
+        "maxDataPoints": 43200
+       }
+      },
+      {
+       "refId": "B",
+       "datasourceUid": "__expr__",
+       "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+       },
+       "model": {
+        "refId": "B",
+        "type": "reduce",
+        "expression": "A",
+        "reducer": "last",
+        "settings": {
+         "mode": "dropNN"
+        }
+       }
+      },
+      {
+       "refId": "C",
+       "datasourceUid": "__expr__",
+       "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+       },
+       "model": {
+        "refId": "C",
+        "type": "threshold",
+        "expression": "B",
+        "conditions": [
+         {
+          "evaluator": {
+           "type": "lt",
+           "params": [
+            1
+           ]
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "uid": "tf-anomaly-high",
+     "title": "ML anomaly score above 0.8",
+     "condition": "C",
+     "for": "0s",
+     "noDataState": "OK",
+     "execErrState": "Error",
+     "labels": {
+      "severity": "warning",
+      "system": "taktflow-sil"
+     },
+     "annotations": {
+      "summary": "ml_inference flags abnormal motor current behaviour."
+     },
+     "data": [
+      {
+       "refId": "A",
+       "datasourceUid": "taktflow-influx",
+       "relativeTimeRange": {
+        "from": 120,
+        "to": 0
+       },
+       "model": {
+        "refId": "A",
+        "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"anomaly\" and r._field == \"anomaly_score\") |> max()",
+        "intervalMs": 1000,
+        "maxDataPoints": 43200
+       }
+      },
+      {
+       "refId": "B",
+       "datasourceUid": "__expr__",
+       "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+       },
+       "model": {
+        "refId": "B",
+        "type": "reduce",
+        "expression": "A",
+        "reducer": "last",
+        "settings": {
+         "mode": "dropNN"
+        }
+       }
+      },
+      {
+       "refId": "C",
+       "datasourceUid": "__expr__",
+       "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+       },
+       "model": {
+        "refId": "C",
+        "type": "threshold",
+        "expression": "B",
+        "conditions": [
+         {
+          "evaluator": {
+           "type": "gt",
+           "params": [
+            0.8
+           ]
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "uid": "tf-dtc-new",
+     "title": "DTC occurring on the SIL",
+     "condition": "C",
+     "for": "0s",
+     "noDataState": "OK",
+     "execErrState": "Error",
+     "labels": {
+      "severity": "warning",
+      "system": "taktflow-sil"
+     },
+     "annotations": {
+      "summary": "A DTC occurrence counter on DTC_Broadcast went up in the last 2 minutes."
+     },
+     "data": [
+      {
+       "refId": "A",
+       "datasourceUid": "taktflow-influx",
+       "relativeTimeRange": {
+        "from": 120,
+        "to": 0
+       },
+       "model": {
+        "refId": "A",
+        "query": "hex = [\"0\",\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\",\"A\",\"B\",\"C\",\"D\",\"E\",\"F\"]\nh4 = (n) => hex[(n / 4096) % 16] + hex[(n / 256) % 16] + hex[(n / 16) % 16] + hex[n % 16]\ntoHex = (n) => if n < 65536 then \"0x\" + h4(n: n) else \"0x\" + hex[(n / 1048576) % 16] + hex[(n / 65536) % 16] + h4(n: n)\nfrom(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\" and r.message == \"DTC_Broadcast\") |> group(columns: [\"message\"]) |> truncateTimeColumn(unit: 100ms) |> pivot(rowKey: [\"_time\"], columnKey: [\"signal\"], valueColumn: \"_value\") |> filter(fn: (r) => exists r.DTC_Broadcast_Number and r.DTC_Broadcast_Number > 0.0) |> map(fn: (r) => ({_time: r._time, dtc: toHex(n: int(v: r.DTC_Broadcast_Number)), ecu_source: int(v: r.DTC_Broadcast_ECU_Source), status: int(v: r.DTC_Broadcast_Status), occurrence: int(v: r.DTC_Broadcast_OccurrenceCount)})) |> filter(fn: (r) => exists r.occurrence) |> group(columns: [\"dtc\"]) |> spread(column: \"occurrence\") |> group() |> max(column: \"occurrence\") |> map(fn: (r) => ({_time: now(), _value: r.occurrence}))",
+        "intervalMs": 1000,
+        "maxDataPoints": 43200
+       }
+      },
+      {
+       "refId": "B",
+       "datasourceUid": "__expr__",
+       "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+       },
+       "model": {
+        "refId": "B",
+        "type": "reduce",
+        "expression": "A",
+        "reducer": "last",
+        "settings": {
+         "mode": "dropNN"
+        }
+       }
+      },
+      {
+       "refId": "C",
+       "datasourceUid": "__expr__",
+       "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+       },
+       "model": {
+        "refId": "C",
+        "type": "threshold",
+        "expression": "B",
+        "conditions": [
+         {
+          "evaluator": {
+           "type": "gt",
+           "params": [
+            0
+           ]
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "uid": "tf-battery-low",
+     "title": "Battery below 11 V",
+     "condition": "C",
+     "for": "1m",
+     "noDataState": "NoData",
+     "execErrState": "Error",
+     "labels": {
+      "severity": "warning",
+      "system": "taktflow-sil"
+     },
+     "annotations": {
+      "summary": "Battery voltage on the SIL is below 11 V."
+     },
+     "data": [
+      {
+       "refId": "A",
+       "datasourceUid": "taktflow-influx",
+       "relativeTimeRange": {
+        "from": 120,
+        "to": 0
+       },
+       "model": {
+        "refId": "A",
+        "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\" and r.signal == \"Battery_Status_BatteryVoltage_mV\") |> last()",
+        "intervalMs": 1000,
+        "maxDataPoints": 43200
+       }
+      },
+      {
+       "refId": "B",
+       "datasourceUid": "__expr__",
+       "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+       },
+       "model": {
+        "refId": "B",
+        "type": "reduce",
+        "expression": "A",
+        "reducer": "last",
+        "settings": {
+         "mode": "dropNN"
+        }
+       }
+      },
+      {
+       "refId": "C",
+       "datasourceUid": "__expr__",
+       "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+       },
+       "model": {
+        "refId": "C",
+        "type": "threshold",
+        "expression": "B",
+        "conditions": [
+         {
+          "evaluator": {
+           "type": "lt",
+           "params": [
+            11000
+           ]
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "uid": "tf-test-failed",
+     "title": "E2E test run with failures",
+     "condition": "C",
+     "for": "0s",
+     "noDataState": "OK",
+     "execErrState": "Error",
+     "labels": {
+      "severity": "warning",
+      "system": "taktflow-sil"
+     },
+     "annotations": {
+      "summary": "The latest E2E suite run in the last 30 minutes has failed test cases."
+     },
+     "data": [
+      {
+       "refId": "A",
+       "datasourceUid": "taktflow-influx",
+       "relativeTimeRange": {
+        "from": 1800,
+        "to": 0
+       },
+       "model": {
+        "refId": "A",
+        "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"test_run\" and r._field == \"failed\") |> last()",
+        "intervalMs": 1000,
+        "maxDataPoints": 43200
+       }
+      },
+      {
+       "refId": "B",
+       "datasourceUid": "__expr__",
+       "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+       },
+       "model": {
+        "refId": "B",
+        "type": "reduce",
+        "expression": "A",
+        "reducer": "last",
+        "settings": {
+         "mode": "dropNN"
+        }
+       }
+      },
+      {
+       "refId": "C",
+       "datasourceUid": "__expr__",
+       "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+       },
+       "model": {
+        "refId": "C",
+        "type": "threshold",
+        "expression": "B",
+        "conditions": [
+         {
+          "evaluator": {
+           "type": "gt",
+           "params": [
+            0
+           ]
+          }
+         }
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "uid": "tf-pipeline-drop",
+     "title": "Telegraf drops metrics",
+     "condition": "C",
+     "for": "0s",
+     "noDataState": "OK",
+     "execErrState": "Error",
+     "labels": {
+      "severity": "warning",
+      "system": "taktflow-sil"
+     },
+     "annotations": {
+      "summary": "Telegraf dropped metrics (buffer overflow or InfluxDB write errors)."
+     },
+     "data": [
+      {
+       "refId": "A",
+       "datasourceUid": "taktflow-influx",
+       "relativeTimeRange": {
+        "from": 300,
+        "to": 0
+       },
+       "model": {
+        "refId": "A",
+        "query": "from(bucket: \"pipeline\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"internal_agent\" and r._field == \"metrics_dropped\") |> derivative(unit: 1s, nonNegative: true) |> max()",
+        "intervalMs": 1000,
+        "maxDataPoints": 43200
+       }
+      },
+      {
+       "refId": "B",
+       "datasourceUid": "__expr__",
+       "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+       },
+       "model": {
+        "refId": "B",
+        "type": "reduce",
+        "expression": "A",
+        "reducer": "last",
+        "settings": {
+         "mode": "dropNN"
+        }
+       }
+      },
+      {
+       "refId": "C",
+       "datasourceUid": "__expr__",
+       "relativeTimeRange": {
+        "from": 0,
+        "to": 0
+       },
+       "model": {
+        "refId": "C",
+        "type": "threshold",
+        "expression": "B",
+        "conditions": [
+         {
+          "evaluator": {
+           "type": "gt",
+           "params": [
+            0
+           ]
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
