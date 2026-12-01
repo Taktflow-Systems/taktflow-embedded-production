@@ -21,6 +21,17 @@ TOPIC_PREFIX = "taktflow"
 # DTC-related signals from DTC_Broadcast (0x500 = 1280)
 DTC_MSG_NAME = "DTC_Broadcast"
 
+# A DTC that reappears after this gap starts a new episode; each episode gives one alert, not one per frame.
+DTC_ALERT_HOLDOFF_S = float(os.getenv("DTC_ALERT_HOLDOFF_S", "60"))
+
+# Vehicle_State_Mode value table (taktflow_vehicle.dbc VAL_ 256); the decoder runs with decode_choices=False.
+VEHICLE_STATE_NAMES = {0: "INIT", 1: "RUN", 2: "DEGRADED", 3: "LIMP", 4: "SAFE_STOP", 5: "SHUTDOWN"}
+
+
+def signal_value(signals: dict, msg_name: str, name: str, default=0):
+    """Decoded names carry the message prefix (DTC_Broadcast_Number); accept the bare name too."""
+    return signals.get(f"{msg_name}_{name}", signals.get(name, default))
+
 
 class MqttPublisher:
     """Publishes decoded CAN signals to MQTT broker."""
@@ -38,6 +49,7 @@ class MqttPublisher:
         self._latest: dict[str, float | str] = {}
         self._last_publish_time: dict[str, float] = {}
         self._last_telemetry_time = time.monotonic()
+        self._dtc_last_seen: dict[int, float] = {}
 
         # Stats
         self._msg_count = 0
@@ -108,7 +120,7 @@ class MqttPublisher:
 
         # Check for DTC broadcast — publish as alert
         if msg_name == DTC_MSG_NAME:
-            self._publish_dtc_alert(signals)
+            self._publish_dtc_alert(msg_name, signals)
 
     def publish_can_error(self, error_info: dict):
         """Publish a structured CAN error-frame event."""
@@ -126,21 +138,26 @@ class MqttPublisher:
             retain=True,
         )
 
-    def _publish_dtc_alert(self, signals: dict):
-        """Publish a DTC alert with structured JSON."""
-        dtc_number = signals.get("DTC_Number", 0)
+    def _publish_dtc_alert(self, msg_name: str, signals: dict):
+        """Publish one structured DTC alert per DTC episode (first sighting or reappearance)."""
+        dtc_number = int(signal_value(signals, msg_name, "Number", signals.get("DTC_Number", 0)))
         if dtc_number == 0:
+            return
+        now = time.monotonic()
+        last_seen = self._dtc_last_seen.get(dtc_number)
+        self._dtc_last_seen[dtc_number] = now
+        if last_seen is not None and (now - last_seen) < DTC_ALERT_HOLDOFF_S:
             return
 
         alert = {
-            "dtc": f"0x{int(dtc_number):06X}",
-            "status": int(signals.get("DTC_Status", 0)),
-            "ecu_source": int(signals.get("ECU_Source", 0)),
-            "occurrence": int(signals.get("OccurrenceCount", 0)),
+            "dtc": f"0x{dtc_number:06X}",
+            "status": int(signal_value(signals, msg_name, "Status", signals.get("DTC_Status", 0))),
+            "ecu_source": int(signal_value(signals, msg_name, "ECU_Source")),
+            "occurrence": int(signal_value(signals, msg_name, "OccurrenceCount")),
             "freeze_frame": [
-                int(signals.get("FreezeFrame0", 0)),
-                int(signals.get("FreezeFrame1", 0)),
-                int(signals.get("FreezeFrame2", 0)),
+                int(signal_value(signals, msg_name, "FreezeFrame0")),
+                int(signal_value(signals, msg_name, "FreezeFrame1")),
+                int(signal_value(signals, msg_name, "FreezeFrame2")),
             ],
             "ts": time.time(),
         }
@@ -150,6 +167,10 @@ class MqttPublisher:
 
         # Also publish to vehicle/dtc/new for xIL verdict checking
         self._client.publish("vehicle/dtc/new", alert_json, qos=1)
+
+    def _latest_signal(self, msg_name: str, name: str, default=0):
+        """Latest value of a signal, stored under '<msg>/<msg>_<name>' (or '<msg>/<name>')."""
+        return self._latest.get(f"{msg_name}/{msg_name}_{name}", self._latest.get(f"{msg_name}/{name}", default))
 
     def publish_telemetry_aggregate(self):
         """Publish aggregated telemetry to vehicle/telemetry (5s interval)."""
@@ -161,21 +182,21 @@ class MqttPublisher:
         if not self._connected:
             return
 
-        # Map internal signal keys to telemetry JSON fields
-        voltage_mv = self._latest.get("Battery_Status/BatteryVoltage_mV", 0)
+        voltage_mv = self._latest_signal("Battery_Status", "BatteryVoltage_mV", 0)
         try:
             voltage_v = float(voltage_mv) / 1000.0
         except (TypeError, ValueError):
             voltage_v = 0.0
+        mode = self._latest_signal("Vehicle_State", "Mode", None)
+        try:
+            vehicle_state = VEHICLE_STATE_NAMES.get(int(mode), "UNKNOWN")
+        except (TypeError, ValueError):
+            vehicle_state = "UNKNOWN"
 
         payload = {
-            "motor_speed_rpm": self._latest.get(
-                "Motor_Status/MotorSpeed_RPM", 0
-            ),
+            "motor_speed_rpm": self._latest_signal("Motor_Status", "MotorSpeed_RPM", 0),
             "battery_voltage_v": round(voltage_v, 2),
-            "vehicle_state": self._latest.get(
-                "Vehicle_State/State", "UNKNOWN"
-            ),
+            "vehicle_state": vehicle_state,
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
         self._client.publish(
