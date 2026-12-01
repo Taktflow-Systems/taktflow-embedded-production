@@ -30,6 +30,8 @@ The connector forwards `CLOUD_FORWARD_TOPICS` (compose default): `vehicle/teleme
 `vehicle/alerts`, `taktflow/cloud/status`, `taktflow/telemetry/stats/can_msgs_per_sec` and the decoded CAN signals of
 the main messages (`taktflow/can/<message>/<signal>`: vehicle state, battery, motor, steering, brake, pedal, lidar,
 safety controller, zone ECU heartbeats, DTC broadcast). Without the variable the connector keeps its AWS budget list.
+`DEVICE_ID` is the client certificate CN and must stay equal to the device user in `mosquitto.acl`;
+`gateway/cloud_connector/tests/test_cloud_local_config.py` checks this and that every ingested topic is forwarded.
 
 InfluxDB measurements (bucket `vehicle`, org `taktflow`):
 
