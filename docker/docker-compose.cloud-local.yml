@@ -1,0 +1,181 @@
+# =============================================================================
+# Self-hosted cloud for the Taktflow SIL — replaces AWS IoT Core + Timestream
+#
+# Runs on one Linux host (the bench laptop) and plays the cloud side:
+#   sil-tunnel       SSH local forward to the SIL broker (127.0.0.1:1883 on the VPS)
+#   cloud-connector  gateway/cloud_connector, unchanged code, edge -> cloud over TLS + X.509
+#   cloud-broker     Mosquitto, mutual TLS on 8883 (the AWS IoT Core stand-in)
+#   telegraf         MQTT -> InfluxDB (the IoT Rule + Timestream stand-in)
+#   influxdb         time-series store, 30 day retention
+#   grafana          dashboards on :3000 (anonymous viewers, admin for edits)
+#
+# Provision once:  scripts/cloud-local-setup.sh init   (certs, tunnel key, secrets)
+# Start / update:  scripts/cloud-local-setup.sh up
+# Docs:            docker/cloud-local/README.md
+# =============================================================================
+
+name: taktflow-cloud
+
+x-logging: &capped-logs
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  sil-tunnel:
+    build:
+      context: ./cloud-local
+      dockerfile: Dockerfile.sil-tunnel
+      args:
+        TUNNEL_UID: ${CLOUD_UID:-1000}
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    mem_limit: 32m
+    volumes:
+      - ${CLOUD_STATE_DIR:?run scripts/cloud-local-setup.sh init}/tunnel:/tunnel:ro
+    command:
+      - "-L"
+      - "127.0.0.1:${SIL_TUNNEL_PORT:-11883}:127.0.0.1:1883"
+      - "-p"
+      - "${SIL_SSH_PORT:-22}"
+      - "${SIL_SSH_USER:-deploy}@${SIL_HOST:-sil.taktflow-systems.com}"
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "${SIL_TUNNEL_PORT:-11883}"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging: *capped-logs
+    restart: unless-stopped
+
+  cloud-broker:
+    image: eclipse-mosquitto:2.0.20
+    user: "${CLOUD_UID:-1000}:${CLOUD_GID:-1000}"
+    ports:
+      - "8883:8883"
+    read_only: true
+    cap_drop: [ALL]
+    mem_limit: 128m
+    volumes:
+      - ./cloud-local/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./cloud-local/mosquitto.acl:/mosquitto/config/acl:ro
+      - ${CLOUD_STATE_DIR}/certs/broker:/mosquitto/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pidof mosquitto"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    logging: *capped-logs
+    restart: unless-stopped
+
+  cloud-connector:
+    build:
+      context: ..
+      dockerfile: gateway/cloud_connector/Dockerfile
+    user: "${CLOUD_UID:-1000}:${CLOUD_GID:-1000}"
+    network_mode: host
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    mem_limit: 128m
+    cpus: 0.5
+    depends_on:
+      sil-tunnel: { condition: service_healthy }
+      cloud-broker: { condition: service_healthy }
+    environment:
+      - MQTT_HOST=127.0.0.1
+      - MQTT_PORT=${SIL_TUNNEL_PORT:-11883}
+      - MQTT_USER=${SIL_MQTT_USER:-taktflow}
+      - MQTT_PASSWORD=${SIL_MQTT_PASSWORD:?SIL_MQTT_PASSWORD missing in the state .env}
+      - AWS_IOT_ENDPOINT=localhost
+      - AWS_IOT_PORT=8883
+      - AWS_CERT_DIR=/certs
+      - DEVICE_ID=${DEVICE_ID:-taktflow-sil-001}
+      - CLOUD_FORWARD_TOPICS=${CLOUD_FORWARD_TOPICS:-vehicle/telemetry,vehicle/dtc/new,vehicle/alerts,taktflow/cloud/status,taktflow/telemetry/stats/can_msgs_per_sec,taktflow/can/Vehicle_State/#,taktflow/can/Battery_Status/#,taktflow/can/Motor_Status/#,taktflow/can/Motor_Current/#,taktflow/can/Motor_Temperature/#,taktflow/can/Steering_Status/#,taktflow/can/Brake_Status/#,taktflow/can/Torque_Request/#,taktflow/can/Lidar_Distance/#,taktflow/can/SC_Status/#,taktflow/can/CVC_Heartbeat/#,taktflow/can/FZC_Heartbeat/#,taktflow/can/RZC_Heartbeat/#,taktflow/can/DTC_Broadcast/#}
+    volumes:
+      - ${CLOUD_STATE_DIR}/certs/device:/certs:ro
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import os; os.getpid()\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging: *capped-logs
+    restart: unless-stopped
+
+  influxdb:
+    image: influxdb:2.7
+    ports:
+      - "127.0.0.1:8086:8086"
+    mem_limit: 1g
+    environment:
+      - DOCKER_INFLUXDB_INIT_MODE=setup
+      - DOCKER_INFLUXDB_INIT_USERNAME=admin
+      - DOCKER_INFLUXDB_INIT_PASSWORD=${INFLUX_ADMIN_PASSWORD:?INFLUX_ADMIN_PASSWORD missing}
+      - DOCKER_INFLUXDB_INIT_ORG=taktflow
+      - DOCKER_INFLUXDB_INIT_BUCKET=vehicle
+      - DOCKER_INFLUXDB_INIT_RETENTION=${INFLUX_RETENTION:-30d}
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=${INFLUX_TOKEN:?INFLUX_TOKEN missing}
+    volumes:
+      - influxdb_data:/var/lib/influxdb2
+      - influxdb_config:/etc/influxdb2
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging: *capped-logs
+    restart: unless-stopped
+
+  telegraf:
+    image: telegraf:1.32
+    user: "${CLOUD_UID:-1000}:${CLOUD_GID:-1000}"
+    read_only: true
+    cap_drop: [ALL]
+    mem_limit: 256m
+    depends_on:
+      cloud-broker: { condition: service_healthy }
+      influxdb: { condition: service_healthy }
+    environment:
+      - INFLUX_TOKEN=${INFLUX_TOKEN}
+    volumes:
+      - ./cloud-local/telegraf.conf:/etc/telegraf/telegraf.conf:ro
+      - ${CLOUD_STATE_DIR}/certs/telegraf:/certs:ro
+    logging: *capped-logs
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.4.0
+    ports:
+      - "${GRAFANA_BIND:-0.0.0.0}:3000:3000"
+    mem_limit: 512m
+    depends_on:
+      influxdb: { condition: service_healthy }
+    environment:
+      - INFLUX_TOKEN=${INFLUX_TOKEN}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?GRAFANA_ADMIN_PASSWORD missing}
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_AUTH_ANONYMOUS_ORG_ROLE=Viewer
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/etc/grafana/dashboards/taktflow-cloud.json
+    volumes:
+      - ./cloud-local/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./cloud-local/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:3000/api/health | grep -q ok"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging: *capped-logs
+    restart: unless-stopped
+
+volumes:
+  influxdb_data:
+  influxdb_config:
+  grafana_data:

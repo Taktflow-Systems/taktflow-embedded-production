@@ -6,7 +6,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from cloud_connector.bridge import CloudBridge, FORWARDED_TOPICS
+from cloud_connector.bridge import (
+    DEFAULT_FORWARDED_TOPICS,
+    FORWARDED_TOPICS,
+    CloudBridge,
+    parse_forward_topics,
+)
 
 
 class TestForwardedTopics:
@@ -26,6 +31,26 @@ class TestForwardedTopics:
 
     def test_anomaly_score_not_forwarded(self):
         assert "taktflow/anomaly/score" not in FORWARDED_TOPICS
+
+
+class TestForwardTopicOverride:
+    """CLOUD_FORWARD_TOPICS replaces the default list (self-hosted cloud has no message budget)."""
+
+    def test_unset_keeps_defaults(self):
+        assert parse_forward_topics(None) == DEFAULT_FORWARDED_TOPICS
+
+    def test_blank_keeps_defaults(self):
+        assert parse_forward_topics(" , ") == DEFAULT_FORWARDED_TOPICS
+
+    def test_list_is_split_and_trimmed(self):
+        raw = "vehicle/#, taktflow/can/Motor_Status/# ,taktflow/telemetry/stats/#"
+        assert parse_forward_topics(raw) == [
+            "vehicle/#", "taktflow/can/Motor_Status/#", "taktflow/telemetry/stats/#",
+        ]
+
+    def test_defaults_are_not_mutated(self):
+        parse_forward_topics(None).append("x")
+        assert "x" not in DEFAULT_FORWARDED_TOPICS
 
 
 class TestCloudBridge:
