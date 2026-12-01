@@ -7,7 +7,8 @@
 #   cloud-broker     Mosquitto, mutual TLS on 8883 (the AWS IoT Core stand-in)
 #   telegraf         MQTT -> InfluxDB (the IoT Rule + Timestream stand-in)
 #   influxdb         time-series store, 30 day retention
-#   grafana          dashboards on :3000 (anonymous viewers, admin for edits)
+#   grafana          dashboards, alert rules, SIL control forms (anonymous viewers, admin for edits)
+#   gateway          nginx on :3000: Grafana + /sil-api/ (whitelisted SIL control API, same origin)
 #
 # Provision once:  scripts/cloud-local-setup.sh init   (certs, tunnel key, secrets)
 # Start / update:  scripts/cloud-local-setup.sh up
@@ -92,7 +93,7 @@ services:
       - AWS_IOT_PORT=8883
       - AWS_CERT_DIR=/certs
       - DEVICE_ID=${DEVICE_ID:-taktflow-sil-001}
-      - CLOUD_FORWARD_TOPICS=${CLOUD_FORWARD_TOPICS:-vehicle/telemetry,vehicle/dtc/new,vehicle/alerts,taktflow/cloud/status,taktflow/telemetry/stats/can_msgs_per_sec,taktflow/can/Vehicle_State/#,taktflow/can/Battery_Status/#,taktflow/can/Motor_Status/#,taktflow/can/Motor_Current/#,taktflow/can/Motor_Temperature/#,taktflow/can/Steering_Status/#,taktflow/can/Brake_Status/#,taktflow/can/Torque_Request/#,taktflow/can/Lidar_Distance/#,taktflow/can/SC_Status/#,taktflow/can/CVC_Heartbeat/#,taktflow/can/FZC_Heartbeat/#,taktflow/can/RZC_Heartbeat/#,taktflow/can/DTC_Broadcast/#}
+      - CLOUD_FORWARD_TOPICS=${CLOUD_FORWARD_TOPICS:-vehicle/#,taktflow/can/#,taktflow/telemetry/#,taktflow/anomaly/#,taktflow/alerts/#,taktflow/test/#,taktflow/control/#,taktflow/sap/#,taktflow/cloud/status}
     volumes:
       - ${CLOUD_STATE_DIR}/certs/device:/certs:ro
     healthcheck:
@@ -149,7 +150,7 @@ services:
   grafana:
     image: grafana/grafana:11.4.0
     ports:
-      - "${GRAFANA_BIND:-0.0.0.0}:3000:3000"
+      - "127.0.0.1:3001:3000"
     mem_limit: 512m
     depends_on:
       influxdb: { condition: service_healthy }
@@ -161,7 +162,11 @@ services:
       - GF_USERS_ALLOW_SIGN_UP=false
       - GF_ANALYTICS_REPORTING_ENABLED=false
       - GF_ANALYTICS_CHECK_FOR_UPDATES=false
-      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/etc/grafana/dashboards/taktflow-cloud.json
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/etc/grafana/dashboards/01-overview.json
+      - GF_DASHBOARDS_MIN_REFRESH_INTERVAL=1s
+      - GF_USERS_DEFAULT_THEME=dark
+      - GF_NEWS_NEWS_FEED_ENABLED=false
+      - GF_INSTALL_PLUGINS=${GRAFANA_PLUGINS:-volkovlabs-form-panel}
     volumes:
       - ./cloud-local/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./cloud-local/grafana/dashboards:/etc/grafana/dashboards:ro
@@ -172,6 +177,27 @@ services:
       timeout: 5s
       retries: 3
       start_period: 20s
+    logging: *capped-logs
+    restart: unless-stopped
+
+  gateway:
+    image: nginx:1.27-alpine
+    ports:
+      - "${GRAFANA_BIND:-0.0.0.0}:3000:3000"
+    mem_limit: 64m
+    depends_on:
+      grafana: { condition: service_healthy }
+    environment:
+      - SIL_HOST=${SIL_HOST:-sil.taktflow-systems.com}
+      - SIL_CLIENT_ID=${SIL_CLIENT_ID:-grafana-cloud}
+    volumes:
+      - ./cloud-local/nginx/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:3000/api/health | grep -q ok"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     logging: *capped-logs
     restart: unless-stopped
 
