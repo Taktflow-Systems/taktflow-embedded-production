@@ -577,7 +577,8 @@
      "unit": "none",
      "noValue": "FREE",
      "color": {
-      "mode": "thresholds"
+      "mode": "fixed",
+      "fixedColor": "green"
      },
      "mappings": [
       {
@@ -600,7 +601,7 @@
       "mode": "absolute",
       "steps": [
        {
-        "color": "text",
+        "color": "green",
         "value": null
        }
       ]
@@ -675,7 +676,7 @@
      "calcs": [
       "lastNotNull"
      ],
-     "fields": "/.*/",
+     "fields": "/^_value$/",
      "values": false
     },
     "colorMode": "value",
@@ -715,9 +716,10 @@
    "fieldConfig": {
     "defaults": {
      "unit": "none",
-     "noValue": "idle",
+     "noValue": "IDLE",
      "color": {
-      "mode": "thresholds"
+      "mode": "fixed",
+      "fixedColor": "green"
      },
      "mappings": [
       {
@@ -740,7 +742,7 @@
       "mode": "absolute",
       "steps": [
        {
-        "color": "text",
+        "color": "green",
         "value": null
        }
       ]
@@ -753,7 +755,7 @@
      "calcs": [
       "lastNotNull"
      ],
-     "fields": "/.*/",
+     "fields": "/^_value$/",
      "values": false
     },
     "colorMode": "background",
@@ -814,7 +816,7 @@
      "calcs": [
       "lastNotNull"
      ],
-     "fields": "/.*/",
+     "fields": "/^_value$/",
      "values": false
     },
     "colorMode": "value",
