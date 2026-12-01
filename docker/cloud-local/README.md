@@ -56,8 +56,8 @@ InfluxDB bucket `vehicle` (org `taktflow`, 30 days):
 Bucket `pipeline` (7 days): Telegraf's own `internal_*` metrics (gathered, written, dropped, errors).
 
 DTC reports use the `DTC_Broadcast` CAN message (one row per code: first and last seen, ECU source, status byte,
-peak occurrence count). The gateway's `taktflow/alerts/dtc/*` and `vehicle/telemetry` read decoded keys without the
-message prefix and stay empty or wrong until `gateway/can_gateway/mqtt_publisher.py` is fixed and deployed.
+peak occurrence count). The gateway also publishes one `taktflow/alerts/dtc/<code>` alert per DTC episode (measurement
+`dtc`; hold-off `DTC_ALERT_HOLDOFF_S`, default 60 s), which feeds the SAP QM mock and its notifications.
 
 ## Dashboards (folder Taktflow, linked from every dashboard's "Dashboards" menu)
 
