@@ -125,6 +125,8 @@ cmd_up() {
   [ -f "$ENV_FILE" ] || die "no $ENV_FILE; run init first"
   [ -n "$(env_get SIL_MQTT_PASSWORD)" ] || die "SIL_MQTT_PASSWORD missing; run init --sil-mqtt-password-stdin"
   compose up -d --build --remove-orphans
+  # Bind-mounted configs do not trigger a recreate; restart their readers so edits take effect.
+  compose restart cloud-broker telegraf
   compose ps
 }
 

@@ -19,7 +19,7 @@
       "description": "cloud_connector health (taktflow/cloud/status, every 30 s): connected to the cloud broker.",
       "gridPos": { "h": 4, "w": 3, "x": 0, "y": 0 },
       "datasource": { "type": "influxdb", "uid": "taktflow-influx" },
-      "targets": [ { "refId": "A", "query": "from(bucket: \"vehicle\") |> range(start: -2m) |> filter(fn: (r) => r._measurement == \"cloud_connector\" and r._field == \"connected\") |> last() |> map(fn: (r) => ({_time: r._time, _value: if r._value then 1 else 0}))" } ],
+      "targets": [ { "refId": "A", "query": "from(bucket: \"vehicle\") |> range(start: -2m) |> filter(fn: (r) => r._measurement == \"cloud_connector\" and r._field == \"connected\") |> last() |> keep(columns: [\"_time\", \"_value\"])" } ],
       "fieldConfig": { "defaults": {
         "mappings": [ { "type": "value", "options": { "1": { "text": "UP", "color": "green" }, "0": { "text": "DOWN", "color": "red" } } } ],
         "noValue": "STALE", "color": { "mode": "thresholds" },
