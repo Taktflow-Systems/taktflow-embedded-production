@@ -72,7 +72,7 @@
     "name": "DTC events",
     "target": {
      "refId": "Anno",
-     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"dtc\" and r._field == \"status\") |> group() |> map(fn: (r) => ({_time: r._time, _value: r._value, text: \"DTC \" + r.dtc}))"
+     "query": "hex = [\"0\",\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\",\"A\",\"B\",\"C\",\"D\",\"E\",\"F\"]\ntoHex = (n) => \"0x\" + hex[(n / 1048576) % 16] + hex[(n / 65536) % 16] + hex[(n / 4096) % 16] + hex[(n / 256) % 16] + hex[(n / 16) % 16] + hex[n % 16]\nfrom(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\" and r.message == \"DTC_Broadcast\") |> group(columns: [\"message\"]) |> truncateTimeColumn(unit: 100ms) |> pivot(rowKey: [\"_time\"], columnKey: [\"signal\"], valueColumn: \"_value\") |> filter(fn: (r) => exists r.DTC_Broadcast_Number and r.DTC_Broadcast_Number > 0.0) |> map(fn: (r) => ({_time: r._time, dtc: toHex(n: int(v: r.DTC_Broadcast_Number)), ecu_source: int(v: r.DTC_Broadcast_ECU_Source), status: int(v: r.DTC_Broadcast_Status), occurrence: int(v: r.DTC_Broadcast_OccurrenceCount)})) |> filter(fn: (r) => exists r.occurrence) |> group(columns: [\"dtc\", \"occurrence\"]) |> first(column: \"_time\") |> group() |> sort(columns: [\"_time\"], desc: true) |> limit(n: 200) |> map(fn: (r) => ({_time: r._time, text: \"DTC \" + r.dtc + \" (occurrence \" + string(v: r.occurrence) + \")\"}))"
     },
     "mappings": {
      "text": {
@@ -1032,7 +1032,7 @@
    ],
    "fieldConfig": {
     "defaults": {
-     "unit": "percentunit",
+     "unit": "percent",
      "custom": {
       "drawStyle": "line",
       "lineInterpolation": "linear",
@@ -1051,7 +1051,7 @@
      "color": {
       "mode": "palette-classic"
      },
-     "decimals": 3
+     "decimals": 1
     },
     "overrides": [
      {

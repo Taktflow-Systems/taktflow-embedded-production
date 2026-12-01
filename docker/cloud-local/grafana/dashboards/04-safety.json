@@ -72,7 +72,7 @@
     "name": "DTC events",
     "target": {
      "refId": "Anno",
-     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"dtc\" and r._field == \"status\") |> group() |> map(fn: (r) => ({_time: r._time, _value: r._value, text: \"DTC \" + r.dtc}))"
+     "query": "hex = [\"0\",\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\",\"A\",\"B\",\"C\",\"D\",\"E\",\"F\"]\ntoHex = (n) => \"0x\" + hex[(n / 1048576) % 16] + hex[(n / 65536) % 16] + hex[(n / 4096) % 16] + hex[(n / 256) % 16] + hex[(n / 16) % 16] + hex[n % 16]\nfrom(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\" and r.message == \"DTC_Broadcast\") |> group(columns: [\"message\"]) |> truncateTimeColumn(unit: 100ms) |> pivot(rowKey: [\"_time\"], columnKey: [\"signal\"], valueColumn: \"_value\") |> filter(fn: (r) => exists r.DTC_Broadcast_Number and r.DTC_Broadcast_Number > 0.0) |> map(fn: (r) => ({_time: r._time, dtc: toHex(n: int(v: r.DTC_Broadcast_Number)), ecu_source: int(v: r.DTC_Broadcast_ECU_Source), status: int(v: r.DTC_Broadcast_Status), occurrence: int(v: r.DTC_Broadcast_OccurrenceCount)})) |> filter(fn: (r) => exists r.occurrence) |> group(columns: [\"dtc\", \"occurrence\"]) |> first(column: \"_time\") |> group() |> sort(columns: [\"_time\"], desc: true) |> limit(n: 200) |> map(fn: (r) => ({_time: r._time, text: \"DTC \" + r.dtc + \" (occurrence \" + string(v: r.occurrence) + \")\"}))"
     },
     "mappings": {
      "text": {
@@ -485,7 +485,7 @@
   },
   {
    "type": "stat",
-   "title": "DTC events",
+   "title": "DTC codes broadcast",
    "description": "",
    "datasource": {
     "type": "influxdb",
@@ -498,7 +498,7 @@
       "type": "influxdb",
       "uid": "taktflow-influx"
      },
-     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"dtc\" and r._field == \"status\") |> group() |> count() |> keep(columns: [\"_value\"])"
+     "query": "hex = [\"0\",\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\",\"A\",\"B\",\"C\",\"D\",\"E\",\"F\"]\ntoHex = (n) => \"0x\" + hex[(n / 1048576) % 16] + hex[(n / 65536) % 16] + hex[(n / 4096) % 16] + hex[(n / 256) % 16] + hex[(n / 16) % 16] + hex[n % 16]\nfrom(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\" and r.message == \"DTC_Broadcast\") |> group(columns: [\"message\"]) |> truncateTimeColumn(unit: 100ms) |> pivot(rowKey: [\"_time\"], columnKey: [\"signal\"], valueColumn: \"_value\") |> filter(fn: (r) => exists r.DTC_Broadcast_Number and r.DTC_Broadcast_Number > 0.0) |> map(fn: (r) => ({_time: r._time, dtc: toHex(n: int(v: r.DTC_Broadcast_Number)), ecu_source: int(v: r.DTC_Broadcast_ECU_Source), status: int(v: r.DTC_Broadcast_Status), occurrence: int(v: r.DTC_Broadcast_OccurrenceCount)})) |> filter(fn: (r) => exists r.occurrence) |> group(columns: [\"dtc\", \"occurrence\"]) |> first(column: \"_time\") |> group() |> group(columns: [\"dtc\"]) |> first(column: \"_time\") |> group() |> count(column: \"dtc\") |> map(fn: (r) => ({_value: r.dtc}))"
     }
    ],
    "fieldConfig": {
@@ -517,7 +517,7 @@
         "value": null
        },
        {
-        "color": "red",
+        "color": "orange",
         "value": 1
        }
       ]
@@ -1312,7 +1312,7 @@
   },
   {
    "type": "table",
-   "title": "DTC events",
+   "title": "DTC events (CAN DTC_Broadcast)",
    "description": "",
    "datasource": {
     "type": "influxdb",
@@ -1325,7 +1325,7 @@
       "type": "influxdb",
       "uid": "taktflow-influx"
      },
-     "query": "from(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"dtc\") |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\") |> group() |> drop(columns: [\"_start\", \"_stop\", \"_measurement\"]) |> sort(columns: [\"_time\"], desc: true) |> limit(n: 200)"
+     "query": "hex = [\"0\",\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\",\"A\",\"B\",\"C\",\"D\",\"E\",\"F\"]\ntoHex = (n) => \"0x\" + hex[(n / 1048576) % 16] + hex[(n / 65536) % 16] + hex[(n / 4096) % 16] + hex[(n / 256) % 16] + hex[(n / 16) % 16] + hex[n % 16]\nfrom(bucket: \"vehicle\") |> range(start: v.timeRangeStart, stop: v.timeRangeStop) |> filter(fn: (r) => r._measurement == \"can\" and r.message == \"DTC_Broadcast\") |> group(columns: [\"message\"]) |> truncateTimeColumn(unit: 100ms) |> pivot(rowKey: [\"_time\"], columnKey: [\"signal\"], valueColumn: \"_value\") |> filter(fn: (r) => exists r.DTC_Broadcast_Number and r.DTC_Broadcast_Number > 0.0) |> map(fn: (r) => ({_time: r._time, dtc: toHex(n: int(v: r.DTC_Broadcast_Number)), ecu_source: int(v: r.DTC_Broadcast_ECU_Source), status: int(v: r.DTC_Broadcast_Status), occurrence: int(v: r.DTC_Broadcast_OccurrenceCount)})) |> filter(fn: (r) => exists r.occurrence) |> group(columns: [\"dtc\", \"occurrence\"]) |> first(column: \"_time\") |> group() |> sort(columns: [\"_time\"], desc: true) |> limit(n: 200)"
     }
    ],
    "fieldConfig": {
@@ -1348,7 +1348,7 @@
       "properties": [
        {
         "id": "displayName",
-        "value": "Time"
+        "value": "First seen"
        },
        {
         "id": "unit",
@@ -1371,12 +1371,36 @@
      {
       "matcher": {
        "id": "byName",
-       "options": "type"
+       "options": "ecu_source"
       },
       "properties": [
        {
         "id": "displayName",
-        "value": "Source type"
+        "value": "ECU source"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "status"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Status byte"
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "occurrence"
+      },
+      "properties": [
+       {
+        "id": "displayName",
+        "value": "Occurrence"
        }
       ]
      }
@@ -1393,6 +1417,20 @@
     },
     "sortBy": []
    },
+   "transformations": [
+    {
+     "id": "organize",
+     "options": {
+      "indexByName": {
+       "_time": 0,
+       "dtc": 1,
+       "ecu_source": 2,
+       "status": 3,
+       "occurrence": 4
+      }
+     }
+    }
+   ],
    "id": 14,
    "gridPos": {
     "x": 0,
