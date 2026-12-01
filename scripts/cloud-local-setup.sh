@@ -125,8 +125,15 @@ cmd_up() {
   [ -f "$ENV_FILE" ] || die "no $ENV_FILE; run init first"
   [ -n "$(env_get SIL_MQTT_PASSWORD)" ] || die "SIL_MQTT_PASSWORD missing; run init --sil-mqtt-password-stdin"
   compose up -d --build --remove-orphans
+  local tok; tok="$(env_get INFLUX_TOKEN)"
+  if compose exec -T influxdb influx bucket list --org taktflow --token "$tok" --name pipeline >/dev/null 2>&1; then
+    say same "bucket pipeline"
+  else
+    compose exec -T influxdb influx bucket create --org taktflow --token "$tok" --name pipeline --retention 7d >/dev/null
+    say created "bucket pipeline (Telegraf self-metrics, 7 d)"
+  fi
   # Bind-mounted configs do not trigger a recreate; restart their readers so edits take effect.
-  compose restart cloud-broker telegraf
+  compose restart cloud-broker telegraf gateway
   compose ps
 }
 
