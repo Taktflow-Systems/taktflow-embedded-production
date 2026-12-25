@@ -263,10 +263,10 @@ static const Rte_RunnableConfigType rzc_runnable_config[] = {
     { Swc_RzcSensorFeeder_MainFunction,           10u,     6u, 0xFFu },
     { Com_MainFunction_Tx,                        10u,     5u, 0xFFu },
     { Can_MainFunction_BusOff,                    10u,     4u, 0xFFu },
-    { Swc_Heartbeat_MainFunction,                 50u,     3u, 0x05u },
-    { Swc_Battery_MainFunction,                  100u,     2u, 0x04u },
-    { Swc_TempMonitor_MainFunction,              100u,     1u, 0x03u },
-    { Swc_RzcSafety_MainFunction,                100u,     0u, 0x06u },
+    { Swc_RzcSafety_MainFunction,                 10u,     3u, 0x06u },
+    { Swc_Heartbeat_MainFunction,                 50u,     2u, 0x05u },
+    { Swc_Battery_MainFunction,                  100u,     1u, 0x04u },
+    { Swc_TempMonitor_MainFunction,              100u,     0u, 0x03u },
 };
 
 #define RZC_RUNNABLE_COUNT  (sizeof(rzc_runnable_config) / sizeof(rzc_runnable_config[0]))

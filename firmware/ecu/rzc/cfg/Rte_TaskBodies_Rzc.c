@@ -43,10 +43,10 @@ extern void Com_MainFunction_Rx(void);
 extern void Swc_RzcSensorFeeder_MainFunction(void);
 extern void Com_MainFunction_Tx(void);
 extern void Can_MainFunction_BusOff(void);
+extern void Swc_RzcSafety_MainFunction(void);
 extern void Swc_Heartbeat_MainFunction(void);
 extern void Swc_Battery_MainFunction(void);
 extern void Swc_TempMonitor_MainFunction(void);
-extern void Swc_RzcSafety_MainFunction(void);
 
 /**
  * @brief   1 ms period-group task (2 runnables)
@@ -64,7 +64,7 @@ void Os_Task_Rzc_1ms(void)
 }
 
 /**
- * @brief   10 ms period-group task (6 runnables)
+ * @brief   10 ms period-group task (7 runnables)
  * @note    Activated by schedule table OS_TABLE_RZC_10MS at every
  *          counter tick with tick % 10 == 0.
  */
@@ -80,6 +80,8 @@ void Os_Task_Rzc_10ms(void)
     Swc_RzcSensorFeeder_MainFunction();
     Com_MainFunction_Tx();
     Can_MainFunction_BusOff();
+    Swc_RzcSafety_MainFunction();
+    (void)WdgM_CheckpointReached(0x06u);
     (void)TerminateTask();
 }
 
@@ -98,7 +100,7 @@ void Os_Task_Rzc_50ms(void)
 }
 
 /**
- * @brief   100 ms period-group task (3 runnables)
+ * @brief   100 ms period-group task (2 runnables)
  * @note    Activated by schedule table OS_TABLE_RZC_100MS at every
  *          counter tick with tick % 100 == 0.
  */
@@ -110,8 +112,6 @@ void Os_Task_Rzc_100ms(void)
     (void)WdgM_CheckpointReached(0x04u);
     Swc_TempMonitor_MainFunction();
     (void)WdgM_CheckpointReached(0x03u);
-    Swc_RzcSafety_MainFunction();
-    (void)WdgM_CheckpointReached(0x06u);
     (void)TerminateTask();
 }
 
