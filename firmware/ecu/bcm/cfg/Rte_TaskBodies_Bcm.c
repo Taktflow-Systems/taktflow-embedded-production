@@ -65,6 +65,18 @@ void Os_Task_Bcm_10ms(void)
 }
 
 /**
+ * @brief   50 ms period-group task (0 runnables)
+ * @note    Activated by schedule table OS_TABLE_BCM_50MS at every
+ *          counter tick with tick % 50 == 0.
+ */
+void Os_Task_Bcm_50ms(void)
+{
+    Os_TaskMap_RunMappedFunctions(OS_TASK_BCM_50MS);
+
+    (void)TerminateTask();
+}
+
+/**
  * @brief   100 ms period-group task (1 runnable)
  * @note    Activated by schedule table OS_TABLE_BCM_100MS at every
  *          counter tick with tick % 100 == 0.

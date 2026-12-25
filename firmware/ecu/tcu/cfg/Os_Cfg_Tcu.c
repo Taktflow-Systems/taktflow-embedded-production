@@ -41,7 +41,7 @@
 static const Os_TaskConfigType tcu_os_task_cfg[OS_TASK_COUNT_TCU] = {
     /* Name, Entry, Priority, ActivationLimit, AutostartMask, Extended, Schedule */
     { "Tcu_1ms", Os_Task_Tcu_1ms, OS_TASK_PRIO_TCU_1MS, 1u, 0u, FALSE, FULL },
-    { "Tcu_10ms", Os_Task_Tcu_10ms, OS_TASK_PRIO_TCU_10MS, 1u, 0u, FALSE, FULL },
+    { "Tcu_50ms", Os_Task_Tcu_50ms, OS_TASK_PRIO_TCU_50MS, 1u, 0u, FALSE, FULL },
     { "Tcu_Idle", Os_Task_Tcu_Idle, (uint8)(OS_MAX_PRIORITIES - 1u), 1u, 1u, FALSE, FULL },
 };
 
@@ -53,15 +53,15 @@ static const Os_ExpiryPointConfigType tcu_os_ep_1ms[1] = {
     /* Offset, TaskID, EventMask */
     { 1u, OS_TASK_TCU_1MS, 0u },
 };
-static const Os_ExpiryPointConfigType tcu_os_ep_10ms[1] = {
+static const Os_ExpiryPointConfigType tcu_os_ep_50ms[1] = {
     /* Offset, TaskID, EventMask */
-    { 10u, OS_TASK_TCU_10MS, 0u },
+    { 50u, OS_TASK_TCU_50MS, 0u },
 };
 
 static const Os_ScheduleTableConfigType tcu_os_sched_table_cfg[OS_SCHED_TABLE_COUNT_TCU] = {
     /* Name, Duration, Repeating, ExpiryPoints, ExpiryPointCount */
     { "Tcu_1ms", 1u, TRUE, tcu_os_ep_1ms, 1u },
-    { "Tcu_10ms", 10u, TRUE, tcu_os_ep_10ms, 1u },
+    { "Tcu_50ms", 50u, TRUE, tcu_os_ep_50ms, 1u },
 };
 
 /* ==================================================================
@@ -71,7 +71,7 @@ static const Os_ScheduleTableConfigType tcu_os_sched_table_cfg[OS_SCHED_TABLE_CO
 static const Os_StackMonitorConfigType tcu_os_stack_cfg[OS_TASK_COUNT_TCU] = {
     /* TaskID, BudgetBytes */
     { OS_TASK_TCU_1MS, 1024u },
-    { OS_TASK_TCU_10MS, 1024u },
+    { OS_TASK_TCU_50MS, 1024u },
     { OS_TASK_TCU_IDLE, 1024u },
 };
 
@@ -85,13 +85,13 @@ static const Os_StackMonitorConfigType tcu_os_stack_cfg[OS_TASK_COUNT_TCU] = {
  * ================================================================== */
 
 static uint8 tcu_os_stack_1ms[1024] __attribute__((aligned(8)));
-static uint8 tcu_os_stack_10ms[1024] __attribute__((aligned(8)));
+static uint8 tcu_os_stack_50ms[1024] __attribute__((aligned(8)));
 static uint8 tcu_os_stack_idle[1024] __attribute__((aligned(8)));
 
 static const Os_TaskStackConfigType tcu_os_task_stack_cfg[OS_TASK_COUNT_TCU] = {
     /* TaskID, StackBase, SizeBytes */
     { OS_TASK_TCU_1MS, tcu_os_stack_1ms, 1024u },
-    { OS_TASK_TCU_10MS, tcu_os_stack_10ms, 1024u },
+    { OS_TASK_TCU_50MS, tcu_os_stack_50ms, 1024u },
     { OS_TASK_TCU_IDLE, tcu_os_stack_idle, 1024u },
 };
 

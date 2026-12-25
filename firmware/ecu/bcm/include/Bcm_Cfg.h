@@ -547,7 +547,7 @@
  * ==================================================================== */
 
 #ifndef BCM_RTE_PERIOD_MS
-  #define BCM_RTE_PERIOD_MS    50u
+  #define BCM_RTE_PERIOD_MS    10u
 #endif
 #ifndef BCM_COMM_TIMEOUT
   #define BCM_COMM_TIMEOUT   200u

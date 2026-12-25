@@ -44,9 +44,9 @@ extern void Swc_Brake_MainFunction(void);
 extern void Swc_Lidar_MainFunction(void);
 extern void Swc_FzcSafety_MainFunction(void);
 extern void Swc_Buzzer_MainFunction(void);
+extern void Can_MainFunction_BusOff(void);
 extern void Swc_FzcCanMonitor_Check(void);
 extern void Com_MainFunction_Tx(void);
-extern void Can_MainFunction_BusOff(void);
 extern void Swc_Heartbeat_MainFunction(void);
 
 /**
@@ -72,9 +72,9 @@ void Os_Task_Fzc_10ms(void)
     (void)WdgM_CheckpointReached(0x04u);
     Swc_Buzzer_MainFunction();
     (void)WdgM_CheckpointReached(0x05u);
+    Can_MainFunction_BusOff();
     Swc_FzcCanMonitor_Check();
     Com_MainFunction_Tx();
-    Can_MainFunction_BusOff();
     (void)TerminateTask();
 }
 

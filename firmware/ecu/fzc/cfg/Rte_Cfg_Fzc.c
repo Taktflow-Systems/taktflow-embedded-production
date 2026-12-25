@@ -264,9 +264,9 @@ static const Rte_RunnableConfigType fzc_runnable_config[] = {
     { Swc_Lidar_MainFunction,                     10u,     6u, 0x02u },
     { Swc_FzcSafety_MainFunction,                 10u,     5u, 0x04u },
     { Swc_Buzzer_MainFunction,                    10u,     4u, 0x05u },
-    { Swc_FzcCanMonitor_Check,                    10u,     3u, 0xFFu },
-    { Com_MainFunction_Tx,                        10u,     2u, 0xFFu },
-    { Can_MainFunction_BusOff,                    10u,     1u, 0xFFu },
+    { Can_MainFunction_BusOff,                    10u,     3u, 0xFFu },
+    { Swc_FzcCanMonitor_Check,                    10u,     2u, 0xFFu },
+    { Com_MainFunction_Tx,                        10u,     1u, 0xFFu },
     { Swc_Heartbeat_MainFunction,                 50u,     0u, 0x03u },
 };
 

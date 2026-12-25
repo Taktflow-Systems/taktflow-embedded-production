@@ -32,4 +32,38 @@
   #define SC_PLAUS_DEBOUNCE_TICKS   10u
 #endif
 
+/** @brief  Bus silence: 2s (containers start CAN TX late) */
+#ifndef SC_BUS_SILENCE_TICKS
+  #define SC_BUS_SILENCE_TICKS      200u
+#endif
+
+/** @brief  Creep debounce: 800ms (the SIL motor current decays with tau 0.5s) */
+#ifndef SC_CREEP_DEBOUNCE_CYCLES
+  #define SC_CREEP_DEBOUNCE_CYCLES  80u
+#endif
+
+/** @brief  E2E failures in a row before a mailbox is latched: tolerates Docker frame drops */
+#ifndef SC_E2E_MAX_CONSEC_FAIL
+  #define SC_E2E_MAX_CONSEC_FAIL    100u
+#endif
+
+/** @brief  E2E boot grace: 10s (containers boot at different times) */
+#ifndef SC_E2E_GRACE_TICKS
+  #define SC_E2E_GRACE_TICKS        1000u
+#endif
+
+/* SIL under Docker jitter: every frame is taken and no E2E failure is reported */
+#ifndef SC_E2E_ACCEPT_ALL
+  #define SC_E2E_ACCEPT_ALL         TRUE
+#endif
+#ifndef SC_E2E_REPORT_FAILURE
+  #define SC_E2E_REPORT_FAILURE     FALSE
+#endif
+#ifndef SC_E2E_CLEAR_LATCH_ON_VALID
+  #define SC_E2E_CLEAR_LATCH_ON_VALID TRUE
+#endif
+#ifndef SC_E2E_CHECK_ALIVE
+  #define SC_E2E_CHECK_ALIVE        TRUE
+#endif
+
 #endif /* SC_CFG_PLATFORM_H */

@@ -14984,9 +14984,9 @@
                           <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/Taktflow/SWCs/RZC/RZC_Swc_RzcSensorFeeder/RZC_Swc_RzcSensorFeeder_IB/Swc_RzcSensorFeeder_Init</START-ON-EVENT-REF>
                         </INIT-EVENT>
                         <TIMING-EVENT>
-                          <SHORT-NAME>TE_Swc_RzcSensorFeeder_MainFunction_10ms</SHORT-NAME>
+                          <SHORT-NAME>TE_Swc_RzcSensorFeeder_MainFunction_1ms</SHORT-NAME>
                           <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/Taktflow/SWCs/RZC/RZC_Swc_RzcSensorFeeder/RZC_Swc_RzcSensorFeeder_IB/Swc_RzcSensorFeeder_MainFunction</START-ON-EVENT-REF>
-                          <PERIOD>0.01</PERIOD>
+                          <PERIOD>0.001</PERIOD>
                         </TIMING-EVENT>
                       </EVENTS>
                       <RUNNABLES>
