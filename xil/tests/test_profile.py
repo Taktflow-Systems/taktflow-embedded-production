@@ -311,3 +311,11 @@ def test_the_sc_watchdog_drops_the_relay_only_when_wdi_stands_still():
     assert relay_after(10, 3000) == 1.0
     assert relay_after(0, 1500) == 1.0
     assert relay_after(0, 1700) == 0.0
+
+
+def test_the_watchdog_restarts_the_sc_once_with_its_reset_cause(monkeypatch):
+    applied = []
+    monkeypatch.setattr(FakeEngine, "capabilities", FakeEngine.capabilities | {"node.restart"})
+    monkeypatch.setattr(FakeEngine, "apply", lambda self, stimulus: applied.append(stimulus))
+    assert relay_after(0, 2500) == 0.0
+    assert [(s.action, dict(s.args)) for s in applied] == [("node.restart", {"node": "sc", "reset": "watchdog"})]

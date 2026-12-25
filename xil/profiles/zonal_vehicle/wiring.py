@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from xil.contract import Engine, Probe
+from xil.contract import Engine, Probe, Stimulus
 
 R_EN, L_EN = 5, 6
 RELAY_PIN, WDI_PIN = 0, 5
@@ -79,7 +79,9 @@ def _servos(engine: Engine) -> dict[str, float]:
 
 
 class Watchdog:
-    """The external watchdog of the SC: with the relay closed and WDI still for its time, the SC is reset."""
+    """The external watchdog of the SC: with the relay closed and WDI still for its time, the SC is reset.
+
+    On a world that can restart a program it comes back with the reset cause, elsewhere only the relay drops."""
 
     def __init__(self) -> None:
         self.reset()
@@ -94,8 +96,10 @@ class Watchdog:
             self.tripped = False  # a restarted SC begins with the pin low
         if level != self._level or not pins[RELAY_PIN]:
             self._level, self._changed_us = level, t_us
-        elif t_us - self._changed_us >= WATCHDOG_US:
+        elif t_us - self._changed_us >= WATCHDOG_US and not self.tripped:
             self.tripped = True
+            if {"clock.virtual", "node.restart"} <= engine.capabilities:
+                engine.apply(Stimulus("node.restart", {"node": "sc", "reset": "watchdog"}))
 
 
 def actuators(engine: Engine) -> Mapping[str, float]:

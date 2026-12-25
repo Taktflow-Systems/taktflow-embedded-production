@@ -339,11 +339,11 @@ def ecu_nodes() -> list[NodeSpec]:
 
 
 def drive(engine, seconds: float, start_ms: int = 0) -> list:
-    """Advance with the two sensor frames a standing vehicle needs, every 10 ms."""
+    """Advance with the two sensor frames a standing vehicle needs, every 10 ms. A lidar that never moves is a fault."""
     got = []
     for ms in range(start_ms + 10, start_ms + int(seconds * 1000) + 1, 10):
         got += engine.advance(ms * 1000)
-        engine.send("can0", 0x600, struct.pack("<H6x", 8191))
+        engine.send("can0", 0x600, struct.pack("<H4xH", 8191, 1000 + ms // 10 % 2 * 3))
         engine.send("can0", 0x601, struct.pack("<4H", 0, 250, 12600, 0))
     return got
 

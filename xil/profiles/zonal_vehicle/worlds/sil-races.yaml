@@ -21,7 +21,7 @@ nodes:
   sc:
     binding: software
     buses: {vcan0: can0}
-    options: {program: "{ecus}/sc", env: {CAN_INTERFACE: vcan0}}
+    options: {program: "{ecus}/sc", env: {CAN_INTERFACE: vcan0}, restart_env: {watchdog: {SC_RESET_CAUSE: watchdog}}}
   bcm:
     binding: software
     buses: {vcan0: can0}
