@@ -29,6 +29,24 @@ class LockstepError(RuntimeError):
     """The engine cannot go on: a call it does not serve, or a program that does not answer. Names the node."""
 
 
+MEMORY = Path("/dev/shm")
+MEMORY_ROOM = 512 << 20  # free bytes: the program logs of many parallel worlds must fit
+
+
+def run_root() -> str | None:
+    """Where run folders go: into memory, as a stalling disk must not look like a hung program; else None.
+
+    A temporary folder other than /tmp was chosen by somebody and is kept."""
+    if tempfile.gettempdir() != "/tmp":
+        return None
+    try:
+        if os.access(MEMORY, os.W_OK) and shutil.disk_usage(MEMORY).free >= MEMORY_ROOM:
+            return str(MEMORY)
+    except OSError:
+        pass
+    return None
+
+
 def _release(states: dict[int, branch.State], folder: Path, lock: int | None) -> None:
     for state in states.values():
         state.destroy()
@@ -88,7 +106,7 @@ class LockstepEngine:
                 raise LockstepError(f"{program.name}: {why}")
         self.cpu, lock = claim_cpu(self._wanted_cpu)
         self.programs = programs
-        self.folder_of_run = Path(tempfile.mkdtemp(prefix="xil-lockstep-")).resolve()
+        self.folder_of_run = Path(tempfile.mkdtemp(prefix="xil-lockstep-", dir=run_root())).resolve()
         world = self.kernel.xk_new(self.bitrate, len(nodes), len(self._buses))
         live = branch.State(self.kernel, world, self.folder_of_run / "0", [None] * len(nodes), [None] * len(nodes))
         live.folder.mkdir()

@@ -1,6 +1,6 @@
 # CVC, FZC and RZC are the real STM32G474 images in Renode; SC, BCM, ICU and TCU have no image here.
 # Stand-ins: their frames, E2E fields included, are replayed by time from a recorded run of world "sil"
-# (XIL_STANDIN_RUN). They do not react to anything the images do.
+# (XIL_STANDIN_RUN). They never react, so a verdict that needs them or a constant is not_applicable; not reproducible.
 # Environment: XIL_RENODE (emulator), XIL_IMAGES (cvc.elf, fzc.elf, rzc.elf), XIL_STANDIN_RUN. See engine/renode.
 # Differences to "sil": no sensors (the STM32 ADC, SPI and PWM drivers are stubs, and the images are not built
 # with HIL=1, so 0x600 and 0x601 are ignored); no Pwm or Dio registers; no bus or node faults; no kept worlds;

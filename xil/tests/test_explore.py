@@ -565,3 +565,91 @@ def test_a_campaign_that_dies_says_so(tmp_path, monkeypatch):
         search.run()
     status = read(tmp_path / "state" / "status.json")
     assert status["state"] == "failed" and "engine broke" in status["error"]
+
+
+class UnevenEngine(FlakyEngine):
+    """Says itself that two equal runs can differ."""
+
+    reproducible = False
+
+
+def test_an_engine_that_says_it_is_not_reproducible_gives_no_such_finding(tmp_path):
+    registry.register("engine", "uneven", "xil.tests.test_explore:UnevenEngine")
+    seeds = tmp_path / "seeds"
+    seeds.mkdir()
+    dump(from_dict(FAILING), seeds / "a.yaml")
+    status = campaign(tmp_path, engine="uneven", seeds=seeds, runs=1).run()
+    assert [row["kind"] for row in status["findings"]] == [] and status["counts"]["unconfirmed"] == 1
+
+
+# ---- an engine failure counts when it repeats: a host that stalls once must not make a finding ----
+
+
+class OnceEngine(ToyEngine):
+    """The first start of each seed from 600 on fails: the host, not the system. A file remembers it across workers."""
+
+    def __init__(self, folder=None, bug=False):
+        super().__init__(folder, bug)
+        self.folder = folder
+
+    def start(self, nodes, probes, seed):
+        if seed >= 600:
+            marker = self.folder / f"started-{seed}"
+            first = not marker.exists()
+            with marker.open("a") as file:
+                file.write("x")
+            if first:
+                self.fail()
+        super().start(nodes, probes, seed)
+
+
+class HangOnceEngine(OnceEngine):
+    def fail(self):
+        time.sleep(60)
+
+
+class RaiseOnceEngine(OnceEngine):
+    def fail(self):
+        raise RuntimeError("no answer: the program hangs")
+
+
+class CountedHangEngine(OnceEngine):
+    def fail(self):
+        """Never once only: see start."""
+
+    def start(self, nodes, probes, seed):
+        if seed >= 600:
+            with (self.folder / f"started-{seed}").open("a") as file:
+                file.write("x")
+            time.sleep(60)
+        ToyEngine.start(self, nodes, probes, seed)
+
+
+def once(tmp_path, engine, seeds, **options):
+    registry.register("engine", engine.__name__, f"xil.tests.test_explore:{engine.__name__}")
+    scenarios = [from_dict({**FAILING, "seed": seed}) for seed in seeds]
+    search = campaign(tmp_path, engine=engine.__name__, seeds=seeded(tmp_path, *scenarios), **options)
+    return search.run(), scenarios
+
+
+@pytest.mark.parametrize("engine, signature", [(HangOnceEngine, "engine:hang"),
+                                               (RaiseOnceEngine, "engine:RuntimeError:no answer: the program hangs")])
+def test_an_engine_failure_that_does_not_repeat_is_unconfirmed_and_its_scenario_kept(tmp_path, engine, signature):
+    status, [scenario] = once(tmp_path, engine, [666], runs=1, run_timeout_s=3)
+    assert status["findings"] == [] and status["runs"] == 1
+    assert status["counts"]["engine"] == 0 and status["counts"]["unconfirmed"] == 1 and status["counts"]["pass"] == 1
+    assert status["unconfirmed_signatures"] == {signature: 1}
+    assert load(tmp_path / "state" / "unconfirmed" / f"{scenario.id}.json").id == scenario.id
+
+
+def test_a_program_that_hangs_again_is_a_finding_after_two_runs(tmp_path):
+    status, [scenario] = once(tmp_path, CountedHangEngine, [666], runs=1, run_timeout_s=3)
+    assert [(row["signature"], row["count"]) for row in status["findings"]] == [("engine:hang", 1)]
+    assert status["runs"] == 1 and status["counts"]["engine"] == 1
+    assert (tmp_path / "started-666").read_text() == "xx"
+
+
+def test_many_stalls_at_once_do_not_end_the_campaign(tmp_path, monkeypatch):
+    monkeypatch.setattr("xil.explore.campaign.MAX_ENGINE_FAILURES_IN_A_ROW", 2)
+    status, _ = once(tmp_path, RaiseOnceEngine, [666, 667, 668, 669], runs=4)
+    assert status["state"] == "stopped" and status["findings"] == [] and status["counts"]["unconfirmed"] == 4

@@ -121,6 +121,7 @@ class Campaign:
         self._resume()
         self._queue_seeds(seeds)
         self.shrinks: deque[tuple[str, Scenario]] = deque(self.findings.unshrunk())
+        self.retries: deque[dict[str, Any]] = deque()  # jobs after their first engine failure
         self._stopping = self._abort = self._hard = False
         self._engine_streak = 0
 
@@ -235,7 +236,7 @@ class Campaign:
         return self.minutes is not None and time.monotonic() - self._started >= self.minutes * 60 + SHRINK_GRACE_S
 
     def _work_left(self) -> bool:
-        return self._scenarios_wanted() or (bool(self.shrinks) and not self._abort)
+        return self._scenarios_wanted() or (bool(self.shrinks or self.retries) and not self._abort)
 
     def _loop(self, pool: Pool) -> None:
         written = 0.0
@@ -270,7 +271,9 @@ class Campaign:
     def _dispatch(self, pool: Pool) -> None:
         """Give idle workers work; a shrink goes first when it has its turn."""
         for slot in pool.idle():
-            if self.shrinks and not self._abort and self._may_shrink(pool):
+            if self.retries and not self._abort:  # also when no new scenario is wanted: a first failure says nothing
+                pool.send(slot, self.retries.popleft())
+            elif self.shrinks and not self._abort and self._may_shrink(pool):
                 signature, scenario = self.shrinks.popleft()
                 self._shrink_after = self._session_runs + RUNS_BETWEEN_SHRINKS
                 row = self.findings.rows.get(signature, {})
@@ -321,6 +324,8 @@ class Campaign:
             self._engine_failure(job, scenario, payload)
             return
         self._engine_streak = 0
+        if "failed_once" in job:
+            self._unconfirmed(job.pop("failed_once"), scenario)
         if job["kind"] == "shrink":
             self._add_time(payload["simulated_us"])
             shown = dict(payload["shown"] or {})
@@ -412,22 +417,41 @@ class Campaign:
         folder.mkdir(exist_ok=True)
         write_json(folder / f"{scenario.id}.json", scenario.to_dict())
 
+    def _unconfirmed(self, signature: str, scenario: Scenario) -> None:
+        self.counts["unconfirmed"] += 1
+        self.unconfirmed[signature] = self.unconfirmed.get(signature, 0) + 1
+        self._keep_unconfirmed(scenario)
+
     def _engine_failure(self, job: dict[str, Any], scenario: Scenario, payload: dict[str, Any]) -> None:
-        """A hang, a dead worker or an exception of the world. The scenario is kept, never dropped."""
+        """A hang, a dead worker or an exception of the world counts when the same job fails so twice.
+
+        The first time it runs once more: a host that stalls is not the system. The scenario is never dropped."""
         if self._abort and payload["type"] == "died":
             if job["kind"] == "run":
                 self.queue.append(scenario)
             return
+        signature = ":".join(part for part in ("engine", payload["type"], payload.get("cause", "")) if part)
+        first = job.get("failed_once")
+        if first is None:
+            self.retries.append({**job, "failed_once": signature})
+            return
         if job["kind"] == "run":
             self.total_runs += 1
-            self.counts["engine"] += 1
-        signature = ":".join(part for part in ("engine", payload["type"], payload.get("cause", "")) if part)
+        self._engine_streak += 1
+        if first == signature:
+            if job["kind"] == "run":
+                self.counts["engine"] += 1
+            self._record_engine(signature, scenario, payload)
+        else:  # two different failures: neither has repeated
+            self.unconfirmed[first] = self.unconfirmed.get(first, 0) + 1
+            self._unconfirmed(signature, scenario)
+        if self._engine_streak >= MAX_ENGINE_FAILURES_IN_A_ROW:
+            raise CampaignError(f"{self._engine_streak} engine failures in a row, last: {payload['detail']}")
+
+    def _record_engine(self, signature: str, scenario: Scenario, payload: dict[str, Any]) -> None:
         self.findings.record(signature, "engine", scenario, self.total_runs,
                              {"world": self.world_name, "message": payload["detail"], **self.build,
                               "programs": self.programs})
-        self._engine_streak += 1
-        if self._engine_streak >= MAX_ENGINE_FAILURES_IN_A_ROW:
-            raise CampaignError(f"{self._engine_streak} engine failures in a row, last: {payload['detail']}")
 
     def _branching(self) -> dict[str, Any]:
         return {"futures": self.futures, "off": self.branching_off, "kept_states": self.kept_states,
@@ -466,6 +490,7 @@ class Campaign:
         self.corpus.save()
         self.findings.save()
         pending = [row for slot in pool.busy() for row in unfinished(slot.job)]
+        pending += [job["scenario"] for job in self.retries if job["kind"] == "run"]
         pending += [scenario.to_dict() for scenario in self.queue]
         write_json(self.state / "campaign.json", {
             "schema": CAMPAIGN_SCHEMA, "seed": self.seed, "runs": self.total_runs, "simulated_us": self.simulated_us,

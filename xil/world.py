@@ -8,7 +8,7 @@ import hashlib
 import struct
 import time
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -129,6 +129,24 @@ def overall(verdicts: Iterable[Verdict]) -> Status:
     return Status.INCONCLUSIVE
 
 
+def without_stand_ins(found: Iterable[Verdict], clean: Iterable[Verdict], why: str) -> list[Verdict]:
+    """A judge's verdicts, held against those of its twin that saw nothing a stand-in or a stated value made.
+
+    A pass stands as far as the twin passes too, with the twin's words; a failure stands when the twin fails alike."""
+    clean, out = list(clean), []
+    for verdict in found:
+        twins = [other for other in clean if (other.oracle, other.status) == (verdict.oracle, verdict.status)]
+        if verdict.status is Status.PASS:
+            kept = twins[0] if twins else None
+        elif verdict.status is Status.FAIL:
+            kept = verdict if any(other.signature == verdict.signature for other in twins) else None
+        else:
+            kept = verdict
+        out.append(kept or replace(verdict, status=Status.NOT_APPLICABLE, message=f"{why}: {verdict.message}",
+                                   signature="", reason="stand_in"))
+    return out
+
+
 class World:
     """One system under test. `run` executes a scenario; `open`, `advance`, `apply` and `finish` are its parts."""
 
@@ -143,6 +161,9 @@ class World:
         self.now_us = 0
         self._next_plant_us = 0
         self._judges: list[Any] = []
+        self._twins: list[Any] = []  # the same judges, fed without what stand-ins and stated values made
+        self._stand_ins: frozenset[str] = frozenset()
+        self._why, self._truth_made_up = "", False
 
     def _check_clock(self) -> None:
         if "clock.virtual" in self.engine.capabilities:
@@ -166,15 +187,41 @@ class World:
         self._judges = [NodeAlive(scenario), *self.profile.oracles(scenario.expect)]
         self._started = time.perf_counter()
         self.plant.reset(scenario.seed)
-        self.engine.start(self.manifest.nodes, list(self.profile.probes()), scenario.seed)
+        probes = list(self.profile.probes())
+        self.engine.start(self.manifest.nodes, probes, scenario.seed)
+        self._find_stand_ins(scenario, probes)
         info = {"scenario": scenario.to_dict(), "scenario_id": scenario.id, "world": self.manifest.name,
                 "manifest": self.manifest.to_dict(), "programs": dict(getattr(self.engine, "program_hashes", {})),
-                "reproducible": "clock.virtual" in self.engine.capabilities}
+                "reproducible": self._reproducible()}
         for sink in self.sinks:
             sink.begin(info)
         if self.manifest.nodes and self.manifest.engine != "replay":  # a replayed stream already says it
             nodes = [node.name for node in self.manifest.nodes]
             self._emit([Event(0, "world", self.manifest.name, {"nodes": nodes})])
+
+    def _find_stand_ins(self, scenario: Scenario, probes: list[Any]) -> None:
+        self._stand_ins = frozenset(getattr(self.engine, "stand_ins", ()))
+        stated = sorted(getattr(self.engine, "stated", ()))
+        # the plant is driven by what the probes say, so one made up value makes its whole truth made up
+        self._truth_made_up = bool(stated) or any(probe.node in self._stand_ins for probe in probes)
+        parts = [f"{what} {', '.join(names)}" for what, names in
+                 (("stand-ins", sorted(self._stand_ins)), ("stated values", stated)) if names]
+        self._why = f"depends on {' and '.join(parts)}" if parts else ""
+        self._twins = [NodeAlive(scenario), *self.profile.oracles(scenario.expect)] if parts else []
+
+    def _reproducible(self) -> bool:
+        return bool(getattr(self.engine, "reproducible", "clock.virtual" in self.engine.capabilities))
+
+    def _real(self, item: Frame | Event) -> Frame | Event | None:
+        """The item as the twins see it: None when no program or plant of this run made it."""
+        if isinstance(item, Frame):
+            return None if item.src in self._stand_ins else item
+        if item.kind == "truth" and self._truth_made_up:
+            return None
+        if item.kind == "world":
+            nodes = [node for node in item.data.get("nodes", ()) if node not in self._stand_ins]
+            return replace(item, data={**item.data, "nodes": nodes})
+        return item
 
     def _emit(self, items: Iterable[Frame | Event]) -> None:
         for item in items:
@@ -185,6 +232,9 @@ class World:
                 signals = self.profile.decode(item)
             for listener in (*self._judges, self._features, *self.sinks):
                 listener.feed(item, signals)
+            if self._twins and (real := self._real(item)) is not None:
+                for twin in self._twins:
+                    twin.feed(real, signals)
 
     def apply(self, stimulus: Stimulus) -> None:
         if stimulus.action.startswith(ENGINE_PREFIXES):
@@ -210,7 +260,15 @@ class World:
             self.now_us = target
 
     def finish(self, scenario: Scenario) -> RunResult:
-        verdicts = [verdict for judge in self._judges for verdict in judge.finish(self.now_us)]
+        verdicts: list[Verdict] = []
+        for index, judge in enumerate(self._judges):
+            found = judge.finish(self.now_us)
+            if self._twins:
+                found = without_stand_ins(found, self._twins[index].finish(self.now_us), self._why)
+            verdicts.extend(found)
+        own = getattr(self.engine, "verdicts", None)
+        if own:  # marked, so that a replay of this run can say them again
+            verdicts += [replace(v, evidence={**v.evidence, "by": "engine"}) for v in own(self.now_us)]
         return self._result(scenario, verdicts, overall(verdicts))
 
     def _edge_features(self) -> frozenset[str]:
@@ -226,7 +284,7 @@ class World:
     def _result(self, scenario: Scenario, verdicts: list[Verdict], status: Status) -> RunResult:
         result = RunResult(scenario.id, self.manifest.name, status, tuple(verdicts),
                            self._features.finish() | self._edge_features(), self._hash.hexdigest()[:32], self.now_us,
-                           time.perf_counter() - self._started, "clock.virtual" in self.engine.capabilities,
+                           time.perf_counter() - self._started, self._reproducible(),
                            {"name": scenario.name, "bindings": self.manifest.bindings})
         for sink in self.sinks:
             sink.end(result)
@@ -255,7 +313,7 @@ class World:
                 self.advance(step.at_ms * 1000)
                 self.apply(step.stimulus)
         self.advance(at_ms * 1000)
-        state = self._copy_state((self._hash, self._features, self._judges, self.plant, self.profile,
+        state = self._copy_state((self._hash, self._features, self._judges, self._twins, self.plant, self.profile,
                                   self.now_us, self._next_plant_us))
         return Kept(self.engine.snapshot(), at_ms, scenario, state)
 
@@ -265,7 +323,7 @@ class World:
         if refusal:
             raise ValueError(f"scenario {scenario.name!r} cannot start here: {refusal}")
         self.engine.restore(kept.engine)
-        (self._hash, self._features, self._judges, self.plant, self.profile,
+        (self._hash, self._features, self._judges, self._twins, self.plant, self.profile,
          self.now_us, self._next_plant_us) = self._copy_state(kept.state)
         self._started = time.perf_counter()
         return self._play(scenario, [step for step in scenario.steps if step.at_ms >= kept.at_ms])

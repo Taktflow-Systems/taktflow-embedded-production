@@ -44,10 +44,17 @@ make -f firmware/platform/stm32/Makefile.stm32 TARGET=cvc    # also fzc, rzc
 - The script `inside.py` connects to a socket on 127.0.0.1 that the engine opens. Nothing listens on a network
   address, so no firewall question appears.
 - The images are not connected to a Renode CAN hub. Their frames go through the bus model in `bus.py` (frame times
-  and arbitration at 500 kbit/s) and are handed to the other images at the end of a grant.
+  and arbitration at 500 kbit/s) and are handed to the other images at the next grid instant, also when a plant or
+  scenario step stops the emulator in between.
 - The send instant of an image moves by some 50 us between equal runs. It is rounded up to a grid of one grant, half a
   grant off the millisecond ticks. So a frame of an image is up to one grant late on the bus, and up to two at the
-  receiver. A send instant that falls right on a grid line can still make two runs differ.
+  receiver. A send instant that falls right on a grid line can still make two runs differ, so the engine says that
+  its runs are not reproducible: a difference is no finding, and `compare` aligns the runs in time.
+- The nodes without an image and the values stated in `constants` are made up. A verdict that does not come out the
+  same without them is `not_applicable`; truth of the plant counts as made up when any probe is stated.
+- When a scenario is longer than the recorded run, a log event `stand_in: ended` marks where the stand-ins go silent.
+- The images and the board files are copied into the temporary folder, so spaces in paths are safe: the monitor
+  gets names without a folder (it ends a path at a space); only the quoted path in `board.repl` is absolute.
 - Probes read the memory of a machine at the address of the symbol. A value an image does not have must be stated in
   the world file (`constants`).
 

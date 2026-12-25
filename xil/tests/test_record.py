@@ -11,7 +11,7 @@ from multiprocessing import get_context
 import pytest
 
 from xil import registry
-from xil.contract import Engine, Frame, Sink, Status
+from xil.contract import Engine, Event, Frame, Sink, Status, Verdict
 from xil.engine.replay import ReplayEngine, differences, judge,replay_manifest, replay_scenario
 from xil.record.compare import Tolerances, compare
 from xil.record.export import to_asc, to_csv
@@ -300,3 +300,37 @@ def test_a_reason_code_survives_the_store(store):
     del run["result"]["verdicts"][0]["reason"]
     (folder / "run.json").write_text(json.dumps(run), encoding="utf-8")
     assert load_run(folder).result().verdicts[0].reason == ""
+
+
+class ReplayedMon(ToyEngine):
+    """mon is only replayed, and the engine can only say so after its start."""
+
+    def start(self, nodes, probes, seed):
+        super().start(nodes, probes, seed)
+        self.stand_ins = frozenset({"mon"})
+        self.s["news"].append(Event(0, "log", "mon", {"stand_in": "replay"}))
+
+
+class Late(ToyEngine):
+    def verdicts(self, t_us):
+        return [Verdict("timing", Status.INCONCLUSIVE, t_us, "steps late", "timing:disturbed")]
+
+
+@pytest.mark.parametrize("engine", ["ReplayedMon", "Late"])
+def test_a_replay_keeps_what_the_engine_said_about_the_run(store, engine):
+    registry.register("engine", engine, f"xil.tests.test_record:{engine}")
+    result, folder = record(store, engine=engine, keep="all")
+    again = judge(folder, "toy")
+    assert (again.status, again.verdicts) == (result.status, result.verdicts)
+    assert {v.status for v in result.verdicts} != {Status.PASS}
+
+
+class Uneven(ToyEngine):
+    reproducible = False
+
+
+def test_compare_aligns_runs_of_an_engine_that_is_not_reproducible(store):
+    registry.register("engine", "Uneven", "xil.tests.test_record:Uneven")
+    _, folder = record(store, engine="Uneven", keep="all")
+    found = compare(folder, folder, STATES, "toy")
+    assert found.frames_compared is False

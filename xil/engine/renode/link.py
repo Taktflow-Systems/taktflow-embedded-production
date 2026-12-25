@@ -56,7 +56,7 @@ class Link:
             env = {**os.environ, "XIL_RENODE_PORT": str(server.getsockname()[1]), "DOTNET_PROCESSOR_COUNT": "4"}
             with open(self.folder / "renode.log", "wb") as log:
                 self._process = subprocess.Popen(
-                    [str(program), "--disable-xwt", "--console", "--plain", "-e", f"include @{script.as_posix()}"],
+                    [str(program), "--disable-xwt", "--console", "--plain", "-e", f"include @{script.name}"],
                     stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, cwd=self.folder,
                     creationflags=NO_WINDOW)
             self._connection = self._accept(server, timeout_s)
@@ -78,16 +78,20 @@ class Link:
         raise self._dead("did not connect")
 
     def _script(self, images: Sequence[tuple[str, Path]]) -> Path:
+        """All is copied next to the script and the monitor gets bare names, as it ends a path at a space."""
         board = (TARGET / "board.repl").read_text(encoding="utf-8")
-        (self.folder / "board.repl").write_text(board.replace("@RCC@", (TARGET / "rcc.py").as_posix()), "utf-8")
-        lines = [f"include @{(TARGET / 'STM32_FDCAN_Loopback.cs').as_posix()}"]
+        (self.folder / "board.repl").write_text(board.replace("@RCC@", (self.folder / "rcc.py").as_posix()), "utf-8")
+        for part in (TARGET / "rcc.py", TARGET / "STM32_FDCAN_Loopback.cs", HERE / "inside.py"):
+            shutil.copy(part, self.folder / part.name)
+        lines = ["include @STM32_FDCAN_Loopback.cs"]
         for name, image in images:
-            lines += [f'mach create "{name}"', f"machine LoadPlatformDescription @{(self.folder / 'board.repl').as_posix()}",
-                      f"sysbus LoadELF @{Path(image).resolve().as_posix()}", "sysbus.cpu PerformanceInMips 170",
-                      f"sysbus.usart2 CreateFileBackend @{(self.folder / (name + '.uart')).as_posix()} true", "mach clear"]
+            shutil.copy(image, self.folder / f"{name}.elf")
+            lines += [f'mach create "{name}"', "machine LoadPlatformDescription @board.repl",
+                      f"sysbus LoadELF @{name}.elf", "sysbus.cpu PerformanceInMips 170",
+                      f"sysbus.usart2 CreateFileBackend @{name}.uart true", "mach clear"]
         lines += ["emulation SetSeed 1", "emulation SetGlobalSerialExecution true", 'emulation SetGlobalQuantum "0.0001"', "emulation SetGlobalAdvanceImmediately true",
                   f'python "XIL_NODES={[name for name, _ in images]!r}"',
-                  f"include @{(HERE / 'inside.py').as_posix()}", "quit"]
+                  "include @inside.py", "quit"]
         script = self.folder / "run.resc"
         script.write_text("\n".join(lines) + "\n", "utf-8")
         return script

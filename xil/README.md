@@ -40,7 +40,8 @@ Exit codes: 0 pass, 1 fail (or findings), 2 usage error, 3 inconclusive or not a
 - A new finding is shrunk; with `--minutes` shrinking ends at most five minutes after the time is up, and what
   is left is shrunk by the next session. While there are scenarios to run, shrinking takes at most half of the
   workers; one worker runs at least 20 scenarios between two shrinks.
-- A worker that hangs, dies or raises is replaced and the scenario is a finding of kind `engine`.
+- A worker that hangs, dies or raises is replaced and the job runs once more. The same failure twice is a finding of
+  kind `engine`, otherwise it is counted as `unconfirmed`.
 - A world without virtual time (`clock.virtual`) shares its bus with other runs: `explore` refuses it unless
   `--allow-wall-clock` is given and then runs one worker. With a `real` node it also needs `--allow-hardware`,
   because scenarios drive and reset the boards.

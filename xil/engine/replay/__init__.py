@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
-from xil.contract import Event, Frame, NodeSpec, Probe, RunResult, Status, Stimulus, Unsupported
+from xil.contract import Event, Frame, NodeSpec, Probe, RunResult, Status, Stimulus, Unsupported, Verdict
 from xil.record.store import StoredRun, load_run
 from xil.scenario import Scenario
 from xil.world import Manifest, World
@@ -26,10 +26,19 @@ class ReplayEngine:
         self._items: list[Frame | Event] = []
         self._next = 0
         self._counts: dict[str, int] = {}
+        self.stand_ins: frozenset[str] = frozenset()
+        self.stated: frozenset[str] = frozenset()
 
     def start(self, nodes: Sequence[NodeSpec], probes: Sequence[Probe], seed: int) -> None:
         self._items, self._next = self.stored.items(), 0
         self._counts = {probe.key: probe.count for probe in probes}
+        logs = [item for item in self._items if isinstance(item, Event) and item.kind == "log"]
+        self.stand_ins = frozenset(item.source for item in logs if "stand_in" in item.data)
+        self.stated = frozenset(key for item in logs for key in item.data.get("stated", ()))
+
+    def verdicts(self, t_us: int) -> list[Verdict]:
+        """What the engine of the stored run said about it; no judge can see that in the stream."""
+        return [v for v in self.stored.result().verdicts if v.evidence.get("by") == "engine"]
 
     def advance(self, until_us: int) -> list[Frame | Event]:
         first = self._next

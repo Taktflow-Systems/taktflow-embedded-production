@@ -174,8 +174,10 @@ Refused (`refuse.c`, and unsupported arguments of served calls): other time and 
 * Programs start at fixed addresses (`ADDR_NO_RANDOMIZE`). A container that forbids this still runs, but a program
   that reads memory it never wrote may then differ between runs.
 * Engines of one process may not be used from several threads at once.
-* Each run has a folder `xil-lockstep-*` in the temporary folder, removed by `close`. A Python that is killed leaves
-  its folder behind; its programs end with it.
+* Each run has a folder `xil-lockstep-*` with the node folders and program logs, removed by `close`. It is in
+  `/dev/shm` (memory) when that has 512 MiB free and the temporary folder is `/tmp`, else in the temporary folder, so
+  that a stalling disk does not make a program look hung; `TMPDIR` set to another folder keeps it there. A Python
+  that is killed leaves its folder behind (in memory until the next restart); its programs end with it.
 * A copy of a world does not carry: what two descriptors of one program share after `dup` (each gets its own
   position), memory a program maps from a private file with `mmap`, and files outside the private folder.
 * A program's process id differs between a world and its copy.

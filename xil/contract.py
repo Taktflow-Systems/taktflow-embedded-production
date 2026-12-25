@@ -84,7 +84,14 @@ class NodeSpec:
 
 @runtime_checkable
 class Engine(Protocol):
-    """Runs the nodes and the buses on one clock. Time is integer microseconds from the start of the run."""
+    """Runs the nodes and the buses on one clock. Time is integer microseconds from the start of the run.
+
+    Optional, asked with getattr after start():
+    reproducible: False when equal runs can differ; without it a virtual clock means reproducible.
+    stand_ins: names of nodes whose frames no program of this run produces.
+    stated: keys of probes that answer with a stated value instead of a measured one.
+    verdicts(t_us): the engine's own verdicts on the run.
+    """
 
     capabilities: frozenset[str]
 

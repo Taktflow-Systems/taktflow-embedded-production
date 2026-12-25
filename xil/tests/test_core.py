@@ -3,6 +3,7 @@
 
 import pytest
 
+from xil import registry
 from xil.contract import BranchingEngine, Engine, FeatureExtractor, Oracle, Plant, Profile, Status, Verdict
 from xil.scenario import Scenario, ScenarioError, dump, from_dict, load
 from xil.testing.toy import ToyEngine, ToyPlant, ToyProfile, toy_manifest
@@ -106,3 +107,114 @@ def test_an_action_refused_in_the_middle_of_a_run_makes_the_run_not_applicable()
 def test_the_manifest_survives_its_dictionary():
     manifest = manifest_from_dict(toy_manifest(True))
     assert manifest_from_dict(manifest.to_dict()) == manifest
+
+
+# ---- findings of docs/platform/reviews: stand-ins (S5), reproducibility (S7), the engine's own verdicts (R5) ----
+
+
+class _SpeedLow:
+    """A judge on the plant's truth only."""
+
+    name = "speed_low"
+
+    def __init__(self):
+        self.seen = False
+
+    def feed(self, item, signals):
+        self.seen = self.seen or getattr(item, "kind", "") == "truth"
+
+    def finish(self, t_us):
+        return [Verdict(self.name, Status.PASS if self.seen else Status.INCONCLUSIVE, t_us, "speed stayed low")]
+
+
+class TruthProfile(ToyProfile):
+    def oracles(self, expectations):
+        return [*super().oracles(expectations), _SpeedLow()]
+
+
+class ReplayedMon(ToyEngine):
+    stand_ins = frozenset({"mon"})
+
+
+class StatedDuty(ToyEngine):
+    stated = frozenset({"ctl.duty"})
+
+
+class Uneven(ToyEngine):
+    reproducible = False
+
+
+class Disturbed(ToyEngine):
+    def verdicts(self, t_us):
+        return [Verdict("timing", Status.INCONCLUSIVE, t_us, "steps late", "timing:disturbed")]
+
+
+def run_on(engine, raw=BASE, profile="toy", bug=False):
+    registry.register("engine", engine.__name__, f"xil.tests.test_core:{engine.__name__}")
+    manifest = toy_manifest(bug)
+    manifest["engine"]["kind"], manifest["profile"] = engine.__name__, profile
+    with World(manifest_from_dict(manifest)) as world:
+        return world.run(from_dict(raw))
+
+
+def by_oracle(result):
+    return {v.oracle: v for v in result.verdicts}
+
+
+def test_a_verdict_that_needs_a_stand_ins_frames_is_not_applicable_with_the_reason():
+    assert by_oracle(run())["safe_on_loss"].status is Status.PASS
+    found = by_oracle(run_on(ReplayedMon))
+    lost = found["safe_on_loss"]
+    assert lost.status is Status.NOT_APPLICABLE and "mon" in lost.message and lost.reason == "stand_in"
+    assert found["state_reached"].status is Status.PASS  # judged on ctl's own frames
+
+
+def test_a_failure_of_the_real_node_stays_a_failure_beside_a_stand_in():
+    raw = {**BASE, "expect": [{"check": "state_reached", "state": 7}]}
+    assert by_oracle(run_on(ReplayedMon, raw))["state_reached"].status is Status.FAIL
+
+
+def test_truth_made_from_a_stated_value_judges_nothing():
+    registry.register("profile", "toy_truth", "xil.tests.test_core:TruthProfile")
+    assert by_oracle(run_on(ToyEngine, profile="toy_truth"))["speed_low"].status is Status.PASS
+    found = by_oracle(run_on(StatedDuty, profile="toy_truth"))
+    assert found["speed_low"].status is Status.NOT_APPLICABLE and "ctl.duty" in found["speed_low"].message
+    assert found["state_reached"].status is Status.PASS
+
+
+def test_a_kept_world_judges_stand_ins_like_a_plain_run():
+    registry.register("engine", "ReplayedMon", "xil.tests.test_core:ReplayedMon")
+    manifest = toy_manifest()
+    manifest["engine"]["kind"] = "ReplayedMon"
+    scenario = from_dict(BASE)
+    with World(manifest_from_dict(manifest)) as world:
+        assert world.run_from(world.keep(scenario, 300), scenario).verdicts == world.run(scenario).verdicts
+
+
+def test_the_engine_says_whether_its_runs_are_reproducible():
+    assert run_on(Uneven).reproducible is False and run().reproducible is True
+
+
+def test_the_engines_own_verdicts_join_the_result():
+    result = run_on(Disturbed)
+    assert result.status is Status.INCONCLUSIVE and by_oracle(result)["timing"].signature == "timing:disturbed"
+    assert run_on(Disturbed, bug=True).status is Status.FAIL
+
+
+def test_lockstep_run_folders_go_to_memory_only_in_place_of_the_usual_temporary_folder(tmp_path, monkeypatch):
+    import tempfile
+
+    from xil.engine import lockstep
+
+    monkeypatch.setattr(lockstep, "MEMORY", tmp_path)
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: "/tmp")
+    monkeypatch.setattr(lockstep, "MEMORY_ROOM", 0)
+    assert lockstep.run_root() == str(tmp_path)
+    monkeypatch.setattr(lockstep, "MEMORY_ROOM", 1 << 62)
+    assert lockstep.run_root() is None  # no room
+    monkeypatch.setattr(lockstep, "MEMORY_ROOM", 0)
+    monkeypatch.setattr(lockstep, "MEMORY", tmp_path / "absent")
+    assert lockstep.run_root() is None
+    monkeypatch.setattr(lockstep, "MEMORY", tmp_path)
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: "/var/elsewhere")
+    assert lockstep.run_root() is None  # somebody chose the folder

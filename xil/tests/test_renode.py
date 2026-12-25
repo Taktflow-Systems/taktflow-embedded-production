@@ -141,8 +141,19 @@ def test_grants_and_frames_lie_on_the_grid_and_arrive_after_their_bus_time(tmp_p
     frames = engine.advance(2000)
     assert [(f.t_us, f.id, f.src, f.bus) for f in frames] == [(750 + 110, 0x10, "a", "can0"), (1860, 0x10, "a", "can0")]
     assert engine._link.runs == [250, 450, 50, 500, 500, 250]
-    assert [(at, node) for at, node, *_ in engine._link.sent] == [(1250, "b"), (2000, "b")]
+    assert [(at, node) for at, node, *_ in engine._link.sent] == [(1250, "b")]  # 2000 is not a grid instant
+    engine.advance(2250)
+    assert [(at, node) for at, node, *_ in engine._link.sent] == [(1250, "b"), (2250, "b")]
     engine.close()
+
+
+def test_frames_reach_an_image_at_grid_instants_wherever_the_harness_stops(tmp_path):
+    whole, broken = _engine(tmp_path, grant_us=1000), _engine(tmp_path, grant_us=1000)
+    whole.advance(6500)
+    for t in (700, 1000, 1800, 2000, 3700, 5000, 6500):
+        broken.advance(t)
+    assert broken._link.sent == whole._link.sent
+    assert {at % 1000 for at, *_ in whole._link.sent} == {500}
 
 
 def test_the_same_run_in_other_steps_gives_the_same_frames(tmp_path):
@@ -157,7 +168,7 @@ def test_test_side_frames_and_probe_constants(tmp_path):
     assert engine._link.sent == [(0, "a", 0x600, b"\x01")]
     engine.send("can0", 0x7E0, b"\x02")
     frames = engine.advance(1000)
-    assert ("test", 0x7E0) in [(f.src, f.id) for f in frames]
+    assert ("test", 0x7E0) in [(f.src, f.id) for f in frames if isinstance(f, Frame)]
     assert engine.probe("a.gone") == (7.0, 7.0)
     with pytest.raises(Unsupported):
         engine.apply(Stimulus("node.kill", {"node": "a"}))
@@ -170,6 +181,66 @@ def test_a_probe_the_image_does_not_have_is_an_error_unless_stated(tmp_path):
     image.write_bytes(_elf())
     with pytest.raises(ValueError, match="gone"):
         RenodeEngine(tmp_path, link=FakeLink).start([_spec("a", image=str(image))], [Probe("a", "gone")], 1)
+
+
+# ---- findings of docs/platform/reviews/second-pass.md ----
+
+def test_the_engine_says_that_its_runs_are_not_reproducible():
+    assert RenodeEngine.reproducible is False
+
+
+def _recorded(store, simulated_us=2000):
+    """A stored run in which "sc" sent one frame at 1000 us."""
+    from xil.contract import RunResult, Status
+    from xil.record.recorder import Recorder
+    from xil.record.store import RunStore
+
+    recorder = Recorder(RunStore(store), "all")
+    recorder.begin({"scenario": {"schema": "xil.scenario/1", "name": "x", "duration_ms": 2}, "scenario_id": "x",
+                    "world": "w", "manifest": {}, "programs": {}, "reproducible": True})
+    recorder.feed(Frame(1000, "can0", 0x13, b"", "sc"), None)
+    recorder.end(RunResult("x", "w", Status.PASS, (), frozenset(), "00", simulated_us, 0.0, True, {}))
+    return RunStore(store).folder / recorder.run_id
+
+
+def test_a_run_longer_than_the_recording_says_when_the_stand_ins_stop(tmp_path):
+    image = tmp_path / "a.elf"
+    image.write_bytes(_elf())
+    engine = RenodeEngine(tmp_path, link=FakeLink, standin_run=str(_recorded(tmp_path / "store")))
+    engine.start([_spec("a", image=str(image)), _spec("sc", Binding.MODEL, stand_in="replay", constants={"pin": 1})],
+                 [Probe("sc", "pin")], 1)
+    assert engine.stand_ins == {"sc"} and engine.stated == {"sc.pin"}
+    def ended(items):
+        return [(i.t_us, i.source) for i in items if isinstance(i, Event) and i.data.get("stand_in") == "ended"]
+
+    assert ended(engine.advance(2000)) == []
+    items = engine.advance(5000)
+    assert ended(items) == [(2000, "sc")] and ended(engine.advance(6000)) == []
+    assert [i.t_us for i in items] == sorted(i.t_us for i in items)
+
+
+def test_no_path_reaches_the_monitor_with_a_space(tmp_path):
+    from xil.engine.renode.link import Link
+
+    folder, images = tmp_path / "temp folder", tmp_path / "my images"
+    folder.mkdir()
+    images.mkdir()
+    (images / "a.elf").write_bytes(_elf())
+    link = object.__new__(Link)
+    link.folder = folder
+    text = link._script([("a", images / "a.elf")]).read_text("utf-8")
+    at = [word for line in text.splitlines() for word in line.split("@")[1:]]
+    assert at and all((folder / word.split()[0]).is_file() for word in at if not word.startswith("a.uart"))
+    assert str(tmp_path) not in text and tmp_path.as_posix() not in text
+    assert f'"{(folder / "rcc.py").as_posix()}"' in (folder / "board.repl").read_text("utf-8")  # quoted
+
+
+def test_the_license_the_copied_model_points_to_is_there():
+    root = Path(__file__).resolve().parents[2]
+    header = (root / "xil/targets/stm32g474/STM32_FDCAN_Loopback.cs").read_text(encoding="utf-8")[:600]
+    assert "licenses/MIT.txt" in header
+    text = (root / "licenses/MIT.txt").read_text(encoding="utf-8")
+    assert "Permission is hereby granted" in text and "Antmicro" in text
 
 
 # ---- the emulated images ----
@@ -224,6 +295,23 @@ def test_three_images_keep_their_heartbeat_periods_and_two_runs_are_equal():
 
 
 @emulator
+def test_images_and_temp_folder_with_spaces_in_their_paths_start(tmp_path, monkeypatch):
+    import shutil
+    import tempfile
+
+    folder = tmp_path / "a user name"
+    (folder / "temp").mkdir(parents=True)
+    shutil.copy(Path(os.environ["XIL_IMAGES"]) / "cvc.elf", folder / "cvc.elf")
+    monkeypatch.setattr(tempfile, "tempdir", str(folder / "temp"))
+    engine = RenodeEngine(timeout_s=40)
+    engine.start([_spec("cvc", image=str(folder / "cvc.elf"))], [], 1)
+    try:
+        assert _times(engine.advance(1_000_000), 0x010)
+    finally:
+        engine.close()
+
+
+@emulator
 @pytest.mark.skipif(not os.environ.get("XIL_STANDIN_RUN"), reason="XIL_STANDIN_RUN names no recorded sil run")
 def test_start_and_idle_runs_in_the_target_image_world():
     from xil.scenario import load
@@ -246,8 +334,10 @@ def test_start_and_idle_runs_in_the_target_image_world():
         result = world.run(scenario)
     print(result.status.value, result.trace_hash, round(result.wall_s, 1))
     for verdict in result.verdicts:
-        if verdict.status.value != "pass":
-            print(verdict.oracle, verdict.status.value, verdict.t_us, verdict.message)
+        print(verdict.status.value, verdict.oracle, "|", verdict.message)
+    found = {(v.oracle, v.message.split()[0]): v.status.value for v in result.verdicts}
+    assert not [v for v in result.verdicts if v.oracle in ("frame_seen", "signal_range") and v.status.value == "pass"]
+    assert ("heartbeat_cycle_time", "3") in found and result.reproducible is False
     said = {i.source for i in seen if isinstance(i, Event) and i.data.get("stand_in") == "replay"}
     assert said == {"sc", "bcm", "icu", "tcu"}
     assert result.simulated_us == 12_000_000 and result.trace_hash
