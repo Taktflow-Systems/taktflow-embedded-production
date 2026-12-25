@@ -1,10 +1,17 @@
 # Nightly exploration of the software world: simulated time, no containers, no kernel modules.
 # The job fails only for findings that xil/profiles/zonal_vehicle/known-findings.yaml does not name.
+# A push runs the platform tests and a short campaign; its findings are shown and do not fail the push.
 name: Exploration Nightly
 
 on:
   schedule:
     - cron: '30 1 * * *'
+  push:
+    paths:
+      - 'xil/**'
+      - 'firmware/**'
+      - 'gateway/taktflow_vehicle.dbc'
+      - '.github/workflows/explore-nightly.yml'
   workflow_dispatch:
     inputs:
       minutes:
@@ -14,6 +21,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: explore-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
   STATE: explore-state
@@ -33,14 +44,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libncurses-dev libsocketcan-dev
-          pip install -r xil/requirements.txt
+          pip install -r xil/requirements.txt pytest-xdist
 
       - name: Build the lockstep engine and the ECU programs
         run: make -f xil/engine/lockstep/Makefile all ecus
 
       - name: Platform tests
         timeout-minutes: 5
-        run: python -m pytest xil/tests -q
+        run: XIL_ECUS="$PWD/build/xil" python -m pytest xil/tests -q -n auto
 
       - name: Restore the corpus of the last night
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
@@ -51,7 +62,7 @@ jobs:
 
       - name: Explore
         env:
-          MINUTES: ${{ inputs.minutes || 25 }}
+          MINUTES: ${{ inputs.minutes || (github.event_name == 'push' && 3) || 25 }}
         run: |
           code=0
           python -m xil explore --world xil/profiles/zonal_vehicle/worlds/sil.yaml --state "$STATE" \
@@ -83,4 +94,4 @@ jobs:
         if: always()
         run: |
           python -m xil.explore.report --state "$STATE" \
-            --known xil/profiles/zonal_vehicle/known-findings.yaml --summary "$GITHUB_STEP_SUMMARY"
+            --known xil/profiles/zonal_vehicle/known-findings.yaml --summary "$GITHUB_STEP_SUMMARY" \n            || [ "$GITHUB_EVENT_NAME" = push ]
