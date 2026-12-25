@@ -52,7 +52,10 @@ static const uint8 FzcDcm_SupportedSids[FZC_UDS_SUPPORTED_COUNT] = {
 };
 
 /* Static version strings */
-static const uint8 FzcDcm_Vin[17]    = "TAKTFLOW0FZC02026";
+/* A VIN has 17 characters and no end marker */
+static const uint8 FzcDcm_Vin[17]    = {
+    'T', 'A', 'K', 'T', 'F', 'L', 'O', 'W', '0', 'F', 'Z', 'C', '0', '2', '0', '2', '6'
+};
 static const uint8 FzcDcm_HwVer[4]   = "1.0";
 static const uint8 FzcDcm_SwVer[8]   = "0.9.0";
 

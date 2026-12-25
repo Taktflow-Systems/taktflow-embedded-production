@@ -12,10 +12,13 @@ RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -r xil
 COPY firmware/ firmware/
 COPY gateway/ gateway/
 COPY xil/ xil/
-RUN make -f xil/engine/lockstep/Makefile all ecus
+RUN make -f xil/engine/lockstep/Makefile ecus
 
-RUN useradd -r -s /usr/sbin/nologin explorer && mkdir /state && chown explorer /state
+RUN useradd -r -s /usr/sbin/nologin explorer && mkdir /state /opt/cache && chown explorer /state /opt/cache
 USER explorer
+# The user has no home folder: the engine library is built here, so a start needs no compiler.
+ENV XDG_CACHE_HOME=/opt/cache
+RUN /opt/venv/bin/python -c "from xil.engine.lockstep.native import build; build()"
 VOLUME ["/state"]
 
 # The image holds no git repository: the commit under test is given at build time.
