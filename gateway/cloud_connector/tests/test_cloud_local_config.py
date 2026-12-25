@@ -91,6 +91,23 @@ def test_the_campaign_identity_may_only_write_its_own_topics(path, user):
     assert _acl_block(path, user) == [f"topic write {XIL_FILTER}"]
 
 
+def _may_write(path: Path, mqtt_topic: str) -> set[str]:
+    users = re.findall(r"^user (\S+)", path.read_text(encoding="utf-8"), re.M)
+    return {user for user in users for line in _acl_block(path, user)
+            if line.split()[1] in ("write", "readwrite") and _covered(mqtt_topic, line.split()[2])}
+
+
+@pytest.mark.parametrize("path, users", [(ACL, {"taktflow-xil", "taktflow-sil-001"}), (EDGE_ACL, {"xil", "taktflow"})],
+                         ids=["cloud", "edge"])
+def test_only_the_campaign_and_the_platform_identity_can_write_campaign_topics(path, users):
+    # The platform identity owns taktflow/# and carries the campaign topics through the connector.
+    assert _may_write(path, xil_mqtt.topic("sil", "finding")) == users
+
+
+def test_campaign_inputs_ask_for_acknowledged_delivery():
+    assert [p.get("qos") for p in _xil_inputs()] == [1, 1, 1]
+
+
 def test_exploration_dashboard_reads_only_ingested_measurements_per_world():
     text = XIL_DASHBOARD.read_text(encoding="utf-8")
     used = set(re.findall(r'r\._measurement == \\"(\w+)\\"', text))

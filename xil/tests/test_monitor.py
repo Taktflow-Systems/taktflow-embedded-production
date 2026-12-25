@@ -8,6 +8,7 @@ import re
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -280,3 +281,109 @@ def test_without_paho_the_publisher_says_so(campaign, monkeypatch, capsys):
     monkeypatch.setitem(sys.modules, "paho", None)
     assert mqtt.main(["--state", str(campaign[0]), "--once"]) == 2
     assert "paho-mqtt is not installed" in capsys.readouterr().err
+
+
+def test_a_finding_is_sent_again_after_a_while_so_a_restarted_reader_gets_it(campaign):
+    now = [1000.0]
+    publisher = mqtt.Publisher(StateDir(campaign[0]), Broker(), clock=lambda: now[0])
+    assert publisher.publish_once() == 3 and publisher.publish_once() == 2
+    now[0] += mqtt.RESEND_S
+    assert publisher.publish_once() == 3
+
+
+@pytest.mark.parametrize("state, age, shown", [("running", 1.0, "running"), ("running", 60.0, "stale"),
+                                              ("stopping", 60.0, "stale"), ("stopped", 60.0, "stopped")])
+def test_only_a_campaign_that_should_be_writing_goes_stale(state, age, shown):
+    assert mqtt._status({"state": state}, age, 0.0)["state"] == shown
+
+
+class Client:
+    """Stands for a paho client; `answer` is what happens to the connection once the loop runs."""
+
+    answer = "accept"
+
+    def __init__(self, *args):
+        self.sent, self.connected = [], 0
+        Client.last = self
+
+    def username_pw_set(self, user, password):
+        self.login = (user, password)
+
+    def connect(self, host, port, keepalive):
+        if self.answer == "unreachable":
+            raise ConnectionRefusedError("refused")
+
+    def reconnect_delay_set(self, min_delay, max_delay):
+        pass
+
+    def loop_start(self):
+        if self.answer == "accept":
+            self.on_connect(self, None, {}, 0)
+        elif self.answer == "wrong password":
+            for _ in range(3):
+                self.on_connect(self, None, {}, 5)
+                self.on_disconnect(self, None, 5)
+
+    def publish(self, topic, payload, qos, retain):
+        self.sent.append(topic)
+        return types.SimpleNamespace(wait_for_publish=lambda timeout: None, is_published=lambda: True)
+
+    def disconnect(self):
+        self.on_disconnect(self, None, 0)
+
+    def loop_stop(self):
+        pass
+
+
+@pytest.fixture()
+def paho(monkeypatch):
+    module = types.ModuleType("paho.mqtt.client")
+    module.Client = Client
+    package, parent = types.ModuleType("paho.mqtt"), types.ModuleType("paho")
+    package.client, parent.mqtt = module, package
+    for name, made in (("paho", parent), ("paho.mqtt", package), ("paho.mqtt.client", module)):
+        monkeypatch.setitem(sys.modules, name, made)
+    monkeypatch.setattr(mqtt, "CONNECT_S", 0.1)
+    monkeypatch.delenv("XIL_MQTT_PASSWORD", raising=False)
+    Client.answer = "accept"
+    return Client
+
+
+def publish_once(state, *more):
+    return mqtt.main(["--state", str(state), "--once", *more])
+
+
+def test_publishing_once_succeeds_when_the_broker_takes_the_messages(campaign, paho):
+    assert publish_once(campaign[0]) == 0
+    assert paho.last.sent[0] == "taktflow/xil/toy/status" and len(paho.last.sent) == 3
+
+
+def test_ending_is_not_reported_as_a_lost_or_refused_connection(campaign, paho, capsys):
+    assert publish_once(campaign[0]) == 0
+    assert capsys.readouterr().err == ""
+
+
+def test_a_wrong_password_is_said_once_and_nothing_counts_as_published(campaign, paho, monkeypatch, capsys):
+    paho.answer = "wrong password"
+    monkeypatch.setenv("XIL_MQTT_PASSWORD", "wrong")
+    assert publish_once(campaign[0], "--username", "xil") == 1
+    err = capsys.readouterr().err
+    assert err.count("refuses the connection") == 1 and "XIL_MQTT_PASSWORD" in err and "wrong" not in err
+    assert paho.last.sent == []
+
+
+def test_a_missing_password_is_said_before_connecting(campaign, paho, capsys):
+    assert publish_once(campaign[0], "--username", "xil") == 1
+    assert "XIL_MQTT_PASSWORD" in capsys.readouterr().err
+
+
+def test_an_unreachable_broker_is_said_with_the_reason(campaign, paho, capsys):
+    paho.answer = "unreachable"
+    assert publish_once(campaign[0]) == 1
+    err = capsys.readouterr().err
+    assert "cannot connect to the broker: refused" in err and "nothing is published" in err
+
+
+def test_a_folder_without_a_campaign_is_said(tmp_path, paho, capsys):
+    assert publish_once(tmp_path) == 1
+    assert "no status.json" in capsys.readouterr().err

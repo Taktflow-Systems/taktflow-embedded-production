@@ -67,7 +67,7 @@ cmd_init() {
   command -v ssh-keygen >/dev/null || die "ssh-keygen is required"
   umask 077
   install -d -m 700 "$STATE" "$STATE/certs" "$STATE/certs/ca" "$STATE/certs/broker" \
-    "$STATE/certs/device" "$STATE/certs/telegraf" "$STATE/tunnel"
+    "$STATE/certs/device" "$STATE/certs/telegraf" "$STATE/certs/xil" "$STATE/tunnel"
 
   local ca="$STATE/certs/ca"
   if [ -s "$ca/root-CA.pem" ] && [ -s "$ca/ca.key" ]; then say same "local CA"; else
@@ -85,6 +85,7 @@ cmd_init() {
   cp "$STATE/certs/device/device.key" "$STATE/certs/device/device.private.key"
   chmod 600 "$STATE/certs/device/"*
   issue "$STATE/certs/telegraf" telegraf telegraf
+  issue "$STATE/certs/xil" xil taktflow-xil
 
   local key="$STATE/tunnel/id_ed25519"
   if [ -s "$key" ]; then say same "tunnel key"; else

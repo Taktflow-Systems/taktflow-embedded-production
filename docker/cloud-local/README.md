@@ -54,7 +54,7 @@ InfluxDB bucket `vehicle` (org `taktflow`, 30 days):
 | `cloud_connector` | `taktflow/cloud/status` | | `connected` (1/0), `msgs_sent`, `msgs_buffered`, `uptime_s` |
 | `xil_status` | `taktflow/xil/<world>/status` (retained) | `world` | `state`, `age_s`, `runs`, `runs_per_minute`, `simulated_hours`, `speed`, `corpus`, `workers`, outcome counts |
 | `xil_coverage` | `taktflow/xil/<world>/coverage` | `world` | `features`, `findings`, `corpus`, `group_<prefix>` |
-| `xil_finding` | `taktflow/xil/<world>/finding` | `world`, `hash`, `requirement`, `class` | `signature`, `message`, `count`: sent when new or counted again |
+| `xil_finding` | `taktflow/xil/<world>/finding` | `world`, `hash`, `requirement`, `class` | `signature`, `message`, `count`: sent when new, when counted again, and every 60 s |
 
 Bucket `pipeline` (7 days): Telegraf's own `internal_*` metrics (gathered, written, dropped, errors).
 
@@ -88,9 +88,14 @@ connector. It reads the campaign's state folder and needs `paho-mqtt`:
 python -m xil.monitor.mqtt --state <state folder> --broker <cloud host> --cafile root-CA.pem --cert xil.crt --key xil.key
 ```
 
-The certificate's CN is the user in `mosquitto.acl`: `taktflow-xil` may only write `taktflow/xil/#`. The setup script
-does not issue that certificate yet; sign one with the local CA, or use the device certificate, which may write
-`taktflow/#`. The broker's certificate must name the address given with `--broker`.
+The certificate's CN is the user in `mosquitto.acl`: `taktflow-xil` may only write `taktflow/xil/#`. `init` of the
+setup script writes it to `certs/xil/` in the state folder. The broker's certificate must name the address given with `--broker`.
+
+The publisher only reads the state folder, so a broker that is away or refuses never touches the campaign. It says on
+stderr why it has no connection (wrong or missing password, certificate, address) and keeps trying; with `--once` it
+exits 1 when the broker did not confirm the messages. While the broker is away, messages wait in the publisher's memory.
+They are lost if the publisher ends first, or if it reconnects to a restarted broker before Telegraf has; findings
+repeat every 60 s and status is retained, so only points of the time series can be missing.
 
 To publish on the SIL broker instead (user `xil` in `gateway/mosquitto/acl`, password in `XIL_MQTT_PASSWORD`), add that
 user to the password file and `taktflow/xil/#` to `CLOUD_FORWARD_TOPICS`, so that the connector carries the topics.
