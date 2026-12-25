@@ -240,6 +240,14 @@ rules:
     trigger: {when: {signal: Steering_Status.SteerFaultStatus, ne: 0}}
     armed_when: *operating
     response: *safe
+    # A disturbed Vehicle_State shows no new mode. The CVC sends full brake only from SAFE_STOP on (SWR-CVC-017).
+    stand_ins: &mode_hidden
+      - &cvc_mode_commands
+        for: Vehicle_State
+        response:
+          any:
+            - {signal: Brake_Command.BrakeForceCmd, eq: 100}
+            - {signal: CVC_Heartbeat.OperatingMode, in: [SAFE_STOP, SHUTDOWN]}
     limit_ms: 100
     unless: *down_cvc
 
@@ -252,6 +260,7 @@ rules:
     trigger: {when: {signal: Brake_Status.BrakeFaultStatus, ne: 0}}
     armed_when: *operating
     response: *safe
+    stand_ins: *mode_hidden
     limit_ms: 50
     unless:
       # The CVC is the reactor: a second fault that takes it leaves the relay path, judged by the backup rule.
@@ -265,10 +274,11 @@ rules:
     requirement: SG-004
     why: >-
       Brake fault and then a dead CVC: the SC must open the relay on the lost CVC heartbeat (TSR-027/028, 150 plus
-      50 plus 5 ms). The CVC died at the latest 50 ms after the fault, so 255 ms from the fault.
+      50 plus 5 ms), 255 ms from the fault. A CVC that reached the safe state before it died needs no backup.
     trigger: {when: {signal: Brake_Status.BrakeFaultStatus, ne: 0}}
     armed_when: *operating
-    response: *relay_open
+    response: *safe
+    stand_ins: *mode_hidden
     limit_ms: 255
     only_when: *cvc_dead
     unless: *down_cvc
@@ -280,6 +290,7 @@ rules:
     trigger: {message: Brake_Fault}
     armed_when: *operating
     response: *safe
+    stand_ins: *mode_hidden
     limit_ms: 50
     unless: [*cvc_dead, *down_cvc]
 
@@ -561,6 +572,11 @@ rules:
       hold_ms: 50
     armed_when: *operating
     response: *safe
+    stand_ins:
+      - *cvc_mode_commands
+      # Without Steering_Status the CVC cannot know: the local safe state SS-MOTOR-OFF answers, brake on, no torque.
+      - for: Steering_Status
+        response: {all: [{signal: truth.brake_pct, gt: 0}, {signal: truth.drive_torque_nm, abs_le: 0.01}]}
     limit_ms: 150
 
   - id: steering_centred_in_safe_state
@@ -590,6 +606,7 @@ rules:
       hold_ms: 520
     armed_when: *operating
     response: *safe
+    stand_ins: *mode_hidden
     limit_ms: 570
 
   - id: drive_torque_lost
@@ -632,7 +649,15 @@ rules:
         - {signal: Brake_Command.BrakeForceCmd, eq: 0}
         - *operating
     require: {signal: truth.brake_pct, le: 5}
-    excused_by: *stuck_brake
+    excused_by:
+      - {stimulus: plant.brake_stuck, bounded_by: {signal: truth.brake_pct, argument: pct, margin: 1}}
+      # TSR-024: invalid frames on Brake_Command ask the FZC for full brake.
+      - {stimulus: [bus.flood, bus.inject, bus.replay], with: {id: 259}}
+    # A lidar reading out of range brakes on purpose; with 0x211 held back the CVC cannot leave the operating state.
+    excused_during:
+      all:
+        - {stimulus: plant.sensor_bias, with: {sensor: lidar_distance_cm}, at_least: {offset: 1000}}
+        - {stimulus: [bus.flood, bus.drop], affects: [Motor_Cutoff_Req]}
     settle_ms: 500
     violation_ms: 200
 

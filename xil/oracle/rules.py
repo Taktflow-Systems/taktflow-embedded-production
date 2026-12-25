@@ -82,7 +82,11 @@ def check_keys(table: Any, required: set[str], optional: set[str], where: str) -
 
 def sample(item: Frame | Event, signals: Mapping[str, float] | None, keys: Sequence[str],
            values: dict[str, float]) -> bool:
-    """Copy the watched signals of this item into values; True when at least one was there."""
+    """Copy the watched signals of this item into values; True when at least one was there.
+
+    A frame of the test side is never what a node says: rules about the frames themselves read them directly."""
+    if from_test(item):
+        return False
     if isinstance(item, Frame):
         source, prefix = signals, 0
     elif item.kind == "truth":
@@ -330,12 +334,19 @@ class Rule:
         check_keys(spec, {"id", "kind", "requirement", "why"} | self.REQUIRED, self.OPTIONAL | {"about"}, where)
         self.name, self.requirement, self.why = spec["id"], spec["requirement"], spec["why"]
         self.catalogue = ctx.messages  # the world asks it whose a message is
+        self.corrupted = Excuser(ctx, ("bus.corrupt",), protected=True)
         senders = message_senders(ctx.messages)
         self.about = about_names(spec["about"], {*senders, *senders.values()} - {""}, where) if "about" in spec else ()
         self.setup(spec, ctx, where)
 
     def setup(self, spec: Mapping[str, Any], ctx: Context, where: str) -> None:
         raise NotImplementedError
+
+    def discarded(self, item: Frame | Event, signals: Mapping[str, float] | None) -> bool:
+        """Feeds the corruption watch; True for a frame every receiver must throw away, so it says nothing."""
+        self.corrupted.feed(item)
+        return bool(isinstance(item, Frame) and signals
+                    and self.corrupted(next(iter(signals)).split(".")[0], item.t_us))
 
     def verdict(self, status: Status, t_us: int, message: str, detail: str = "",
                 evidence: Mapping[str, Any] | None = None) -> Verdict:
@@ -462,7 +473,7 @@ class ForbiddenWhile(Rule):
     """While one condition holds, another must hold too, after a settling time."""
 
     REQUIRED = {"while", "require", "settle_ms"}
-    OPTIONAL = {"excused_by", "excused_latch", "excused_while", "violation_ms", "commanded_by"}
+    OPTIONAL = {"excused_by", "excused_latch", "excused_while", "excused_during", "violation_ms", "commanded_by"}
 
     def setup(self, spec, ctx, where):
         self.trigger = Condition(spec["while"], ctx, where)
@@ -472,9 +483,9 @@ class ForbiddenWhile(Rule):
         self.violation_us = spec.get("violation_ms", 0) * 1000
         self.since, self.broken, self.bad = None, None, None
         self.entered, self.checked, self.sampled = 0, 0, False
-        self.corrupted = Excuser(ctx, ("bus.corrupt",), protected=True)
         self.excuses = Excuses(spec.get("excused_by", []), ctx, where, self.settle_us)
         self.latch_node, self.explained = spec.get("excused_latch"), False
+        self.during = _AnyOf(spec["excused_during"], ctx, where) if "excused_during" in spec else None
         self.unseen = False
         self.reason, self.stays, self.after_us, self.reasons = None, None, 0, {}
         self.reason_until, self.reasoned = 0, False
@@ -490,12 +501,14 @@ class ForbiddenWhile(Rule):
     def _excused(self, item, signals) -> bool:
         """An injected fault explains this sample, or explained what has been latched since."""
         self.excuses.feed(item, signals)
+        if self.during:
+            self.during.feed(item)
         if isinstance(item, Event) and item.kind == "stimulus" and item.data.get("action") in _POWER_CYCLES:
             if (item.data.get("args") or {}).get("node") == self.latch_node:
                 self.explained = False
         if from_test(item):
             return False
-        covered = self.excuses.covers(item.t_us)
+        covered = self.excuses.covers(item.t_us) or bool(self.during and self.during.until(item.t_us) is not None)
         if self.latch_node and (covered or self.explained) and sample(item, signals, self.require.watch, self.values):
             held = self.require.eval(self.values)
             if held is not None:  # a latch that let go again explains nothing later
@@ -575,8 +588,8 @@ class _Tracked:
     def __init__(self, condition: Condition):
         self.condition, self.value, self.since = condition, False, 0
 
-    def update(self, values: Mapping[str, float], t_us: int) -> None:
-        value = bool(self.condition.eval(values))
+    def update(self, values: Mapping[str, float], t_us: int, stood_in: bool = False) -> None:
+        value = stood_in or bool(self.condition.eval(values))
         if value != self.value:
             self.value, self.since = value, t_us
 
@@ -667,6 +680,21 @@ def _trigger(spec: Any, ctx: Context, where: str):
     return _TRIGGERS[kinds[0]](spec, ctx, where)
 
 
+class _StandIn:
+    """Another sign of the response, accepted only while the scenario disturbs the message that normally shows it."""
+
+    DISTURBING = ("bus.drop", "bus.delay", "bus.corrupt", "bus.replay", "bus.flood")
+
+    def __init__(self, spec, ctx, where):
+        check_keys(spec, {"for", "response"}, set(), where)
+        self.message = ctx.message(spec["for"], where).name
+        self.condition = Condition(spec["response"], ctx, where)
+        self.disturbed = Excuser(ctx, self.DISTURBING)
+
+    def holds(self, values: Mapping[str, float], t_us: int) -> bool:
+        return self.disturbed(self.message, t_us) and bool(self.condition.eval(values))
+
+
 class Reaction(Rule):
     """After a trigger the response must hold within the limit. A trigger that finds it holding is not judged.
 
@@ -674,22 +702,26 @@ class Reaction(Rule):
     response it must keep holding until a node is power cycled, else "name:not_latched".
 
     unless: a combination in force at the deadline sets the obligation aside; when it ends, the limit starts
-    again. only_when: judged only while the combination is in force at the deadline."""
+    again. only_when: judged only while the combination is in force at the deadline.
+
+    stand_ins: [{for: message, response}], see _StandIn."""
 
     REQUIRED = {"trigger", "response", "limit_ms"}
-    OPTIONAL = {"armed_when", "late_ms", "latch", "unless", "only_when", "reset_nodes"}
+    OPTIONAL = {"armed_when", "late_ms", "latch", "unless", "only_when", "reset_nodes", "stand_ins"}
 
     def setup(self, spec, ctx, where):
         self.trigger = _trigger(spec["trigger"], ctx, where)
         self.response = _Tracked(Condition(spec["response"], ctx, where))
         self.armed = _Tracked(Condition(spec["armed_when"], ctx, where)) if "armed_when" in spec else None
+        self.stand_ins = [_StandIn(row, ctx, where) for row in spec.get("stand_ins", [])]
+        watched = [self.response.condition, *(row.condition for row in self.stand_ins)]
+        self.watch = tuple(dict.fromkeys(key for condition in watched for key in condition.watch))
         self.limit_us = spec["limit_ms"] * 1000
         self.late_us = spec.get("late_ms", spec["limit_ms"]) * 1000
         self.latch, self.latched = spec.get("latch", False), False
         self.reset_nodes = frozenset(spec.get("reset_nodes", ()))  # empty: a power cycle of any node releases
         self.unless = _AnyOf(spec["unless"], ctx, where) if "unless" in spec else None
         self.only_when = Combination(spec["only_when"], ctx, where) if "only_when" in spec else None
-        self.corrupted = Excuser(ctx, ("bus.corrupt",), protected=True)
         self.values: dict[str, float] = {}
         self.pending, self.bad = None, None
         self.aside_since = None  # set while an obligation is set aside: its start, to see whether its cause stays
@@ -700,6 +732,8 @@ class Reaction(Rule):
         if self.pending is not None and t > self.pending + self.late_us:
             self._resolve(t)
         self.corrupted.feed(item)
+        for row in self.stand_ins:
+            row.disturbed.feed(item)
         for combination in (self.unless, self.only_when):
             if combination:
                 combination.feed(item)
@@ -708,9 +742,9 @@ class Reaction(Rule):
                 self.latched = False
         if isinstance(item, Frame) and signals and self.corrupted(next(iter(signals)).split(".")[0], t):
             signals = None  # a receiver must discard it, so it neither triggers nor answers
-        if not from_test(item) and sample(item, signals, self.response.condition.watch, self.values):
+        if not from_test(item) and sample(item, signals, self.watch, self.values):
             self.answerable = True
-            self.response.update(self.values, t)
+            self.response.update(self.values, t, any(row.holds(self.values, t) for row in self.stand_ins))
             if self.latched and not self.response.value:
                 self.latched = False
                 if self.bad is None:
@@ -1192,7 +1226,7 @@ class UpperBound(Rule):
         t = item.t_us
         if self.unless:
             self.unless.feed(item)
-        if from_test(item):
+        if self.discarded(item, signals) or from_test(item):
             return
         if self.armed:
             sample(item, signals, self.armed.watch, self.state)
@@ -1240,6 +1274,8 @@ class IdleInput(Rule):
 
     def feed(self, item, signals):
         t = item.t_us
+        if self.discarded(item, signals):
+            return
         if isinstance(item, Event) and item.kind == "stimulus" and item.data.get("action") == self.action:
             for_us = int(item.data.get("for_ms") or 0) * 1000
             if (item.data.get("args") or {}).get(self.argument):
@@ -1278,7 +1314,7 @@ class Latched(Rule):
             if (item.data.get("args") or {}).get("node") in self.nodes:
                 self.was_false = self.latched = False
             return
-        if from_test(item) or not sample(item, signals, self.condition.watch, self.values):
+        if self.discarded(item, signals) or not sample(item, signals, self.condition.watch, self.values):
             return
         holds = self.condition.eval(self.values)
         if holds and self.was_false and not self.latched:
@@ -1365,7 +1401,6 @@ class SwitchedOn(Rule):
         self.forbid = Condition(spec["forbid"], ctx, where)
         self.within_us, self.hold_us = spec["within_ms"] * 1000, spec["hold_ms"] * 1000
         self.after = [_StimulusTrigger(row, ctx, where) for row in spec.get("also_after", [])]
-        self.corrupted = Excuser(ctx, ("bus.corrupt",), protected=True)
         self.values: dict[str, float] = {}
         self.was_on, self.opened_at, self.since, self.bad = None, None, None, None
         self.closed, self.checked = 0, 0

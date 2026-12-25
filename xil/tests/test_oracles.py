@@ -1194,3 +1194,76 @@ def test_an_early_frame_is_not_forgiven_as_late():
     judge = build_rules([SPECS["cycle_time"]], CTX)[0]
     found = {v.signature for v in play(judge, items, 4500) if v.status is FAIL}
     assert "cycle_time:Battery_Status" in found
+
+
+def replayed(name, message):
+    return stimulus(995, "bus.replay", id=CTX.messages[message].id)
+
+
+def brake_cmd(t_ms, value):
+    return frame(t_ms, "Brake_Command", BrakeForceCmd=value)
+
+
+def test_a_replayed_vehicle_state_hides_the_safe_state_and_the_commands_of_the_cvc_show_it():
+    def stale(*answers, disturbed=True):
+        items = [mode(900, RUN), truth(900, relay_closed=1), brake_cmd(990, 0),
+                 frame(1000, "Brake_Fault", FaultType=1), *every(10, 1300, lambda t: mode(t, RUN), start_ms=1001)]
+        return items + list(answers) + ([replayed("r", "Vehicle_State")] if disturbed else [])
+
+    name = "brake_fault_event_reaction"
+    assert rule(name, stale(brake_cmd(1030, 100)), 1300) is PASS
+    assert rule(name, stale(frame(1030, "CVC_Heartbeat", OperatingMode=SAFE_STOP)), 1300) is PASS
+    assert rule(name, stale(brake_cmd(1030, 0)), 1300) is FAIL  # a CVC that did not react is still caught
+    assert rule(name, stale(brake_cmd(1090, 100)), 1300) is FAIL
+    assert rule(name, stale(brake_cmd(1030, 100), disturbed=False), 1300) is FAIL  # no excuse on a healthy bus
+
+
+def test_a_flood_that_holds_back_the_steering_status_is_answered_by_the_local_safe_state():
+    def stuck(brake, *disturbance):
+        items = [mode(900, RUN), truth(900, relay_closed=1, steer_deg=0, brake_pct=0, drive_torque_nm=0.0),
+                 frame(900, "Steer_Command", SteerAngleCmd=0), *disturbance]
+        return items + held(1000, 1400, steer_deg=20, relay_closed=1, brake_pct=brake, drive_torque_nm=0.0)
+
+    flood = stimulus(995, "bus.flood", id=CTX.messages["Vehicle_State"].id)
+    assert rule("steering_follows_command", stuck(10, flood), 1400) is PASS
+    assert rule("steering_follows_command", stuck(0, flood), 1400) is FAIL
+    assert rule("steering_follows_command", stuck(10), 1400) is FAIL
+
+
+def test_a_cvc_that_reached_the_safe_state_before_it_died_needs_no_relay_backup():
+    kill = stimulus(1150, "node.kill", node="cvc")
+    assert rule("brake_fault_backup", brake_fault(mode(1020, SAFE_STOP), kill), 1500) is not FAIL
+    assert rule("brake_fault_backup", brake_fault(mode(1020, DEGRADED), kill), 1500) is FAIL
+
+
+def test_braking_on_invalid_commands_or_a_lidar_fault_that_cannot_be_reported_is_asked_for():
+    def braked(*disturbance):
+        items = [mode(100, RUN), *commands(100, 2000, 0), truth(100, brake_pct=0, obstacle_m=10.0), *disturbance]
+        return items + held(1000, 2000, brake_pct=60)
+
+    name = "no_brake_without_command"
+    command, cutoff = CTX.messages["Brake_Command"].id, CTX.messages["Motor_Cutoff_Req"].id
+    flood = stimulus(995, "bus.flood", id=command)
+    bias = stimulus(995, "plant.sensor_bias", sensor="lidar_distance_cm", offset=-3000)
+    assert rule(name, braked(flood), 2000) is not FAIL
+    assert rule(name, braked(stimulus(995, "bus.replay", id=command)), 2000) is not FAIL
+    assert rule(name, braked(bias, stimulus(990, "bus.flood", id=cutoff)), 2000) is not FAIL
+    assert rule(name, braked(bias), 2000) is FAIL  # the report could reach the CVC
+    assert rule(name, braked(stimulus(990, "bus.flood", id=cutoff)), 2000) is FAIL  # nothing made the FZC brake
+
+
+def test_an_injected_frame_never_sets_what_a_rule_takes_as_the_state_of_a_node():
+    items = [mode(900, RUN), truth(900, relay_closed=1), stimulus(1000, "driver.estop", active=True),
+             mode(1050, SAFE_STOP), mode(1200, 15, src="test"), truth(1210, relay_closed=1), mode(1220, SAFE_STOP)]
+    assert rule("emergency_stop_request", items, 1300) is PASS
+    left = items + [mode(1250, RUN)]  # the node itself leaving the safe state is still caught
+    assert rule("emergency_stop_request", left, 1300) is FAIL
+
+
+def test_a_corrupted_torque_request_is_not_what_the_cvc_asked_for():
+    def asked(*disturbance):
+        return [*disturbance, frame(500, "Torque_Request", Command_pct=40)]
+
+    corrupt = stimulus(400, "bus.corrupt", id=CTX.messages["Torque_Request"].id, byte=0, xor=1)
+    assert rule("request_zero_at_released_pedal", asked(corrupt), 600) is not FAIL
+    assert rule("request_zero_at_released_pedal", asked(), 600) is FAIL
