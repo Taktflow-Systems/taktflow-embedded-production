@@ -909,12 +909,15 @@ def test_a_second_fault_counts_only_when_it_comes_before_the_limit_of_the_requir
 @pytest.mark.parametrize("name, trigger", [
     ("steering_fault_reaction", frame(1100, "Steering_Status", SteerFaultStatus=1)),
     ("brake_fault_reaction", frame(1100, "Brake_Status", BrakeFaultStatus=1)),
-    ("brake_fault_event_reaction", frame(1100, "Brake_Fault"))])
+    ("brake_fault_event_reaction", frame(1100, "Brake_Fault", FaultType=1))])
 def test_a_reaction_of_the_cvc_is_set_aside_only_without_cvc_and_relay(name, trigger):
     items = [mode(900, RUN), truth(900, relay_closed=1), trigger, truth(1500, relay_closed=1)]
     restart = stimulus(1000, "node.restart", node="cvc", off_ms=0)
     assert rule(name, items, 1500) is FAIL
-    assert rule(name, items + [restart], 1500) is FAIL
+    # A brake fault without a CVC is judged by brake_fault_backup, which asks the relay path.
+    judge = name if name == "steering_fault_reaction" else "brake_fault_backup"
+    status = frame(1100, "Brake_Status", BrakeFaultStatus=1)
+    assert rule(judge, items + [status, restart], 1500) is FAIL
     assert rule(name, items + [SC_FREEZE], 1500) is FAIL
     assert rule(name, items + [SC_FREEZE, stimulus(1000, "plant.brake_stuck", pct=0)], 1500) is FAIL
     assert rule(name, items + [SC_FREEZE, restart], 1500) is not FAIL
@@ -1236,6 +1239,21 @@ def test_a_cvc_that_reached_the_safe_state_before_it_died_needs_no_relay_backup(
     assert rule("brake_fault_backup", brake_fault(mode(1020, DEGRADED), kill), 1500) is FAIL
 
 
+def test_a_cvc_that_starts_again_is_a_dead_one_for_a_brake_fault():
+    again = stimulus(990, "node.restart", node="cvc", off_ms=0)
+    assert rule("brake_fault_reaction", brake_fault(again), 1500) is not FAIL
+    assert rule("brake_fault_backup", brake_fault(again, relay_opens_at=1140), 1500) is PASS
+    assert rule("brake_fault_backup", brake_fault(again), 1500) is FAIL
+
+
+def test_a_brake_fault_event_with_the_value_no_fault_asks_nothing():
+    def event(value):
+        return [mode(900, RUN), truth(900, relay_closed=1), frame(1000, "Brake_Fault", FaultType=value), mode(1200, RUN)]
+
+    assert rule("brake_fault_event_reaction", event(0), 1500) is NA
+    assert rule("brake_fault_event_reaction", event(1), 1500) is FAIL
+
+
 def test_braking_on_invalid_commands_or_a_lidar_fault_that_cannot_be_reported_is_asked_for():
     def braked(*disturbance):
         items = [mode(100, RUN), *commands(100, 2000, 0), truth(100, brake_pct=0, obstacle_m=10.0), *disturbance]
@@ -1317,6 +1335,9 @@ def test_a_derating_asks_nothing_of_a_motor_without_power():
 
     assert rule("derating_degrades_state", hot(0), 2000) is not FAIL
     assert rule("derating_degrades_state", hot(1), 2000) is FAIL
+    told = [frame(1200, "CVC_Heartbeat", OperatingMode=DEGRADED)]
+    assert rule("derating_degrades_state", [replayed("r", "Vehicle_State"), *hot(1), *told], 2000) is not FAIL
+    assert rule("derating_degrades_state", [*hot(1), *told], 2000) is FAIL  # Vehicle_State itself is healthy
 
 
 @pytest.mark.parametrize("name", ["obstacle_braking", "obstacle_emergency"])

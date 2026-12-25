@@ -227,6 +227,10 @@ rules:
       any:
         - {signal: Vehicle_State.Mode, in: [DEGRADED, LIMP, SAFE_STOP, SHUTDOWN]}
         - {signal: truth.relay_closed, eq: 0}
+    # A disturbed Vehicle_State shows no new mode: the heartbeat of the CVC carries it too.
+    stand_ins:
+      - for: Vehicle_State
+        response: {signal: CVC_Heartbeat.OperatingMode, in: [DEGRADED, LIMP, SAFE_STOP, SHUTDOWN]}
     limit_ms: 500
 
   - id: sc_hang_relay_open
@@ -274,7 +278,7 @@ rules:
       # The CVC is the reactor: a second fault that takes it leaves the relay path, judged by the backup rule.
       - &cvc_dead
         all:
-          - {stimulus: [node.kill, node.freeze], with: {node: cvc}, min_for_ms: 255}
+          - {stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}, min_for_ms: 255}
       - *down_cvc
 
   - id: brake_fault_backup
@@ -294,8 +298,10 @@ rules:
   - id: brake_fault_event_reaction
     kind: reaction
     requirement: SG-004
-    why: The Brake_Fault event leads to the safe state within the 50 ms of SG-004.
-    trigger: {message: Brake_Fault}
+    why: >-
+      The Brake_Fault event leads to the safe state within the 50 ms of SG-004. The FZC also sends it with 0, which
+      says no fault: after its start and ten times after a fault.
+    trigger: {when: {signal: Brake_Fault.FaultType, ne: 0}}
     armed_when: *operating
     response: *safe
     stand_ins: *mode_hidden
