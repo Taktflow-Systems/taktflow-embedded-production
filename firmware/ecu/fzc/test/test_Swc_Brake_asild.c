@@ -49,6 +49,12 @@ typedef uint8           Std_ReturnType;
 #define FZC_SIG_VEHICLE_STATE      26u
 #define FZC_SIG_ESTOP_ACTIVE       27u
 #define FZC_SIG_CAN_LOSS           60u
+#define FZC_SIG_LIDAR_ZONE         24u
+#define FZC_LIDAR_ZONE_CLEAR        0u
+#define FZC_LIDAR_ZONE_WARNING      1u
+#define FZC_LIDAR_ZONE_BRAKING      2u
+#define FZC_LIDAR_ZONE_EMERGENCY    3u
+#define FZC_LIDAR_ZONE_FAULT        4u
 #define FZC_SIG_MOTOR_CUTOFF       29u
 #define FZC_SIG_BRAKE_PWM_DISABLE  32u
 #define FZC_SIG_BRAKE_COMMAND_E_2_E_ALIVE_COUNTER  33u
@@ -1323,6 +1329,129 @@ void test_Oscillation_DTC_reported(void)
 }
 
 /* ==================================================================
+ * SSR-FZC-012: lidar braking request
+ * ================================================================== */
+
+#define ZONE  mock_rte_signals[FZC_SIG_LIDAR_ZONE]
+
+/** Servo of 2 % per cycle behind 4 cycles of feedback delay */
+static uint16 servo_pos[5];
+
+static void run_servo(uint32 cvcCmd, uint16 count)
+{
+    uint16 i;
+    uint8  k;
+    mock_brake_pos_override = 1u;
+    for (i = 0u; i < count; i++) {
+        uint16 target = (uint16)(mock_pwm_last_duty * 10u);
+        uint16 now = servo_pos[0];
+        if (now < target) {
+            now = (((uint16)(target - now) > 20u) ? (uint16)(now + 20u) : target);
+        } else {
+            now = (((uint16)(now - target) > 20u) ? (uint16)(now - 20u) : target);
+        }
+        for (k = 4u; k > 0u; k--) {
+            servo_pos[k] = servo_pos[k - 1u];
+        }
+        servo_pos[0] = now;
+        mock_brake_pos_fixed = servo_pos[4];
+        run_cycles(cvcCmd, 1u);
+    }
+}
+
+static void servo_at_rest(void)
+{
+    uint8 k;
+    for (k = 0u; k < 5u; k++) {
+        servo_pos[k] = 0u;
+    }
+}
+
+/** @verifies SSR-FZC-012 — braking zone 50 %, emergency and fault 100 %, warning none */
+void test_Lidar_zone_brake_force(void)
+{
+    ZONE = FZC_LIDAR_ZONE_WARNING;
+    run_cycles(0u, 1u);
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_pwm_last_duty);
+    ZONE = FZC_LIDAR_ZONE_BRAKING;
+    run_cycles(0u, 1u);
+    TEST_ASSERT_EQUAL_UINT16(50u, mock_pwm_last_duty);
+    ZONE = FZC_LIDAR_ZONE_EMERGENCY;
+    run_cycles(0u, 1u);
+    TEST_ASSERT_EQUAL_UINT16(100u, mock_pwm_last_duty);
+    ZONE = FZC_LIDAR_ZONE_FAULT;
+    run_cycles(0u, 1u);
+    TEST_ASSERT_EQUAL_UINT16(100u, mock_pwm_last_duty);
+    ZONE = FZC_LIDAR_ZONE_CLEAR;
+    run_cycles(0u, 1u);
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_pwm_last_duty);
+}
+
+/** @verifies SSR-FZC-012 — the higher of the CVC command and the lidar request wins */
+void test_Lidar_higher_force_wins(void)
+{
+    ZONE = FZC_LIDAR_ZONE_BRAKING;
+    run_cycles(70u, 1u);
+    TEST_ASSERT_EQUAL_UINT16(70u, mock_pwm_last_duty);
+    run_cycles(20u, 1u);
+    TEST_ASSERT_EQUAL_UINT16(50u, mock_pwm_last_duty);
+}
+
+/** @verifies SWR-FZC-009 — a travelling servo is no PWM fault, on apply and on release */
+void test_Lidar_servo_travel_is_no_fault(void)
+{
+    servo_at_rest();
+    run_servo(0u, 10u);
+    ZONE = FZC_LIDAR_ZONE_BRAKING;
+    run_servo(0u, 60u);
+    ZONE = FZC_LIDAR_ZONE_EMERGENCY;
+    run_servo(0u, 60u);
+    ZONE = FZC_LIDAR_ZONE_CLEAR;
+    run_servo(0u, 80u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_rte_cutoff_set_count);
+}
+
+/** @verifies SWR-FZC-009 — a servo that does not move is still found within 200 ms */
+void test_Lidar_stuck_servo_is_a_fault(void)
+{
+    mock_brake_pos_override = 1u;
+    mock_brake_pos_fixed    = 0u;
+    run_cycles(0u, 5u);
+    ZONE = FZC_LIDAR_ZONE_BRAKING;
+    run_cycles(0u, 20u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_PWM_DEVIATION, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+}
+
+/** @verifies SWR-FZC-009 — the CVC brake of the safe stop and its release belong to the same lidar stop */
+void test_Lidar_then_cvc_brake_release_is_no_fault(void)
+{
+    servo_at_rest();
+    run_servo(0u, 5u);
+    ZONE = FZC_LIDAR_ZONE_EMERGENCY;
+    run_servo(0u, 10u);
+    run_servo(100u, 80u);
+    ZONE = FZC_LIDAR_ZONE_CLEAR;
+    run_servo(100u, 10u);
+    run_servo(0u, 80u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+}
+
+/** @verifies SWR-FZC-009 — after the lidar stop the feedback check is as before */
+void test_Lidar_episode_ends(void)
+{
+    servo_at_rest();
+    run_servo(0u, 5u);
+    ZONE = FZC_LIDAR_ZONE_BRAKING;
+    run_servo(0u, 60u);
+    ZONE = FZC_LIDAR_ZONE_CLEAR;
+    run_servo(0u, 80u);
+    mock_brake_pos_fixed = 0u;
+    run_cycles(20u, FZC_BRAKE_FAULT_DEBOUNCE);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_PWM_DEVIATION, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+}
+
+/* ==================================================================
  * Test runner
  * ================================================================== */
 
@@ -1337,6 +1466,12 @@ void test_Canloss_holds_full_brake_against_fresh_commands(void)
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_Lidar_zone_brake_force);
+    RUN_TEST(test_Lidar_higher_force_wins);
+    RUN_TEST(test_Lidar_servo_travel_is_no_fault);
+    RUN_TEST(test_Lidar_stuck_servo_is_a_fault);
+    RUN_TEST(test_Lidar_then_cvc_brake_release_is_no_fault);
+    RUN_TEST(test_Lidar_episode_ends);
 
     /* SWR-FZC-009: Init & Normal Operation */
     RUN_TEST(test_Init_valid);

@@ -156,14 +156,8 @@ void Swc_Buzzer_MainFunction(void)
     zone_pattern  = Buzzer_ZoneToPattern((uint8)lidar_zone);
     state_pattern = Buzzer_StateToPattern((uint8)vehicle_state);
 
-    /* Priority: emergency override from lidar, then vehicle state, then zone */
-    if (zone_pattern == FZC_BUZZER_CONTINUOUS) {
-        selected_pattern = FZC_BUZZER_CONTINUOUS; /* Lidar emergency */
-    } else if (state_pattern != FZC_BUZZER_SILENT) {
-        selected_pattern = state_pattern; /* Vehicle state override */
-    } else {
-        selected_pattern = zone_pattern; /* Normal zone-based */
-    }
+    /* SWR-FZC-017/018: the pattern numbers rise with priority, the higher of state and lidar wins */
+    selected_pattern = (zone_pattern > state_pattern) ? zone_pattern : state_pattern;
 
     /* Pattern change: reset cycle counter */
     if (selected_pattern != Buzzer_CurrentPattern) {

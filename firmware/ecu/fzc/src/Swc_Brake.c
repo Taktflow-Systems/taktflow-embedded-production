@@ -9,6 +9,7 @@
  * @details  Implements the brake servo control SWC for the FZC:
  *           1. Reads brake command from RTE (0-100 %)
  *           2. Reads E-stop flag — immediate 100 % brake if active
+ *           2b. Lidar zone: 50 % or 100 % brake, the higher force wins (SSR-FZC-012)
  *           3. Monitors command timeout (100 ms default) — auto-brake + latch
  *           4. Drives brake servo PWM (channel 2, TIM2_CH2)
  *           5. Feedback verification: commanded vs actual, debounce 3 cycles
@@ -60,6 +61,13 @@
 /** Maximum brake command value */
 #define BRAKE_CMD_MAX              100u
 
+/** SSR-FZC-012: brake force of the lidar zones */
+#define BRAKE_LIDAR_PARTIAL_PCT     50u
+
+/** Servo model of a lidar stop: reaction time, then half the servo's nominal 2 % per cycle */
+#define BRAKE_TRAVEL_DEAD_CYCLES    10u
+#define BRAKE_TRAVEL_STEP_PCT        1u
+
 /* ==================================================================
  * Module State (all static file-scope — ASIL D: no dynamic memory)
  * ================================================================== */
@@ -105,6 +113,13 @@ static uint8   Brake_CmdTimedOut;
 static uint8   Brake_RecoveryCount;
 static uint32  Brake_CmdAlive;
 
+/** Lidar stop in progress: from the first request until the brake is released again */
+static uint8   Brake_LidarEpisode;
+static uint8   Brake_TravelActive;
+static uint8   Brake_TravelDead;
+static uint8   Brake_TravelModel;
+static uint8   Brake_LastApplied;
+
 #ifdef SIL_DIAG
 /** Diagnostic tick counter for periodic status dumps */
 static uint16  Brake_DiagTick;
@@ -115,6 +130,51 @@ static uint8   Brake_OscPrevCmd;
 
 /** Oscillation detection counter (consecutive large-delta cycles) */
 static uint8   Brake_OscillationCounter;
+
+/* ==================================================================
+ * Private Helpers: lidar request and servo travel
+ * ================================================================== */
+
+static uint8 Brake_LidarRequest(void)
+{
+    uint32 zone = FZC_LIDAR_ZONE_CLEAR;
+
+    (void)Rte_Read(FZC_SIG_LIDAR_ZONE, &zone);
+
+    if ((zone == FZC_LIDAR_ZONE_EMERGENCY) || (zone == FZC_LIDAR_ZONE_FAULT)) {
+        return BRAKE_CMD_MAX;
+    }
+    return (zone == FZC_LIDAR_ZONE_BRAKING) ? BRAKE_LIDAR_PARTIAL_PCT : 0u;
+}
+
+/** Feedback deviation: against the command, or during a lidar stop against the travelling servo */
+static uint8 Brake_Deviation(uint8 cmd)
+{
+    uint8 low  = cmd;
+    uint8 high = cmd;
+
+    if (Brake_TravelActive == TRUE) {
+        if (Brake_TravelDead > 0u) {
+            Brake_TravelDead--;
+            return 0u;
+        }
+        if (Brake_TravelModel < cmd) {
+            Brake_TravelModel = (uint8)(Brake_TravelModel + BRAKE_TRAVEL_STEP_PCT);
+            low = Brake_TravelModel;
+        } else if (Brake_TravelModel > cmd) {
+            Brake_TravelModel = (uint8)(Brake_TravelModel - BRAKE_TRAVEL_STEP_PCT);
+            high = Brake_TravelModel;
+        } else {
+            Brake_TravelActive = FALSE;
+        }
+    }
+
+    /* A servo ahead of the model, between it and the command, is no deviation */
+    if (Brake_Position < low) {
+        return (uint8)(low - Brake_Position);
+    }
+    return (Brake_Position > high) ? (uint8)(Brake_Position - high) : 0u;
+}
 
 /* ==================================================================
  * API: Swc_Brake_Init
@@ -146,6 +206,11 @@ void Swc_Brake_Init(const Swc_Brake_ConfigType* ConfigPtr)
     Brake_CmdAlive            = 0u;
     Brake_OscPrevCmd          = 0u;
     Brake_OscillationCounter  = 0u;
+    Brake_LidarEpisode        = FALSE;
+    Brake_TravelActive        = FALSE;
+    Brake_TravelDead          = 0u;
+    Brake_TravelModel         = 0u;
+    Brake_LastApplied         = 0u;
 #ifdef SIL_DIAG
     Brake_DiagTick            = 0u;
 #endif
@@ -163,6 +228,7 @@ void Swc_Brake_MainFunction(void)
     uint32 estop_active;
     uint32 can_loss;
     uint8  brake_cmd;
+    uint8  lidar_cmd;
     uint8  new_fault;
     uint8  deviation;
     uint8  cmd_valid;
@@ -319,6 +385,23 @@ void Swc_Brake_MainFunction(void)
         brake_cmd = BRAKE_CMD_MAX;
     }
 
+    /* Step 4b: SSR-FZC-012 lidar request, the higher force wins. No latch: the lidar zone holds and releases it */
+    lidar_cmd = Brake_LidarRequest();
+    if (lidar_cmd > brake_cmd) {
+        brake_cmd = lidar_cmd;
+    }
+    if (lidar_cmd > 0u) {
+        Brake_LidarEpisode = TRUE;
+    }
+    if ((Brake_LidarEpisode == TRUE) && (brake_cmd != Brake_LastApplied)) {
+        if (Brake_TravelActive == FALSE) {
+            Brake_TravelModel  = Brake_Position;
+            Brake_TravelActive = TRUE;
+        }
+        Brake_TravelDead = BRAKE_TRAVEL_DEAD_CYCLES;
+    }
+    Brake_LastApplied = brake_cmd;
+
     /* ----------------------------------------------------------
      * Step 5: Drive PWM for brake servo
      *         Command 0-100 maps directly to duty cycle percentage.
@@ -350,11 +433,7 @@ void Swc_Brake_MainFunction(void)
      *         declare PWM deviation fault.
      * ---------------------------------------------------------- */
     if ((new_fault == FZC_BRAKE_NO_FAULT) && (Brake_FirstCmdReceived == TRUE)) {
-        if (brake_cmd >= Brake_Position) {
-            deviation = brake_cmd - Brake_Position;
-        } else {
-            deviation = Brake_Position - brake_cmd;
-        }
+        deviation = Brake_Deviation(brake_cmd);
 
         if (deviation > Brake_CfgPtr->pwmFaultThreshold) {
             Brake_FaultDebounceCounter++;
@@ -369,6 +448,10 @@ void Swc_Brake_MainFunction(void)
         } else {
             Brake_FaultDebounceCounter = 0u;
         }
+    }
+
+    if ((lidar_cmd == 0u) && (brake_cmd == 0u) && (Brake_TravelActive == FALSE)) {
+        Brake_LidarEpisode = FALSE;
     }
 
 #ifdef SIL_DIAG

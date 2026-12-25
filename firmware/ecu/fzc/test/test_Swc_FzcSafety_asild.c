@@ -53,6 +53,12 @@ typedef enum {
 #define FZC_SIG_STEER_FAULT        159u  /* FZC_SIG_STEERING_STATUS_STEER_FAULT_STATUS */
 #define FZC_SIG_VEHICLE_STATE      187u  /* FZC_SIG_VEHICLE_STATE_MODE */
 #define FZC_SIG_SELF_TEST_RESULT   201u
+#define FZC_SIG_LIDAR_ZONE          95u
+#define FZC_SIG_MOTOR_CUTOFF_REQ_REASON 117u
+#define FZC_LIDAR_ZONE_EMERGENCY     3u
+#define FZC_LIDAR_ZONE_CLEAR         0u
+#define FZC_LIDAR_ZONE_BRAKING       2u
+#define FZC_LIDAR_ZONE_FAULT         4u
 #define FZC_SIG_SAFETY_STATUS      202u
 #define FZC_SIG_FAULT_MASK         204u
 #define FZC_SIG_COUNT              205u
@@ -667,12 +673,49 @@ void test_RxQuality_timed_out_after_grace_raises_bus_off(void)
 }
 
 /* ==================================================================
+ * SSR-FZC-012: motor cutoff request of the lidar
+ * ================================================================== */
+
+/** @verifies SSR-FZC-012 — emergency and fault zone ask for motor cutoff, reason lidar */
+void test_Lidar_emergency_requests_cutoff(void)
+{
+    mock_rte_signals[FZC_SIG_LIDAR_ZONE] = FZC_LIDAR_ZONE_EMERGENCY;
+    run_cycles(FZC_POST_INIT_GRACE_CYCLES + 1u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[FZC_SIG_MOTOR_CUTOFF]);
+    TEST_ASSERT_EQUAL_UINT32(2u, mock_rte_signals[FZC_SIG_MOTOR_CUTOFF_REQ_REASON]);
+    mock_rte_signals[FZC_SIG_LIDAR_ZONE] = FZC_LIDAR_ZONE_FAULT;
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[FZC_SIG_MOTOR_CUTOFF]);
+}
+
+/** @verifies SSR-FZC-012 — braking zone does not cut the motor, and the request ends with the zone */
+void test_Lidar_braking_no_cutoff(void)
+{
+    mock_rte_signals[FZC_SIG_LIDAR_ZONE] = FZC_LIDAR_ZONE_EMERGENCY;
+    run_cycles(FZC_POST_INIT_GRACE_CYCLES + 1u);
+    mock_rte_signals[FZC_SIG_LIDAR_ZONE] = FZC_LIDAR_ZONE_BRAKING;
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[FZC_SIG_MOTOR_CUTOFF]);
+}
+
+/** @verifies SSR-FZC-012 — the request does not stop the watchdog */
+void test_Lidar_emergency_keeps_watchdog(void)
+{
+    mock_rte_signals[FZC_SIG_LIDAR_ZONE] = FZC_LIDAR_ZONE_EMERGENCY;
+    run_cycles(FZC_POST_INIT_GRACE_CYCLES + 1u);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[FZC_DTC_WATCHDOG_FAIL]);
+}
+
+/* ==================================================================
  * Test runner
  * ================================================================== */
 
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_Lidar_emergency_requests_cutoff);
+    RUN_TEST(test_Lidar_braking_no_cutoff);
+    RUN_TEST(test_Lidar_emergency_keeps_watchdog);
 
     /* SWR-FZC-023: Initialization */
     RUN_TEST(test_Init);

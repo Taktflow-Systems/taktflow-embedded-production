@@ -10,6 +10,7 @@
  *           1. Watchdog feed (TPS3823 WDI toggle on PB0) with 4-condition check
  *           2. Local plausibility aggregation from steering, brake, lidar faults
  *           3. Combined fault bitmask written to RTE
+ *           3b. Motor cutoff request: steering or brake fault, lidar emergency (SSR-FZC-012)
  *           4. DTC reporting for watchdog failures
  *
  *           Watchdog feed conditions (all must be true):
@@ -55,6 +56,11 @@
 #define SAFETY_STATUS_DEGRADED 1u
 #define SAFETY_STATUS_FAULT    2u
 
+/* Reason field of 0x211, values of the DBC */
+#define SAFETY_CUTOFF_BRAKE_FAULT   0u
+#define SAFETY_CUTOFF_STEER_FAULT   1u
+#define SAFETY_CUTOFF_LIDAR         2u
+
 /* ==================================================================
  * Module State
  * ================================================================== */
@@ -92,8 +98,10 @@ void Swc_FzcSafety_MainFunction(void)
     uint32 steer_fault;
     uint32 brake_fault;
     uint32 lidar_fault;
+    uint32 lidar_zone;
     uint32 vehicle_state;
     uint32 self_test_result;
+    uint8  lidar_stop;
     uint16 fault_mask;   /* must hold FZC_FAULT_CAN_BUS_OFF (bit 8, 0x0100) */
     uint8  wdg_feed_ok;
 
@@ -107,12 +115,14 @@ void Swc_FzcSafety_MainFunction(void)
     steer_fault = 0u;
     brake_fault = 0u;
     lidar_fault = 0u;
+    lidar_zone  = FZC_LIDAR_ZONE_CLEAR;
     vehicle_state = FZC_STATE_INIT;
     self_test_result = FZC_SELF_TEST_PASS;
 
     (void)Rte_Read(FZC_SIG_STEER_FAULT, &steer_fault);
     (void)Rte_Read(FZC_SIG_BRAKE_FAULT, &brake_fault);
     (void)Rte_Read(FZC_SIG_LIDAR_FAULT, &lidar_fault);
+    (void)Rte_Read(FZC_SIG_LIDAR_ZONE, &lidar_zone);
     (void)Rte_Read(FZC_SIG_VEHICLE_STATE, &vehicle_state);
     (void)Rte_Read(FZC_SIG_SELF_TEST_RESULT, &self_test_result);
 
@@ -178,8 +188,14 @@ void Swc_FzcSafety_MainFunction(void)
      *          have already set motor_cutoff=1 in RTE. We must
      *          preserve that value, not blindly overwrite to 0.
      * ---------------------------------------------------------- */
-    if ((steer_fault != 0u) || (brake_fault != 0u)) {
+    lidar_stop = ((lidar_zone == FZC_LIDAR_ZONE_EMERGENCY) || (lidar_zone == FZC_LIDAR_ZONE_FAULT))
+                     ? TRUE : FALSE;
+
+    if ((steer_fault != 0u) || (brake_fault != 0u) || (lidar_stop == TRUE)) {
         if (Safety_GraceCounter == 0u) {
+            (void)Rte_Write(FZC_SIG_MOTOR_CUTOFF_REQ_REASON,
+                            (brake_fault != 0u) ? SAFETY_CUTOFF_BRAKE_FAULT :
+                            ((steer_fault != 0u) ? SAFETY_CUTOFF_STEER_FAULT : SAFETY_CUTOFF_LIDAR));
             (void)Rte_Write(FZC_SIG_MOTOR_CUTOFF, 1u);
             FSAFE_DIAG("CUTOFF=1 sf=%u bf=%u lf=%u mask=0x%02X",
                        (unsigned)steer_fault, (unsigned)brake_fault,

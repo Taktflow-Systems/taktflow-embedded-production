@@ -583,6 +583,16 @@ void test_FaultInj_double_init_resets(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies SWR-FZC-018 — the local lidar pattern wins over a lower state pattern */
+void test_Priority_braking_overrides_degraded(void)
+{
+    mock_vehicle_state = FZC_STATE_DEGRADED;
+    mock_lidar_zone    = FZC_LIDAR_ZONE_BRAKING;
+    run_cycles(BUZZER_FAST_ON_MS + BUZZER_FAST_OFF_MS + BUZZER_FAST_ON_MS);
+    TEST_ASSERT_TRUE(count_high_samples(BUZZER_FAST_ON_MS + BUZZER_FAST_OFF_MS,
+                                        mock_dio_history_idx) >= (BUZZER_FAST_ON_MS - 5u));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -616,6 +626,7 @@ int main(void)
     RUN_TEST(test_Priority_safestop_overrides_warning);
     RUN_TEST(test_FaultInj_pattern_transition_resets);
     RUN_TEST(test_FaultInj_double_init_resets);
+    RUN_TEST(test_Priority_braking_overrides_degraded);
 
     return UNITY_END();
 }

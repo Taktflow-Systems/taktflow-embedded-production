@@ -11,8 +11,8 @@
  *           2. Validates 9-byte frame: header (0x59 0x59), checksum
  *           3. Extracts distance (cm) and signal strength
  *           4. Plausibility: range (2-1200cm), signal (>=100), stuck detect
- *           5. Classifies into graduated response zones
- *           6. Fault safe: 0cm on any fault, zone = FAULT
+ *           5. Classifies into graduated response zones (median of 3, release hysteresis)
+ *           6. Fault safe: 0cm on any fault, zone = FAULT once the fault is confirmed
  *           7. Reports DTCs and writes signals to RTE
  *
  *           All variables are static file-scope. No dynamic memory.
@@ -32,6 +32,33 @@
 #include "Rte.h"
 #include "Com.h"
 #include "Dem.h"
+
+/* ==================================================================
+ * Constants
+ * ================================================================== */
+
+/** SSR-FZC-012: emergency < braking < warning, a wrong order does not compile */
+typedef char Lidar_AssertThresholdOrder[((FZC_LIDAR_EMERGENCY_CM < FZC_LIDAR_BRAKE_CM) &&
+                                         (FZC_LIDAR_BRAKE_CM < FZC_LIDAR_WARN_CM)) ? 1 : -1];
+
+/** MainFunction period, converts the configured timeout into calls */
+#define LIDAR_CYCLE_MS             10u
+
+/** Readings of the median filter: one bad reading never brakes (SG-005) */
+#define LIDAR_FILTER_LEN            3u
+
+/** A zone is left only beyond its threshold plus this margin, about 6 sigma of the sensor noise */
+#define LIDAR_HYSTERESIS_CM        10u
+
+/** Consecutive readings beyond the margin before the reaction is reduced (500 ms) */
+#define LIDAR_RELEASE_CYCLES       50u
+
+/** Consecutive faulty calls before the fault zone brakes (SG-005) */
+#define LIDAR_FAULT_CONFIRM         3u
+
+/** Sensor status on 0x220: fault, and fault for degradeCycles (SSR-FZC-014 degradation request) */
+#define LIDAR_STATUS_FAULT          1u
+#define LIDAR_STATUS_DEGRADE        2u
 
 /* ==================================================================
  * Module State (all static file-scope — ASIL C: no dynamic memory)
@@ -58,6 +85,14 @@ static uint16  Lidar_PersistentFaultCounter;
 
 /* Checksum error flag — set by ParseFrame, consumed by MainFunction */
 static uint8   Lidar_ChecksumError;
+
+/* Zone confirmation: filter history, release window, fault confirmation */
+static uint16  Lidar_History[LIDAR_FILTER_LEN];
+static uint8   Lidar_HistoryNext;
+static uint8   Lidar_HaveZone;
+static uint8   Lidar_ReleaseCount;
+static uint8   Lidar_ReleaseZone;
+static uint8   Lidar_FaultCount;
 
 /* Frame buffer */
 static uint8   Lidar_FrameBuf[FZC_LIDAR_FRAME_SIZE];
@@ -173,6 +208,79 @@ static uint8 Lidar_ClassifyZone(uint16 distance)
 }
 
 /* ==================================================================
+ * Private Helpers: Zone confirmation (SSR-FZC-012, SG-005, SG-007)
+ * ================================================================== */
+
+static void Lidar_FillHistory(uint16 distance)
+{
+    uint8 i;
+
+    for (i = 0u; i < LIDAR_FILTER_LEN; i++) {
+        Lidar_History[i] = distance;
+    }
+    Lidar_HistoryNext = 0u;
+}
+
+static uint16 Lidar_Median(void)
+{
+    uint16 a = Lidar_History[0];
+    uint16 b = Lidar_History[1];
+    uint16 c = Lidar_History[2];
+    uint16 low  = (a < b) ? a : b;
+    uint16 high = (a < b) ? b : a;
+
+    if (c < low) {
+        return low;
+    }
+    return (c > high) ? high : c;
+}
+
+/** Zones are ordered by severity: clear 0 to emergency 3 */
+static void Lidar_UpdateZone(uint16 distance)
+{
+    uint16 median;
+    uint8  seen;
+    uint8  held;
+
+    if (Lidar_HaveZone == FALSE) {
+        /* First reading after start: the vehicle stands, take it as it is */
+        Lidar_FillHistory(distance);
+        Lidar_Zone     = Lidar_ClassifyZone(distance);
+        Lidar_HaveZone = TRUE;
+        return;
+    }
+
+    if (Lidar_Zone == FZC_LIDAR_ZONE_FAULT) {
+        /* Fail closed: after a fault the full reaction holds until the release window has passed */
+        Lidar_FillHistory(distance);
+        Lidar_Zone = FZC_LIDAR_ZONE_EMERGENCY;
+    }
+
+    Lidar_History[Lidar_HistoryNext] = distance;
+    Lidar_HistoryNext = (uint8)((Lidar_HistoryNext + 1u) % LIDAR_FILTER_LEN);
+    median = Lidar_Median();
+
+    seen = Lidar_ClassifyZone(median);
+    held = Lidar_ClassifyZone((median > LIDAR_HYSTERESIS_CM) ? (uint16)(median - LIDAR_HYSTERESIS_CM) : 0u);
+
+    if (seen > Lidar_Zone) {
+        Lidar_Zone         = seen;
+        Lidar_ReleaseCount = 0u;
+    } else if (held < Lidar_Zone) {
+        if ((Lidar_ReleaseCount == 0u) || (held > Lidar_ReleaseZone)) {
+            Lidar_ReleaseZone = held;
+        }
+        Lidar_ReleaseCount++;
+        if (Lidar_ReleaseCount >= LIDAR_RELEASE_CYCLES) {
+            Lidar_Zone         = Lidar_ReleaseZone;
+            Lidar_ReleaseCount = 0u;
+        }
+    } else {
+        Lidar_ReleaseCount = 0u;
+    }
+}
+
+/* ==================================================================
  * API: Swc_Lidar_Init
  * ================================================================== */
 
@@ -187,13 +295,18 @@ void Swc_Lidar_Init(const Swc_Lidar_ConfigType* ConfigPtr)
     Lidar_CfgPtr               = ConfigPtr;
     Lidar_Distance             = 0u;
     Lidar_Signal               = 0u;
-    Lidar_Zone                 = FZC_LIDAR_ZONE_FAULT;
+    Lidar_Zone                 = FZC_LIDAR_ZONE_CLEAR;
     Lidar_Fault                = 0u;
     Lidar_TimeoutCounter       = 0u;
     Lidar_PrevDistance          = 0u;
     Lidar_StuckCounter         = 0u;
     Lidar_PersistentFaultCounter = 0u;
     Lidar_ChecksumError          = FALSE;
+    Lidar_HaveZone               = FALSE;
+    Lidar_ReleaseCount           = 0u;
+    Lidar_ReleaseZone            = FZC_LIDAR_ZONE_CLEAR;
+    Lidar_FaultCount             = 0u;
+    Lidar_FillHistory(0u);
 
     Lidar_Initialized          = TRUE;
 }
@@ -245,10 +358,10 @@ void Swc_Lidar_MainFunction(void)
     /* ----------------------------------------------------------
      * Step 2: Timeout check
      * ---------------------------------------------------------- */
-    if (Lidar_TimeoutCounter >= (Lidar_CfgPtr->timeoutMs)) {
+    if (Lidar_TimeoutCounter >= (Lidar_CfgPtr->timeoutMs / LIDAR_CYCLE_MS)) {
         new_fault = 1u;
         Dem_ReportErrorStatus(FZC_DTC_LIDAR_TIMEOUT, DEM_EVENT_STATUS_FAILED);
-        Lidar_TimeoutCounter = Lidar_CfgPtr->timeoutMs; /* Clamp */
+        Lidar_TimeoutCounter = Lidar_CfgPtr->timeoutMs / LIDAR_CYCLE_MS; /* Clamp */
     }
 
     /* ----------------------------------------------------------
@@ -290,18 +403,31 @@ void Swc_Lidar_MainFunction(void)
     Lidar_Fault = new_fault;
 
     if (new_fault != 0u) {
-        /* Fault safe default: 0cm, zone = FAULT */
+        /* Fault safe default: 0cm; the zone follows once the fault is confirmed */
         Lidar_Distance = 0u;
         Lidar_Signal   = 0u;
-        Lidar_Zone     = FZC_LIDAR_ZONE_FAULT;
+
+        if (Lidar_FaultCount < LIDAR_FAULT_CONFIRM) {
+            Lidar_FaultCount++;
+        }
+        if (Lidar_FaultCount >= LIDAR_FAULT_CONFIRM) {
+            Lidar_Zone         = FZC_LIDAR_ZONE_FAULT;
+            Lidar_HaveZone     = TRUE;
+            Lidar_ReleaseCount = 0u;
+        }
 
         /* Track persistent faults for degradation */
-        Lidar_PersistentFaultCounter++;
+        if (Lidar_PersistentFaultCounter < Lidar_CfgPtr->degradeCycles) {
+            Lidar_PersistentFaultCounter++;
+        }
+        Lidar_Fault = (Lidar_PersistentFaultCounter >= Lidar_CfgPtr->degradeCycles)
+                          ? LIDAR_STATUS_DEGRADE : LIDAR_STATUS_FAULT;
     } else if (frame_received == TRUE) {
         /* Valid frame, no fault */
         Lidar_Distance = raw_dist;
         Lidar_Signal   = raw_signal;
-        Lidar_Zone     = Lidar_ClassifyZone(raw_dist);
+        Lidar_FaultCount = 0u;
+        Lidar_UpdateZone(raw_dist);
 
         /* Reset persistent fault counter on good data */
         Lidar_PersistentFaultCounter = 0u;

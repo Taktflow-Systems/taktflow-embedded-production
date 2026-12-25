@@ -712,18 +712,18 @@ void test_Uart_read_called_on_main(void)
 }
 
 /** @verifies SWR-FZC-016
- *  Fault injection: timeout at exact boundary (99 cycles ok, 100 triggers) */
+ *  Fault injection: timeout at exact boundary (9 cycles ok, 10 cycles = 100 ms) */
 void test_FaultInj_timeout_exact_boundary(void)
 {
-    /* Run 99 empty cycles — should NOT timeout (threshold = 100 cycles) */
-    run_empty_cycles(99u);
-    uint32 fault99 = mock_rte_signals[FZC_SIG_LIDAR_FAULT];
-    TEST_ASSERT_EQUAL_UINT32(0u, fault99);
+    /* Run 9 empty cycles — should NOT timeout (100 ms at 10 ms per cycle) */
+    run_empty_cycles(9u);
+    uint32 fault9 = mock_rte_signals[FZC_SIG_LIDAR_FAULT];
+    TEST_ASSERT_EQUAL_UINT32(0u, fault9);
 
-    /* 100th empty cycle — timeout triggers */
+    /* 10th empty cycle — timeout triggers */
     run_empty_cycles(1u);
-    uint32 fault100 = mock_rte_signals[FZC_SIG_LIDAR_FAULT];
-    TEST_ASSERT_TRUE(fault100 != 0u);
+    uint32 fault10 = mock_rte_signals[FZC_SIG_LIDAR_FAULT];
+    TEST_ASSERT_TRUE(fault10 != 0u);
 }
 
 /** @verifies SWR-FZC-015
@@ -778,6 +778,104 @@ void test_FaultInj_frame_distance_zero(void)
 }
 
 /* ==================================================================
+ * SSR-FZC-012: confirmation and hysteresis of the actuation zone
+ * ================================================================== */
+
+#define ZONE  mock_rte_signals[FZC_SIG_LIDAR_ZONE]
+
+/** @verifies SSR-FZC-012 — no frame yet: nothing to brake for */
+void test_Obst_no_frame_yet_is_clear(void)
+{
+    run_empty_cycles(5u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, ZONE);
+}
+
+/** @verifies SSR-FZC-012 — SG-005: one bad reading does not brake */
+void test_Obst_single_near_reading_ignored(void)
+{
+    run_lidar_cycles(200u, 500u, 5u);
+    run_lidar_cycles(10u, 500u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, ZONE);
+    run_lidar_cycles(201u, 500u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, ZONE);
+}
+
+/** @verifies SSR-FZC-012 — two of three near readings brake, within 20 ms */
+void test_Obst_second_near_reading_brakes(void)
+{
+    run_lidar_cycles(200u, 500u, 5u);
+    run_lidar_cycles(49u, 500u, 1u);
+    run_lidar_cycles(48u, 500u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_BRAKING, ZONE);
+}
+
+/** @verifies SSR-FZC-012 — noise at the border does not toggle the zone */
+void test_Obst_border_noise_holds_zone(void)
+{
+    uint8 i;
+    run_lidar_cycles(48u, 500u, 3u);
+    for (i = 0u; i < 100u; i++) {
+        run_lidar_cycles(((i & 2u) != 0u) ? 53u : 49u, 500u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_BRAKING, ZONE);
+    }
+}
+
+/** @verifies SSR-FZC-012 — the zone is left after 50 readings beyond the hysteresis */
+void test_Obst_release_after_50_far_readings(void)
+{
+    uint8 i;
+    run_lidar_cycles(40u, 500u, 3u);
+    for (i = 0u; i < 50u; i++) {
+        run_lidar_cycles((uint16)(300u + (i & 1u)), 500u, 1u);
+        if (i < 49u) {
+            TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_BRAKING, ZONE);
+        }
+    }
+    run_lidar_cycles(300u, 500u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, ZONE);
+}
+
+/** @verifies SSR-FZC-014 — SG-005: one faulty frame does not brake */
+void test_Obst_single_fault_keeps_zone(void)
+{
+    run_lidar_cycles(200u, 500u, 5u);
+    run_lidar_cycles(200u, 10u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[FZC_SIG_LIDAR_DIST]);
+    TEST_ASSERT_TRUE(mock_rte_signals[FZC_SIG_LIDAR_FAULT] != 0u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, ZONE);
+}
+
+/** @verifies SSR-FZC-014 — three faulty frames are a fault zone */
+void test_Obst_confirmed_fault_zone(void)
+{
+    run_lidar_cycles(200u, 500u, 5u);
+    run_lidar_cycles(200u, 10u, 3u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_FAULT, ZONE);
+}
+
+/** @verifies SSR-FZC-014 — after a fault the emergency reaction holds until the path is proven clear */
+void test_Obst_fault_recovery_is_held(void)
+{
+    uint8 i;
+    run_lidar_cycles(200u, 10u, 3u);
+    run_lidar_cycles(300u, 500u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_EMERGENCY, ZONE);
+    for (i = 0u; i < 50u; i++) {
+        run_lidar_cycles((uint16)(300u + (i & 1u)), 500u, 1u);
+    }
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, ZONE);
+}
+
+/** @verifies SSR-FZC-014 — fault for 200 cycles asks for degradation (sensor status 2) */
+void test_Obst_persistent_fault_degradation(void)
+{
+    run_lidar_cycles(200u, 10u, 199u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[FZC_SIG_LIDAR_FAULT]);
+    run_lidar_cycles(200u, 10u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(2u, mock_rte_signals[FZC_SIG_LIDAR_FAULT]);
+}
+
+/* ==================================================================
  * Test runner
  * ================================================================== */
 
@@ -786,6 +884,15 @@ int main(void)
     UNITY_BEGIN();
 
     /* SWR-FZC-013: Init and frame parsing */
+    RUN_TEST(test_Obst_no_frame_yet_is_clear);
+    RUN_TEST(test_Obst_single_near_reading_ignored);
+    RUN_TEST(test_Obst_second_near_reading_brakes);
+    RUN_TEST(test_Obst_border_noise_holds_zone);
+    RUN_TEST(test_Obst_release_after_50_far_readings);
+    RUN_TEST(test_Obst_single_fault_keeps_zone);
+    RUN_TEST(test_Obst_confirmed_fault_zone);
+    RUN_TEST(test_Obst_fault_recovery_is_held);
+    RUN_TEST(test_Obst_persistent_fault_degradation);
     RUN_TEST(test_Init_valid_config);
     RUN_TEST(test_Init_null_config);
     RUN_TEST(test_GetDistance_null);
