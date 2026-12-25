@@ -153,6 +153,26 @@ Std_ReturnType IoHwAb_ReadMotorCurrent(uint16* Current_mA)
     return E_OK;
 }
 
+Std_ReturnType IoHwAb_ReadMotorCurrentRaw(uint16* Counts)
+{
+    uint32 counts;
+
+    if ((iohwab_initialized == FALSE) || (iohwab_config == NULL_PTR)) {
+        Det_ReportError(DET_MODULE_IOHWAB, 0u, IOHWAB_API_READ_SENSOR, DET_E_UNINIT);
+        return E_NOT_OK;
+    }
+
+    if (Counts == NULL_PTR) {
+        Det_ReportError(DET_MODULE_IOHWAB, 0u, IOHWAB_API_READ_SENSOR, DET_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+
+    /* ACS723 as the board wires it: mid-rail at 0 A, 100 mV/A, 3300 mV over 4096 counts */
+    counts = 2048u + (((uint32)iohwab_sensor_values[IOHWAB_SENSOR_MOTOR_CURRENT] * 4096u) / 33000u);
+    *Counts = (counts > 4095u) ? 4095u : (uint16)counts;
+    return E_OK;
+}
+
 Std_ReturnType IoHwAb_ReadMotorTemp(uint16* Temp_dC)
 {
     if ((iohwab_initialized == FALSE) || (iohwab_config == NULL_PTR)) {

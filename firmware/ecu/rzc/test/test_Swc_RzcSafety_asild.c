@@ -320,6 +320,14 @@ static void run_cycles(uint16 count)
     }
 }
 
+/* One frame arrives, then the bus goes silent: this arms the silence check */
+static void hear_one_frame(void)
+{
+    mock_fresh_pdu = RZC_COM_RX_CVC_HEARTBEAT;
+    Swc_RzcSafety_MainFunction();
+    mock_fresh_pdu = 0xFFu;
+}
+
 /* ==================================================================
  * SWR-RZC-023: Initialization
  * ================================================================== */
@@ -429,6 +437,7 @@ void test_CAN_bus_off_disables_motor(void)
 /** @verifies SWR-RZC-024 -- 200ms CAN silence disables motor */
 void test_CAN_silence_disables_motor(void)
 {
+    hear_one_frame();
     /* Simulate CAN silence by setting the silence counter via repeated
      * cycles with no RX activity. The MainFunction increments the silence
      * counter each 10ms cycle. 200ms / 10ms = 20 cycles. */
@@ -634,6 +643,7 @@ void test_CAN_silence_reset_on_notify_rx(void)
 /** @verifies SWR-RZC-024 -- Without NotifyCanRx, silence still latches at 200ms */
 void test_CAN_silence_latches_without_notify_rx(void)
 {
+    hear_one_frame();
     mock_can_bus_off = CAN_ERRORSTATE_ACTIVE;
 
     /* Run 21 cycles (210ms) without any NotifyCanRx call */
@@ -642,6 +652,33 @@ void test_CAN_silence_latches_without_notify_rx(void)
     /* Motor SHOULD be disabled — silence counter exceeded threshold */
     uint32 mask = mock_rte_signals[RZC_SIG_FAULT_MASK];
     TEST_ASSERT_TRUE((mask & (uint32)RZC_FAULT_CAN) != 0u);
+}
+
+/** @verifies SWR-RZC-024 -- peers send nothing for about 500 ms after power-up: no latch */
+void test_No_CAN_loss_while_the_peers_start(void)
+{
+    run_cycles(99u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK]);
+    mock_fresh_pdu = RZC_COM_RX_VEHICLE_STATE;
+    run_cycles(100u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK]);
+}
+
+/** @verifies SWR-RZC-024 -- a bus never heard is lost after the start-up time of 1 s */
+void test_CAN_loss_when_never_heard(void)
+{
+    run_cycles(120u);
+    TEST_ASSERT_TRUE((mock_rte_signals[RZC_SIG_FAULT_MASK] & (uint32)RZC_FAULT_CAN) != 0u);
+}
+
+/** @verifies SWR-RZC-024 -- after the first frame 200 ms of silence disable, also during start-up */
+void test_CAN_loss_200ms_after_the_first_frame(void)
+{
+    hear_one_frame();
+    run_cycles(18u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK]);
+    run_cycles(1u);
+    TEST_ASSERT_TRUE((mock_rte_signals[RZC_SIG_FAULT_MASK] & (uint32)RZC_FAULT_CAN) != 0u);
 }
 
 /* ==================================================================
@@ -684,6 +721,10 @@ int main(void)
     RUN_TEST(test_CAN_error_warning_state);
     RUN_TEST(test_Watchdog_multi_fault_cycle);
     RUN_TEST(test_Estop_escalates_to_fault);
+
+    RUN_TEST(test_No_CAN_loss_while_the_peers_start);
+    RUN_TEST(test_CAN_loss_when_never_heard);
+    RUN_TEST(test_CAN_loss_200ms_after_the_first_frame);
 
     return UNITY_END();
 }

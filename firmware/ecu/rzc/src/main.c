@@ -180,13 +180,14 @@ static const WdgM_SupervisedEntityConfigType wdgm_se_config[] = {
     { 3u, 1u, 1u, 5u },   /* SE 3: Swc_TempMonitor, 100 ms */
     { 4u, 1u, 1u, 5u },   /* SE 4: Swc_Battery, 100 ms */
     { 5u, 1u, 3u, 3u },   /* SE 5: Swc_Heartbeat, 50 ms */
-    { 6u, 1u, 1u, 3u },   /* SE 6: Swc_RzcSafety, 100 ms */
+    { 6u, 9u, 11u, 3u },  /* SE 6: Swc_RzcSafety, 10 ms */
 };
 
 static const WdgM_ConfigType wdgm_config = {
     .seConfig      = wdgm_se_config,
     .seCount       = (uint8)(sizeof(wdgm_se_config) / sizeof(wdgm_se_config[0])),
     .wdtDioChannel = RZC_SAFETY_WDI_CHANNEL,  /* PB4 — TPS3823 WDI */
+    .expiredDemEventId = (uint8)RZC_DTC_WATCHDOG_FAIL,
 };
 
 /* ==================================================================

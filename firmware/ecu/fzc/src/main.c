@@ -242,6 +242,7 @@ static const WdgM_ConfigType wdgm_config = {
     .seConfig      = wdgm_se_config,
     .seCount       = (uint8)(sizeof(wdgm_se_config) / sizeof(wdgm_se_config[0])),
     .wdtDioChannel = 0u,   /* PB0 — TPS3823 WDI (also driven by Swc_FzcSafety) */
+    .expiredDemEventId = (uint8)FZC_DTC_WATCHDOG_FAIL,
 };
 
 /* ==================================================================

@@ -50,10 +50,12 @@
 /** Brake servo PWM channel (TIM2_CH2) */
 #define BRAKE_PWM_CHANNEL          2u
 
-/** Timeout threshold in cycles (autoTimeoutMs / 10ms per cycle).
- *  First cycle establishes the baseline, so threshold = (100ms / 10ms) - 1 = 9
- *  to trigger on the 10th consecutive identical command. */
-#define BRAKE_TIMEOUT_CYCLES        9u
+/** SWR-FZC-011: 100 ms without a valid command; Com reports the loss 30 ms after the last frame */
+#define BRAKE_TIMEOUT_CYCLES       10u
+#define BRAKE_COM_DEADLINE_CYCLES   3u
+
+/** Consecutive valid commands with sequential alive counters that end a timeout */
+#define BRAKE_RECOVERY_CMDS         5u
 
 /** Maximum brake command value */
 #define BRAKE_CMD_MAX              100u
@@ -71,7 +73,7 @@ static uint8   Brake_Position;
 /** Current brake fault code */
 static uint8   Brake_Fault;
 
-/** Command timeout counter (increments each cycle if no fresh RTE data) */
+/** Cycles since Com last reported a valid brake command */
 static uint16  Brake_CmdTimeoutCounter;
 
 /** Fault latch flag (TRUE = brake locked at 100%) */
@@ -95,8 +97,13 @@ static uint8   Brake_CutoffSending;
 /** First valid brake command received (timeout armed only after TRUE) */
 static uint8   Brake_FirstCmdReceived;
 
-/** Previous brake command for timeout and feedback detection */
+/** Last valid brake command, held while no new one is received */
 static uint32  Brake_PrevBrakeCmd;
+
+/** Command timeout active: ends only after BRAKE_RECOVERY_CMDS valid commands */
+static uint8   Brake_CmdTimedOut;
+static uint8   Brake_RecoveryCount;
+static uint32  Brake_CmdAlive;
 
 #ifdef SIL_DIAG
 /** Diagnostic tick counter for periodic status dumps */
@@ -133,7 +140,10 @@ void Swc_Brake_Init(const Swc_Brake_ConfigType* ConfigPtr)
     Brake_CutoffCounter       = 0u;
     Brake_CutoffSending       = FALSE;
     Brake_FirstCmdReceived    = FALSE;
-    Brake_PrevBrakeCmd        = 0xFFFFFFFFu;  /* Sentinel: no previous command */
+    Brake_PrevBrakeCmd        = 0u;
+    Brake_CmdTimedOut         = FALSE;
+    Brake_RecoveryCount       = 0u;
+    Brake_CmdAlive            = 0u;
     Brake_OscPrevCmd          = 0u;
     Brake_OscillationCounter  = 0u;
 #ifdef SIL_DIAG
@@ -154,6 +164,8 @@ void Swc_Brake_MainFunction(void)
     uint8  brake_cmd;
     uint8  new_fault;
     uint8  deviation;
+    uint8  cmd_valid;
+    uint8  timeout_began;
 
     /* ----------------------------------------------------------
      * Guard: not initialized -> safe no-op
@@ -171,23 +183,47 @@ void Swc_Brake_MainFunction(void)
     estop_active  = 0u;
 
     /* ----------------------------------------------------------
-     * Step 1: Read brake command from RTE
+     * Step 1: Read brake command. SWR-FZC-011: freshness is Com's reception
+     * status, because Rte_Read succeeds with the last value after a loss.
      * ---------------------------------------------------------- */
-    {
-        Std_ReturnType rte_ret;
-        rte_ret = Rte_Read(FZC_SIG_BRAKE_CMD, &brake_cmd_raw);
+    cmd_valid     = FALSE;
+    timeout_began = FALSE;
+    (void)Rte_Read(FZC_SIG_BRAKE_CMD, &brake_cmd_raw);
 
-        /* Track command freshness for timeout (same pattern as
-         * Swc_Steering — RTE return value, not value-change).
-         * Value-change detection triggers false positives when
-         * the commanded value is legitimately constant (e.g. 0). */
-        if (rte_ret == E_OK) {
-            Brake_CmdTimeoutCounter = 0u;
-            Brake_FirstCmdReceived  = TRUE;
-        } else {
-            if (Brake_CmdTimeoutCounter < 0xFFFFu) {
-                Brake_CmdTimeoutCounter++;
+    if (Com_GetRxPduQuality(FZC_COM_RX_BRAKE_COMMAND) == COM_SIGNAL_QUALITY_FRESH) {
+        uint32 alive = 0u;
+        uint32 step;
+
+        (void)Rte_Read(FZC_SIG_BRAKE_COMMAND_E_2_E_ALIVE_COUNTER, &alive);
+        step           = (alive - Brake_CmdAlive) & 0x0Fu;
+        Brake_CmdAlive = alive;
+
+        cmd_valid               = TRUE;
+        Brake_FirstCmdReceived  = TRUE;
+        Brake_PrevBrakeCmd      = brake_cmd_raw;
+        Brake_CmdTimeoutCounter = 0u;
+
+        if ((Brake_CmdTimedOut == TRUE) && (step != 0u)) {
+            Brake_RecoveryCount = ((step == 1u) || (Brake_RecoveryCount == 0u))
+                                      ? (uint8)(Brake_RecoveryCount + 1u) : 1u;
+            if (Brake_RecoveryCount >= BRAKE_RECOVERY_CMDS) {
+                Brake_CmdTimedOut   = FALSE;
+                Brake_RecoveryCount = 0u;
             }
+        }
+    } else {
+        /* Com clears the slot on loss: hold the last command; a higher internal request applies */
+        if (brake_cmd_raw < Brake_PrevBrakeCmd) {
+            brake_cmd_raw = Brake_PrevBrakeCmd;
+        }
+        Brake_RecoveryCount = 0u;
+        if ((Brake_FirstCmdReceived == TRUE) && (Brake_CmdTimeoutCounter < 0xFFFFu)) {
+            Brake_CmdTimeoutCounter++;
+        }
+        if ((Brake_CmdTimedOut == FALSE) &&
+            (Brake_CmdTimeoutCounter >= (BRAKE_TIMEOUT_CYCLES - BRAKE_COM_DEADLINE_CYCLES))) {
+            Brake_CmdTimedOut = TRUE;
+            timeout_began     = TRUE;
         }
     }
 
@@ -212,17 +248,17 @@ void Swc_Brake_MainFunction(void)
     }
 
     /* ----------------------------------------------------------
-     * Step 3: Command timeout detection
-     *         If no fresh RTE data for BRAKE_TIMEOUT_CYCLES
-     *         consecutive cycles, trigger auto-brake.
+     * Step 3: Command timeout reaction: maximum braking until recovered
      * ---------------------------------------------------------- */
-    if ((Brake_AutoBrakeActive == FALSE) && (Brake_FirstCmdReceived == TRUE)) {
-        if (Brake_CmdTimeoutCounter >= BRAKE_TIMEOUT_CYCLES) {
-            new_fault             = FZC_BRAKE_CMD_TIMEOUT;
-            Brake_AutoBrakeActive = TRUE;
-            Brake_FaultLatched    = TRUE;
-            Brake_LatchCounter    = 0u;
-        }
+    if (Brake_CmdTimedOut == TRUE) {
+        brake_cmd             = BRAKE_CMD_MAX;
+        Brake_AutoBrakeActive = TRUE;
+    }
+
+    if (timeout_began == TRUE) {
+        new_fault          = FZC_BRAKE_CMD_TIMEOUT;
+        Brake_FaultLatched = TRUE;
+        Brake_LatchCounter = 0u;
     }
 
     /* ----------------------------------------------------------
@@ -352,9 +388,16 @@ void Swc_Brake_MainFunction(void)
             Brake_CutoffCounter = 0u;
         }
     } else if (Brake_FaultLatched == TRUE) {
-        /* No new fault but latch still active: count fault-free cycles */
-        Brake_LatchCounter++;
-        if (Brake_LatchCounter >= Brake_CfgPtr->latchClearCycles) {
+        /* No new fault but latch still active: count fault-free cycles with valid commands */
+        if ((cmd_valid == FALSE) && (Brake_FirstCmdReceived == TRUE)) {
+            Brake_LatchCounter = 0u;
+        } else if (Brake_LatchCounter < 0xFFu) {
+            Brake_LatchCounter++;
+        } else {
+            /* Saturated while a timeout is still active */
+        }
+        if ((Brake_CmdTimedOut == FALSE) &&
+            (Brake_LatchCounter >= Brake_CfgPtr->latchClearCycles)) {
             /* Latch cleared after sufficient fault-free cycles.
              * Reset FirstCmdReceived so timeout and deviation checks
              * stay disarmed until a fresh CVC command arrives.  This

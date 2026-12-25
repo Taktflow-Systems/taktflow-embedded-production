@@ -129,6 +129,14 @@ Std_ReturnType IoHwAb_ReadSteeringAngle(uint16* Angle);
 Std_ReturnType IoHwAb_ReadMotorCurrent(uint16* Current_mA);
 
 /**
+ * @brief  Read the ACS723 ADC channel unconverted, for the zero-current calibration
+ * @param  Counts  Output: ADC counts (0..4095)
+ * @return E_OK on success, E_NOT_OK on null pointer / ADC failure
+ * @note   SWR-RZC-008
+ */
+Std_ReturnType IoHwAb_ReadMotorCurrentRaw(uint16* Counts);
+
+/**
  * @brief  Read motor temperature via ADC (NTC thermistor)
  * @param  Temp_dC   Output: temperature in deci-degrees Celsius
  * @return E_OK on success, E_NOT_OK on null pointer / ADC failure

@@ -346,6 +346,17 @@ void test_FzcCanMonitor_error_warning_sustained(void)
     TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[FZC_SIG_STEER_CMD]);
 }
 
+/** @verifies SWR-FZC-024 -- the first frame arms the silence check before the start-up time ends */
+void test_FzcCanMonitor_armed_by_first_frame(void)
+{
+    uint16 i;
+    Swc_FzcCanMonitor_NotifyRx();
+    for (i = 0u; i < FZC_CAN_SILENCE_CYCLES; i++) {
+        Swc_FzcCanMonitor_Check();
+    }
+    TEST_ASSERT_EQUAL_UINT8(FZC_CAN_SILENCE, Swc_FzcCanMonitor_GetStatus());
+}
+
 /* ==================================================================
  * Test runner
  * ================================================================== */
@@ -361,5 +372,6 @@ int main(void)
     RUN_TEST(test_FzcCanMonitor_no_recovery_stays_safe);
     RUN_TEST(test_FzcCanMonitor_error_warning_sustained);
 
+    RUN_TEST(test_FzcCanMonitor_armed_by_first_frame);
     return UNITY_END();
 }

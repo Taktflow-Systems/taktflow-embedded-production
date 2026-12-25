@@ -71,6 +71,9 @@ typedef enum {
 #define RZC_SIG_MOTOR_DIR          19u
 #define RZC_SIG_MOTOR_ENABLE       20u
 #define RZC_SIG_MOTOR_FAULT        21u
+#define RZC_SIG_MOTOR_STATUS_TORQUE_ECHO        150u
+#define RZC_SIG_MOTOR_CURRENT_DIR_IS_REVERSE    151u
+#define RZC_SIG_MOTOR_CURRENT_MOTOR_ENABLE      152u
 #define RZC_SIG_DERATING_PCT       26u
 #define RZC_SIG_VEHICLE_STATE      33u
 #define RZC_SIG_ESTOP_ACTIVE       34u
@@ -1061,6 +1064,28 @@ void test_Rapid_direction_reversal(void)
     TEST_ASSERT_EQUAL_UINT8(RZC_DIR_FORWARD, mock_motor_pwm_last_direction);
 }
 
+/** @verifies SWR-RZC-007 -- the signals Com sends carry direction, enable and torque echo */
+void test_Outputs_reach_the_signals_Com_sends(void)
+{
+    mock_torque_cmd    = (uint32)50u;
+    mock_vehicle_state = RZC_STATE_RUN;
+    mock_derating_pct  = 100u;
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT32(50u, mock_rte_signals[RZC_SIG_MOTOR_STATUS_TORQUE_ECHO]);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_MOTOR_CURRENT_MOTOR_ENABLE]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_MOTOR_CURRENT_DIR_IS_REVERSE]);
+
+    mock_torque_cmd = (uint32)(uint16)((sint16)-50);
+    run_cycles(3u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_MOTOR_CURRENT_DIR_IS_REVERSE]);
+
+    mock_torque_cmd = 0u;
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_MOTOR_STATUS_TORQUE_ECHO]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_MOTOR_CURRENT_MOTOR_ENABLE]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_MOTOR_CURRENT_DIR_IS_REVERSE]);
+}
+
 /* ==================================================================
  * Test runner
  * ================================================================== */
@@ -1166,6 +1191,7 @@ int main(void)
     RUN_TEST(test_Derating_1pct_boundary);
     RUN_TEST(test_LIMP_to_SAFE_STOP_cuts_motor);
     RUN_TEST(test_Rapid_direction_reversal);
+    RUN_TEST(test_Outputs_reach_the_signals_Com_sends);
 
     return UNITY_END();
 }

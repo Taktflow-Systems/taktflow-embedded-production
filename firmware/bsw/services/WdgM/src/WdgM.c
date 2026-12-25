@@ -27,7 +27,8 @@ static boolean                 wdgm_initialized = FALSE;
 static WdgM_GlobalStatusType   wdgm_global_status = WDGM_GLOBAL_STATUS_FAILED;
 
 /* Dem event ID for watchdog expiry */
-#define DEM_EVENT_WDGM_EXPIRED  15u
+/** Only for a configuration that names no event: every ECU sets its own (SWR-BSW-021) */
+#define DEM_EVENT_WDGM_DEFAULT  15u
 #define DEM_EVENT_STATUS_FAILED_VAL 1u
 
 /* ---- API Implementation ---- */
@@ -107,7 +108,9 @@ void WdgM_MainFunction(void)
             if (se->failedCycleCount > se_cfg->FailedRefCycleTol) {
                 se->localStatus = WDGM_LOCAL_STATUS_EXPIRED;
                 SchM_Exit_WdgM_WDGM_EXCLUSIVE_AREA_0();
-                Dem_ReportErrorStatus(DEM_EVENT_WDGM_EXPIRED,
+                Dem_ReportErrorStatus((wdgm_config->expiredDemEventId != 0u)
+                                          ? wdgm_config->expiredDemEventId
+                                          : DEM_EVENT_WDGM_DEFAULT,
                                       DEM_EVENT_STATUS_FAILED_VAL);
             } else {
                 SchM_Exit_WdgM_WDGM_EXCLUSIVE_AREA_0();

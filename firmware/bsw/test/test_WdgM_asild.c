@@ -59,6 +59,7 @@ void setUp(void)
     test_config.seConfig = test_se_config;
     test_config.seCount = 2u;
     test_config.wdtDioChannel = 0u;
+    test_config.expiredDemEventId = 0u;
 
     WdgM_Init(&test_config);
 }
@@ -412,6 +413,19 @@ void test_WdgM_DemIntegration_error_on_expiry(void)
     TEST_ASSERT_EQUAL_UINT8(DEM_EVENT_STATUS_FAILED, mock_dem_status);
 }
 
+/** @verifies SWR-BSW-021 -- expiry is reported as the event the ECU configured */
+void test_WdgM_expiry_reports_configured_event(void)
+{
+    test_config.expiredDemEventId = 8u;
+    WdgM_Init(&test_config);
+
+    WdgM_MainFunction();
+    WdgM_MainFunction();
+    WdgM_MainFunction();
+
+    TEST_ASSERT_EQUAL_UINT8(8u, mock_dem_event_id);
+}
+
 /** @verifies SWR-BSW-019
  *  Boundary: zero checkpoints for both SEs — both fail */
 void test_WdgM_Zero_checkpoints_all_fail(void)
@@ -469,6 +483,7 @@ int main(void)
     RUN_TEST(test_WdgM_DemIntegration_error_on_expiry);
     RUN_TEST(test_WdgM_Zero_checkpoints_all_fail);
     RUN_TEST(test_WdgM_GetLocalStatus_invalid_se);
+    RUN_TEST(test_WdgM_expiry_reports_configured_event);
 
     return UNITY_END();
 }

@@ -40,6 +40,16 @@ typedef uint8           Std_ReturnType;
 
 /* Mirrors Com.h (blocked by COM_H guard below) */
 typedef uint8           Com_SignalIdType;
+typedef enum {
+    COM_SIGNAL_QUALITY_FRESH     = 0u,
+    COM_SIGNAL_QUALITY_E2E_FAIL  = 1u,
+    COM_SIGNAL_QUALITY_TIMED_OUT = 2u
+} Com_SignalQualityType;
+#define FZC_COM_RX_CVC_HEARTBEAT     1u
+#define FZC_COM_RX_RZC_HEARTBEAT     2u
+#define FZC_COM_RX_VEHICLE_STATE     7u
+#define FZC_COM_RX_STEER_COMMAND     9u
+#define FZC_COM_RX_BRAKE_COMMAND    10u
 
 /* ==================================================================
  * FZC Config Constants (from Fzc_Cfg.h — verified against generated header)
@@ -68,6 +78,7 @@ typedef uint8           Com_SignalIdType;
 #define FZC_COM_SIG_STEERING_STATUS_STEER_FAULT_STATUS  11u
 #define FZC_COM_SIG_BRAKE_STATUS_BRAKE_POSITION         17u
 #define FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE              25u
+#define FZC_SIG_BRAKE_FAULT_FAULT_TYPE                  41u
 #define FZC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE       31u
 #define FZC_COM_SIG_LIDAR_DISTANCE_RANGE_CM             36u
 #define FZC_COM_SIG_LIDAR_DISTANCE_SIGNAL_STRENGTH      37u
@@ -124,6 +135,14 @@ Std_ReturnType Rte_Read(uint16 SignalId, uint32* DataPtr)
         return E_OK;
     }
     return E_NOT_OK;
+}
+
+/* One PDU that is received within its deadline, or none */
+static uint8 mock_fresh_pdu;
+
+Com_SignalQualityType Com_GetRxPduQuality(uint8 RxPduId)
+{
+    return (RxPduId == mock_fresh_pdu) ? COM_SIGNAL_QUALITY_FRESH : COM_SIGNAL_QUALITY_TIMED_OUT;
 }
 
 /* ==================================================================
@@ -204,6 +223,7 @@ void Swc_FzcCanMonitor_NotifyRx(void)
 
 void setUp(void)
 {
+    mock_fresh_pdu = FZC_COM_RX_CVC_HEARTBEAT;
     uint16 i;
 
     mock_rte_write_count = 0u;
@@ -310,6 +330,15 @@ void test_FzcCom_receive_no_signals_no_estop(void)
 /* ==================================================================
  * SWR-FZC-026: CAN Message Reception (2 tests)
  * ================================================================== */
+
+/** @verifies SWR-FZC-024 -- a cycle without a received frame is no sign of life of the bus */
+void test_FzcCom_receive_without_frame_does_not_notify(void)
+{
+    Swc_FzcCom_Init();
+    mock_fresh_pdu = 0xFFu;
+    Swc_FzcCom_Receive();
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_canmon_notify_count);
+}
 
 /** @verifies SWR-FZC-026 — Receive notifies CAN monitor each RX cycle
  *  (resets the silence counter — prevents false CAN-loss latch) */
@@ -484,6 +513,14 @@ void test_FzcCom_transmit_lidar_signals(void)
         mock_com_tx_signals[FZC_COM_SIG_LIDAR_DISTANCE_SIGNAL_STRENGTH].value);
 }
 
+/** @verifies SWR-FZC-010 -- the fault type of 0x210 is in the slot Com sends */
+void test_FzcCom_brake_fault_type_in_the_slot_com_sends(void)
+{
+    mock_rte_signals[FZC_SIG_BRAKE_FAULT] = 2u;
+    Swc_FzcCom_TransmitSchedule();
+    TEST_ASSERT_EQUAL_UINT32(2u, mock_rte_signals[FZC_SIG_BRAKE_FAULT_FAULT_TYPE]);
+}
+
 /* ==================================================================
  * Test runner
  * ================================================================== */
@@ -519,6 +556,8 @@ int main(void)
     /* SWR-FZC-027: Lidar TX */
     RUN_TEST(test_FzcCom_transmit_lidar_signals);
 
+    RUN_TEST(test_FzcCom_brake_fault_type_in_the_slot_com_sends);
+    RUN_TEST(test_FzcCom_receive_without_frame_does_not_notify);
     return UNITY_END();
 }
 

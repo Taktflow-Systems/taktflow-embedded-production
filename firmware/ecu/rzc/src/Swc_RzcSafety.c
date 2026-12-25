@@ -90,6 +90,11 @@ static uint8   Safety_CanLossLatched;     /* Once set, stays set until power cyc
 static uint8   Safety_CanSilenceCounter;  /* Incremented each cycle, reset by NotifyCanRx */
 static uint16  Safety_CanErrWarnCounter;  /* Incremented while in error warning state */
 static uint8   Safety_WdgFailLatched;     /* Edge-report RZC_DTC_WATCHDOG_FAIL once per entry */
+static boolean Safety_SilenceArmed;       /* TRUE after the first frame or the start-up time */
+static uint16  Safety_StartupCycles;      /* 10 ms cycles without a frame since Init */
+
+/** Silence is not judged before the first frame or 1 s: the peers start sending after 500 ms */
+#define CAN_STARTUP_CYCLES     100u
 
 /* ---- Private Helper: reception ---- */
 
@@ -121,6 +126,8 @@ void Swc_RzcSafety_Init(void)
     Safety_CanLossLatched    = FALSE;
     Safety_CanSilenceCounter = 0u;
     Safety_CanErrWarnCounter = 0u;
+    Safety_SilenceArmed      = FALSE;
+    Safety_StartupCycles     = 0u;
     Safety_Initialized       = TRUE;
 }
 
@@ -213,8 +220,16 @@ void Swc_RzcSafety_MainFunction(void)
     /* 3b. CAN silence detection (no new RX for 200ms) */
     if (Safety_IsBusAlive() == TRUE) {
         Safety_CanSilenceCounter = 0u;
+        Safety_SilenceArmed      = TRUE;
+    } else if (Safety_SilenceArmed == FALSE) {
+        Safety_StartupCycles++;
+        Safety_SilenceArmed = (Safety_StartupCycles >= CAN_STARTUP_CYCLES) ? TRUE : FALSE;
+    } else {
+        /* Armed and silent: the counter below runs */
     }
-    Safety_CanSilenceCounter++;
+    if (Safety_SilenceArmed == TRUE) {
+        Safety_CanSilenceCounter++;
+    }
     if (Safety_CanSilenceCounter >= CAN_SILENCE_CYCLES) {
         can_fault = TRUE;
         Safety_CanLossLatched = TRUE;

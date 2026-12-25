@@ -56,6 +56,20 @@ void test_direction_outputs_are_distinct(void)
     }
 }
 
+/** @verifies SWR-RZC-024 -- the safety monitor counts CAN silence in 10 ms cycles, so it runs every 10 ms */
+void test_safety_monitor_runs_every_10ms(void)
+{
+    uint8 r;
+    uint16 period = 0u;
+
+    for (r = 0u; r < rzc_rte_config.runnableCount; r++) {
+        if (rzc_rte_config.runnableConfig[r].func == Swc_RzcSafety_MainFunction) {
+            period = rzc_rte_config.runnableConfig[r].periodMs;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT16(10u, period);
+}
+
 /** @verifies SWR-BSW-021 -- every supervised entity accepts the checkpoints its runnables give */
 void test_wdgm_window_matches_the_runnable_periods(void)
 {
@@ -86,6 +100,13 @@ void test_wdgm_window_matches_the_runnable_periods(void)
     }
 }
 
+/** @verifies SWR-BSW-021 -- an expired supervision is stored as this ECU's watchdog trouble code */
+void test_wdgm_expiry_event_is_the_watchdog_event(void)
+{
+    TEST_ASSERT_NOT_NULL(mock_wdgm_config);
+    TEST_ASSERT_EQUAL_UINT8(RZC_DTC_WATCHDOG_FAIL, mock_wdgm_config->expiredDemEventId);
+}
+
 void setUp(void) { }
 void tearDown(void) { }
 
@@ -100,6 +121,8 @@ int main(void)
     RUN_TEST(test_motor_pwm_channel_is_configured);
     RUN_TEST(test_direction_outputs_are_distinct);
     RUN_TEST(test_wdgm_window_matches_the_runnable_periods);
+    RUN_TEST(test_safety_monitor_runs_every_10ms);
+    RUN_TEST(test_wdgm_expiry_event_is_the_watchdog_event);
     return UNITY_END();
 }
 

@@ -166,6 +166,23 @@ static uint8 Motor_GetModeTorqueLimit(uint8 state)
     return limit;
 }
 
+/**
+ * @brief  Publish the motor state to Motor_Status (0x300) and Motor_Current (0x301).
+ * @note   Com sends these RTE slots; a slot nobody writes is sent as 0 (SWR-RZC-007).
+ */
+static void Motor_WriteOutputs(uint16 torque_echo, uint8 direction, uint8 enable, uint8 fault)
+{
+    uint32 reverse = (direction == RZC_DIR_REVERSE) ? 1u : 0u;
+
+    (void)Rte_Write(RZC_SIG_TORQUE_ECHO, (uint32)torque_echo);
+    (void)Rte_Write(RZC_SIG_MOTOR_STATUS_TORQUE_ECHO, (uint32)torque_echo);
+    (void)Rte_Write(RZC_SIG_MOTOR_DIR, (uint32)direction);
+    (void)Rte_Write(RZC_SIG_MOTOR_CURRENT_DIR_IS_REVERSE, reverse);
+    (void)Rte_Write(RZC_SIG_MOTOR_ENABLE, (uint32)enable);
+    (void)Rte_Write(RZC_SIG_MOTOR_CURRENT_MOTOR_ENABLE, (uint32)enable);
+    (void)Rte_Write(RZC_SIG_MOTOR_FAULT, (uint32)fault);
+}
+
 /* ==================================================================
  * API: Swc_Motor_Init
  * ================================================================== */
@@ -260,10 +277,7 @@ void Swc_Motor_MainFunction(void)
         Motor_DutyPct   = 0u;
 
         /* Write safe outputs to RTE */
-        (void)Rte_Write(RZC_SIG_TORQUE_ECHO, 0u);
-        (void)Rte_Write(RZC_SIG_MOTOR_DIR, (uint32)RZC_DIR_STOP);
-        (void)Rte_Write(RZC_SIG_MOTOR_ENABLE, 0u);
-        (void)Rte_Write(RZC_SIG_MOTOR_FAULT, (uint32)Motor_Fault);
+        Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)Motor_Fault);
         return;
     }
 
@@ -384,10 +398,7 @@ void Swc_Motor_MainFunction(void)
             Motor_Direction = RZC_DIR_STOP;
             Motor_DutyPct   = 0u;
 
-            (void)Rte_Write(RZC_SIG_TORQUE_ECHO, 0u);
-            (void)Rte_Write(RZC_SIG_MOTOR_DIR, (uint32)RZC_DIR_STOP);
-            (void)Rte_Write(RZC_SIG_MOTOR_ENABLE, 0u);
-            (void)Rte_Write(RZC_SIG_MOTOR_FAULT, (uint32)Motor_Fault);
+            Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)Motor_Fault);
             return;
         }
     } else if ((new_direction != Motor_Direction) &&
@@ -403,10 +414,7 @@ void Swc_Motor_MainFunction(void)
         Motor_DutyPct   = 0u;
 
         /* Write outputs to RTE */
-        (void)Rte_Write(RZC_SIG_TORQUE_ECHO, 0u);
-        (void)Rte_Write(RZC_SIG_MOTOR_DIR, (uint32)RZC_DIR_STOP);
-        (void)Rte_Write(RZC_SIG_MOTOR_ENABLE, 0u);
-        (void)Rte_Write(RZC_SIG_MOTOR_FAULT, (uint32)Motor_Fault);
+        Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)Motor_Fault);
         return;
     } else {
         /* No direction change, or transitioning to/from STOP */
@@ -426,10 +434,7 @@ void Swc_Motor_MainFunction(void)
         Motor_DutyPct   = 0u;
         Motor_Direction = RZC_DIR_STOP;
 
-        (void)Rte_Write(RZC_SIG_TORQUE_ECHO, 0u);
-        (void)Rte_Write(RZC_SIG_MOTOR_DIR, (uint32)RZC_DIR_STOP);
-        (void)Rte_Write(RZC_SIG_MOTOR_ENABLE, 0u);
-        (void)Rte_Write(RZC_SIG_MOTOR_FAULT, (uint32)RZC_MOTOR_SHOOT_THROUGH);
+        Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)RZC_MOTOR_SHOOT_THROUGH);
         return;
     }
 
@@ -527,8 +532,6 @@ void Swc_Motor_MainFunction(void)
     /* ----------------------------------------------------------
      * Step 15: Write outputs to RTE
      * ---------------------------------------------------------- */
-    (void)Rte_Write(RZC_SIG_TORQUE_ECHO, (uint32)((uint16)Motor_AbsSint16(derated_torque)));
-    (void)Rte_Write(RZC_SIG_MOTOR_DIR, (uint32)Motor_Direction);
-    (void)Rte_Write(RZC_SIG_MOTOR_ENABLE, (uint32)enable_motor);
-    (void)Rte_Write(RZC_SIG_MOTOR_FAULT, (uint32)Motor_Fault);
+    Motor_WriteOutputs(Motor_AbsSint16(derated_torque), (uint8)Motor_Direction,
+                       enable_motor, (uint8)Motor_Fault);
 }

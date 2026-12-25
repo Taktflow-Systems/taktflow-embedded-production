@@ -235,6 +235,7 @@ static const WdgM_ConfigType wdgm_config = {
     .seConfig      = wdgm_se_config,
     .seCount       = (uint8)(sizeof(wdgm_se_config) / sizeof(wdgm_se_config[0])),
     .wdtDioChannel = 6u,
+    .expiredDemEventId = (uint8)CVC_DTC_WATCHDOG_FAULT,
 };
 
 /* ==================================================================

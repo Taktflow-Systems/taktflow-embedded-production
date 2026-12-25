@@ -46,6 +46,7 @@ static uint8   CanMon_Status;
 /** Silence counter: cycles since last RX notification */
 static uint16  CanMon_SilenceCount;
 static uint16  CanMon_GraceCycles;    /**< Boot grace period — suppress monitoring */
+static uint8   CanMon_FrameSeen;      /**< First frame ends the grace period early */
 
 /** Grace period: 500 cycles × 10ms = 5 seconds.
  *  Allows other ECUs time to boot and start sending CAN frames
@@ -69,6 +70,7 @@ void Swc_FzcCanMonitor_Init(void)
     CanMon_ErrWarnCount = 0u;
     CanMon_SafeLatched  = FALSE;
     CanMon_GraceCycles  = 0u;
+    CanMon_FrameSeen    = FALSE;
     CanMon_Initialized  = TRUE;
 }
 
@@ -137,7 +139,7 @@ void Swc_FzcCanMonitor_Check(void)
     /* Boot grace period — don't monitor until other ECUs have time to start.
      * In HIL, ECUs boot at different times (flash order, reset timing).
      * Without this, the silence counter latches before CVC/RZC come online. */
-    if (CanMon_GraceCycles < FZC_CAN_GRACE_CYCLES) {
+    if ((CanMon_FrameSeen == FALSE) && (CanMon_GraceCycles < FZC_CAN_GRACE_CYCLES)) {
         CanMon_GraceCycles++;
         CanMon_SilenceCount = 0u;
         return;
@@ -196,5 +198,6 @@ uint8 Swc_FzcCanMonitor_GetStatus(void)
 
 void Swc_FzcCanMonitor_NotifyRx(void)
 {
+    CanMon_FrameSeen    = TRUE;
     CanMon_SilenceCount = 0u;
 }

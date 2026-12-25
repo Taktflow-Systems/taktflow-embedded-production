@@ -48,6 +48,7 @@ typedef struct {
     const WdgM_SupervisedEntityConfigType* seConfig;
     uint8   seCount;
     uint8   wdtDioChannel;      /**< DIO channel for external watchdog */
+    uint8   expiredDemEventId;  /**< Dem event of this ECU for an expiry; 0 = not set (15) */
 } WdgM_ConfigType;
 
 /* ---- API Functions ---- */

@@ -44,6 +44,8 @@ typedef uint8           Std_ReturnType;
 #define FZC_SIG_VEHICLE_STATE      26u
 #define FZC_SIG_ESTOP_ACTIVE       27u
 #define FZC_SIG_STEER_PWM_DISABLE  31u
+#define FZC_SIG_STEER_COMMAND_E_2_E_ALIVE_COUNTER  33u
+#define FZC_COM_RX_STEER_COMMAND   9u
 
 /* Vehicle states */
 #define FZC_STATE_INIT              0u
@@ -201,6 +203,30 @@ Std_ReturnType Rte_Read(uint16 SignalId, uint32* DataPtr)
     return E_NOT_OK;
 }
 
+/* ---- Mock: reception of Steer_Command (10 ms message, 30 ms deadline in Com) ---- */
+
+typedef enum {
+    COM_SIGNAL_QUALITY_FRESH     = 0u,
+    COM_SIGNAL_QUALITY_E2E_FAIL  = 1u,
+    COM_SIGNAL_QUALITY_TIMED_OUT = 2u
+} Com_SignalQualityType;
+
+static Com_SignalQualityType mock_rx_quality;
+/** E2E alive step per cycle: 1 = one new frame, 0 = no new frame, 2 = a frame skipped */
+static uint8                 mock_alive_step;
+
+Com_SignalQualityType Com_GetRxPduQuality(uint8 RxPduId)
+{
+    if (RxPduId != FZC_COM_RX_STEER_COMMAND) {
+        return COM_SIGNAL_QUALITY_TIMED_OUT;
+    }
+    if (mock_rx_quality == COM_SIGNAL_QUALITY_FRESH) {
+        mock_rte_signals[FZC_SIG_STEER_COMMAND_E_2_E_ALIVE_COUNTER] =
+            (mock_rte_signals[FZC_SIG_STEER_COMMAND_E_2_E_ALIVE_COUNTER] + mock_alive_step) & 0x0Fu;
+    }
+    return mock_rx_quality;
+}
+
 /* ==================================================================
  * Mock: Dem_ReportErrorStatus
  * ================================================================== */
@@ -271,6 +297,8 @@ void setUp(void)
     mock_rte_write_count   = 0u;
     mock_rte_last_write_id = 0u;
     mock_rte_read_result   = E_OK;
+    mock_rx_quality = COM_SIGNAL_QUALITY_FRESH;
+    mock_alive_step = 1u;
     for (i = 0u; i < MOCK_RTE_MAX_SIGNALS; i++) {
         mock_rte_signals[i] = 0u;
     }
@@ -338,34 +366,21 @@ static void run_cycles_tracking(sint16 cmd_angle, uint16 count)
 }
 
 /**
- * @brief  Run N cycles with no fresh command (Rte returns E_NOT_OK) and
- *         feedback tracking the current output angle.
+ * @brief  Run N cycles with no reception of the steering command (Com past its
+ *         deadline) and feedback tracking the current output angle.
  */
 static void run_timeout_cycles_tracking(uint16 count)
 {
     uint16 i;
-    Std_ReturnType saved = mock_rte_read_result;
-    mock_rte_read_result = E_NOT_OK;
+    mock_rx_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
     for (i = 0u; i < count; i++) {
         sint16 cur_deg = 0;
         (void)Swc_Steering_GetAngle(&cur_deg);
         mock_iohwab_angle = DEG_TO_RAW(cur_deg);
         Swc_Steering_MainFunction();
     }
-    mock_rte_read_result = saved;
+    mock_rx_quality = COM_SIGNAL_QUALITY_FRESH;
 }
-
-/* ==================================================================
- * Helper: run N main cycles with NO new command (simulate timeout)
- * The Rte_Read for steer cmd will return E_NOT_OK to simulate
- * no new command received. We use mock_rte_read_result for this.
- * Actually, timeout is counter-based — just don't update the
- * command signal. The SWC tracks a previous command value and
- * increments timeout counter each cycle.
- *
- * For timeout: we run cycles where the command doesn't change
- * from the previously seen value. The SWC has an internal counter.
- * ================================================================== */
 
 /* ==================================================================
  * SWR-FZC-001: Initialization (3 tests)
@@ -1014,21 +1029,21 @@ void test_FaultInj_plausibility_debounce_exact(void)
 }
 
 /** @verifies SWR-FZC-028
- *  Fault injection: command timeout at exact boundary (9 cycles ok, 10 triggers) */
+ *  Fault injection: command timeout at exact boundary (6 cycles ok, 7th is 100 ms) */
 void test_FaultInj_cmd_timeout_exact_boundary(void)
 {
     /* Establish angle at 10 degrees with tracking feedback */
     run_cycles_tracking(10, 70u);
 
-    /* Simulate command loss — 9 cycles should NOT timeout */
-    run_timeout_cycles_tracking(9u);
-    uint32 fault9 = mock_rte_signals[FZC_SIG_STEER_FAULT];
-    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_NO_FAULT, fault9);
+    /* Simulate command loss — 6 cycles after Com's deadline should NOT timeout */
+    run_timeout_cycles_tracking(6u);
+    uint32 fault6 = mock_rte_signals[FZC_SIG_STEER_FAULT];
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_NO_FAULT, fault6);
 
-    /* 10th cycle without fresh data — timeout triggers */
+    /* 7th cycle without reception — timeout triggers */
     run_timeout_cycles_tracking(1u);
-    uint32 fault10 = mock_rte_signals[FZC_SIG_STEER_FAULT];
-    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_CMD_TIMEOUT, fault10);
+    uint32 fault7 = mock_rte_signals[FZC_SIG_STEER_FAULT];
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_CMD_TIMEOUT, fault7);
 }
 
 /** @verifies SWR-FZC-007
@@ -1124,7 +1139,7 @@ void test_FaultInj_pwm_disable_escalation(void)
  *  Equivalence class: startup — no timeout before first valid command */
 void test_No_timeout_before_first_command(void)
 {
-    mock_rte_read_result = E_NOT_OK;
+    mock_rx_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
     uint16 i;
     for (i = 0u; i < 15u; i++) {
         Swc_Steering_MainFunction();
@@ -1138,6 +1153,53 @@ void test_Timeout_works_after_first_command(void)
 {
     run_cycles_tracking(10, 1u);
     run_timeout_cycles_tracking(15u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_CMD_TIMEOUT, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+}
+
+/* ==================================================================
+ * SWR-FZC-028: timeout follows reception, 5 valid commands to recover
+ * ================================================================== */
+
+/** @verifies SWR-FZC-028 -- the RTE still holds the last value: loss must still expire */
+void test_Timeout_when_frames_stop_and_value_stays(void)
+{
+    run_cycles_tracking(10, 70u);
+    run_timeout_cycles_tracking(7u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_CMD_TIMEOUT, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+}
+
+/** @verifies SWR-FZC-028 -- frames failing E2E are not valid commands */
+void test_Timeout_when_frames_fail_E2E(void)
+{
+    run_cycles_tracking(10, 70u);
+    mock_rx_quality = COM_SIGNAL_QUALITY_E2E_FAIL;
+    run_cycles_tracking(10, 7u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_CMD_TIMEOUT, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+}
+
+/** @verifies SWR-FZC-028 -- CAN commands ignored until 5 consecutive valid ones */
+void test_Recovery_needs_five_valid_commands(void)
+{
+    sint16 before = 0;
+    sint16 after = 0;
+    run_cycles_tracking(20, 100u);
+    run_timeout_cycles_tracking(20u);
+    (void)Swc_Steering_GetAngle(&before);
+    run_cycles_tracking(20, 4u);
+    (void)Swc_Steering_GetAngle(&after);
+    TEST_ASSERT_TRUE(after < before);
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_CMD_TIMEOUT, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+    run_cycles_tracking(20, 1u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_NO_FAULT, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+}
+
+/** @verifies SWR-FZC-028 -- the alive counters must be sequential */
+void test_Recovery_needs_sequential_alive(void)
+{
+    run_cycles_tracking(10, 70u);
+    run_timeout_cycles_tracking(20u);
+    mock_alive_step = 2u;
+    run_cycles_tracking(10, 20u);
     TEST_ASSERT_EQUAL_UINT32(FZC_STEER_CMD_TIMEOUT, mock_rte_signals[FZC_SIG_STEER_FAULT]);
 }
 
@@ -1221,6 +1283,11 @@ int main(void)
     RUN_TEST(test_No_timeout_before_first_command);
     RUN_TEST(test_Timeout_works_after_first_command);
 
+    RUN_TEST(test_Timeout_when_frames_stop_and_value_stays);
+    RUN_TEST(test_Timeout_when_frames_fail_E2E);
+    RUN_TEST(test_Recovery_needs_five_valid_commands);
+    RUN_TEST(test_Recovery_needs_sequential_alive);
+
     return UNITY_END();
 }
 
@@ -1235,6 +1302,7 @@ int main(void)
 #define FZC_CFG_H
 #define IOHWAB_H
 #define RTE_H
+#define COM_H
 #define DEM_H
 
 #include "../src/Swc_Steering.c"

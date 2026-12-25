@@ -206,6 +206,23 @@ Std_ReturnType Swc_FzcCom_E2eCheck(const uint8* data, uint8 length, uint8 dataId
     return E_OK;
 }
 
+/** TRUE while one periodic message of another ECU is inside its receive deadline */
+static uint8 FzcCom_IsBusAlive(void)
+{
+    static const uint8 periodic[] = { FZC_COM_RX_CVC_HEARTBEAT, FZC_COM_RX_RZC_HEARTBEAT,
+                                      FZC_COM_RX_VEHICLE_STATE, FZC_COM_RX_STEER_COMMAND,
+                                      FZC_COM_RX_BRAKE_COMMAND };
+    uint8 alive = FALSE;
+    uint8 i;
+
+    for (i = 0u; i < (uint8)sizeof(periodic); i++) {
+        if (Com_GetRxPduQuality(periodic[i]) == COM_SIGNAL_QUALITY_FRESH) {
+            alive = TRUE;
+        }
+    }
+    return alive;
+}
+
 /* ==================================================================
  * API: Swc_FzcCom_Receive (10ms cyclic)
  * ================================================================== */
@@ -216,9 +233,10 @@ void Swc_FzcCom_Receive(void)
         return;
     }
 
-    /* Notify CAN monitor that COM RX cycle is running.
-     * Resets the silence counter — prevents false CAN-loss latch. */
-    Swc_FzcCanMonitor_NotifyRx();
+    /* SWR-FZC-024: only a periodic message inside its deadline is a sign of life */
+    if (FzcCom_IsBusAlive() == TRUE) {
+        Swc_FzcCanMonitor_NotifyRx();
+    }
 
     /* RX signal bridging removed — Com RX auto-push handles all
      * signal extraction and Rte_Write via rxSignalConfig[].rteSignalId.
@@ -299,6 +317,8 @@ void Swc_FzcCom_TransmitSchedule(void)
         (void)Rte_Read(FZC_SIG_BRAKE_FAULT, &rteVal);
         fault_val8 = (uint8)rteVal;
         (void)Com_SendSignal(FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE, &fault_val8);
+        /* Com reloads TX signals from their RTE slots before it sends (SWR-FZC-010) */
+        (void)Rte_Write(FZC_SIG_BRAKE_FAULT_FAULT_TYPE, (uint32)fault_val8);
     }
 
     /* ---- TX: 0x211 Motor Cutoff (cycle time enforced by Com) ---- */

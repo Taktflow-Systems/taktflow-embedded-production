@@ -448,7 +448,7 @@ ecus:
         priority: 2
         wdgm_se_id: 0xFF
       Swc_RzcSafety_MainFunction:
-        period_ms: 100
+        period_ms: 10   # SWR-RZC-024: CAN silence is counted in 10 ms cycles
         priority: 2
         wdgm_se_id: 6
 

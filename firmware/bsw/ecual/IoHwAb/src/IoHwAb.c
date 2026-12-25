@@ -196,6 +196,21 @@ Std_ReturnType IoHwAb_ReadMotorCurrent(uint16* Current_mA)
     return E_OK;
 }
 
+Std_ReturnType IoHwAb_ReadMotorCurrentRaw(uint16* Counts)
+{
+    if ((iohwab_initialized == FALSE) || (iohwab_config == NULL_PTR)) {
+        Det_ReportError(DET_MODULE_IOHWAB, 0u, IOHWAB_API_READ_SENSOR, DET_E_UNINIT);
+        return E_NOT_OK;
+    }
+
+    if (Counts == NULL_PTR) {
+        Det_ReportError(DET_MODULE_IOHWAB, 0u, IOHWAB_API_READ_SENSOR, DET_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+
+    return iohwab_read_adc(iohwab_config->MotorCurrentAdcGroup, Counts);
+}
+
 Std_ReturnType IoHwAb_ReadMotorTemp(uint16* Temp_dC)
 {
     uint16 raw_adc;

@@ -143,6 +143,23 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
             (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_FAULT_MASK, &faultMask);
             (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT, &tl8);
             (void)Rte_Write(CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT, (uint32)tl8);
+
+            /* SWR-CVC-009 entry actions: speed limit per state; nothing may move elsewhere */
+            {
+                uint8 speed_limit = 0u;
+
+                if (vs_mode == CVC_STATE_RUN) {
+                    speed_limit = 100u;
+                } else if (vs_mode == CVC_STATE_DEGRADED) {
+                    speed_limit = 50u;
+                } else if (vs_mode == CVC_STATE_LIMP) {
+                    speed_limit = 20u;
+                } else {
+                    speed_limit = 0u;
+                }
+                (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_SPEED_LIMIT, &speed_limit);
+                (void)Rte_Write(CVC_SIG_VEHICLE_STATE_SPEED_LIMIT, (uint32)speed_limit);
+            }
         }
     }
 

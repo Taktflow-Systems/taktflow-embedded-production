@@ -180,6 +180,9 @@ static void Bcm_Heartbeat_500ms(void)
     uint8 ecu_id = 0x06u;  /* BCM = ECU 6 */
     (void)Com_SendSignal(BCM_COM_SIG_BCM_HEARTBEAT_ALIVE_COUNTER, &alive);
     (void)Com_SendSignal(BCM_COM_SIG_BCM_HEARTBEAT_ECU_ID, &ecu_id);
+    /* Com reloads TX signals from their RTE slots before it sends */
+    (void)Rte_Write(BCM_SIG_BCM_HEARTBEAT_ALIVE_COUNTER, (uint32)alive);
+    (void)Rte_Write(BCM_SIG_BCM_HEARTBEAT_ECU_ID, (uint32)ecu_id);
     bcm_hb_alive_counter++;
 }
 

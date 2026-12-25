@@ -75,6 +75,7 @@ typedef uint8           Std_ReturnType;
 #define CVC_SIG_ESTOP_BROADCAST_SOURCE           72u
 #define CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD   150u
 #define CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT      189u
+#define CVC_SIG_VEHICLE_STATE_SPEED_LIMIT       188u
 #define CVC_COMM_OK                0u
 #define CVC_COMM_TIMEOUT           1u
 
@@ -86,6 +87,7 @@ typedef uint8           Std_ReturnType;
 #define CVC_COM_SIG_VEHICLE_STATE_MODE                        14u
 #define CVC_COM_SIG_VEHICLE_STATE_FAULT_MASK                  15u
 #define CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT                16u
+#define CVC_COM_SIG_VEHICLE_STATE_SPEED_LIMIT                 17u
 #define CVC_COM_SIG_TORQUE_REQUEST_COMMAND_PCT                21u
 #define CVC_COM_SIG_STEER_COMMAND_STEER_ANGLE_CMD             29u
 #define CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD             35u
@@ -110,6 +112,8 @@ typedef uint8           Std_ReturnType;
 /* Vehicle state constants (mirrors Cvc_Cfg.h) */
 #define CVC_STATE_INIT        0u
 #define CVC_STATE_RUN         1u
+#define CVC_STATE_DEGRADED    2u
+#define CVC_STATE_LIMP        3u
 #define CVC_STATE_SAFE_STOP   4u
 #define CVC_STATE_SHUTDOWN    5u
 
@@ -356,6 +360,19 @@ void test_TX_torque_byte_is_in_the_slot_com_sends(void)
     TEST_ASSERT_EQUAL_UINT32(40u, mock_rte_signals[CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT]);
 }
 
+/** @verifies SWR-CVC-009 -- speed limit of 0x100 per state: RUN 100, DEGRADED 50, LIMP 20, else 0 */
+void test_TX_speed_limit_follows_the_vehicle_state(void)
+{
+    static const uint8 limit[] = { 0u, 100u, 50u, 20u, 0u, 0u };
+    uint8 state;
+
+    for (state = CVC_STATE_INIT; state <= CVC_STATE_SHUTDOWN; state++) {
+        mock_vehicle_state = state;
+        Swc_CvcCom_TransmitSchedule(0u);
+        TEST_ASSERT_EQUAL_UINT32(limit[state], mock_rte_signals[CVC_SIG_VEHICLE_STATE_SPEED_LIMIT]);
+    }
+}
+
 /** @verifies SWR-CVC-017 -- the safe-state brake command reaches the bus */
 void test_TX_safe_brake_is_in_the_slot_com_sends(void)
 {
@@ -578,6 +595,7 @@ int main(void)
     RUN_TEST(test_Bridge_heartbeat_alive_counters);
     RUN_TEST(test_Bridge_does_not_touch_comm_status);
     RUN_TEST(test_Bridge_before_init_no_writes);
+    RUN_TEST(test_TX_speed_limit_follows_the_vehicle_state);
 
     return UNITY_END();
 }

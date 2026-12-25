@@ -48,6 +48,13 @@ void test_wdgm_window_matches_the_runnable_periods(void)
     }
 }
 
+/** @verifies SWR-BSW-021 -- an expired supervision is stored as this ECU's watchdog trouble code */
+void test_wdgm_expiry_event_is_the_watchdog_event(void)
+{
+    TEST_ASSERT_NOT_NULL(mock_wdgm_config);
+    TEST_ASSERT_EQUAL_UINT8(CVC_DTC_WATCHDOG_FAULT, mock_wdgm_config->expiredDemEventId);
+}
+
 void setUp(void) { }
 void tearDown(void) { }
 
@@ -59,6 +66,7 @@ int main(void)
 
     UNITY_BEGIN();
     RUN_TEST(test_wdgm_window_matches_the_runnable_periods);
+    RUN_TEST(test_wdgm_expiry_event_is_the_watchdog_event);
     return UNITY_END();
 }
 
