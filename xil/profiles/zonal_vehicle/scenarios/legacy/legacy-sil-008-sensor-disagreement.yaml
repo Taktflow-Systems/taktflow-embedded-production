@@ -15,7 +15,9 @@ expect:
   number: 53249
   within_ms: 11000
 - check: state_reached
-  state: SAFE_STOP
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
   within_ms: 2000
   after_ms: 6000
 - check: signal_seen

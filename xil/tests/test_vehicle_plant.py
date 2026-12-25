@@ -119,8 +119,9 @@ def test_a_fault_current_flows_without_a_command_but_not_through_an_open_relay(a
     run = fresh()
     run.plant.apply(Stimulus(action, {"current_ma": 28_000}))
     truth = run.go(0.5)
-    assert truth["motor_current_ma"] == 28_000 and truth["speed_mps"] == 0.0
-    assert run.go(0.5, {**IDLE, "relay_closed": 0.0})["motor_current_ma"] == 0.0
+    assert truth["motor_current_ma"] == 28_000 and truth["speed_mps"] > 0.0 and truth["drive_torque_nm"] > 0.0
+    cut = run.go(0.5, {**IDLE, "relay_closed": 0.0})
+    assert cut["motor_current_ma"] == 0.0 and cut["drive_torque_nm"] == 0.0
 
 
 def test_for_ms_ends_an_effect():
@@ -221,3 +222,13 @@ def test_an_effect_is_seen_until_it_ends():
     assert plant.has_effect("plant.stall")
     plant.advance(30_000)
     assert not plant.has_effect("plant.stall")
+
+
+@pytest.mark.parametrize("command", [{**IDLE, "relay_closed": 0.0, "brake_cmd_pct": 100.0, "steer_cmd_deg": -45.0},
+                                     {k: v for k, v in IDLE.items() if "cmd" not in k}], ids=["relay", "no-command"])
+def test_a_servo_without_supply_or_command_holds_the_steering_and_releases_the_brake(command):
+    run = fresh()
+    moved = run.go(1.0, {**IDLE, "brake_cmd_pct": 100.0, "steer_cmd_deg": 15.0})
+    after = run.go(1.0, command)
+    assert moved["brake_pct"] == 100.0 and after["brake_pct"] == 0.0
+    assert after["steer_deg"] == moved["steer_deg"] == 15.0

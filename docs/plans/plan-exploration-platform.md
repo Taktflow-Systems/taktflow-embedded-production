@@ -47,10 +47,10 @@ P5; the bench last. The critical path is XP-10, XP-12, XP-20, XP-32, XP-33.
 | XP-12 | Read and write internal values by symbol name. | BUILT, reviewed, findings fixed (`docs/platform/reviews/lockstep-engine.md`) |
 | XP-13 | Branch a world at any instant. | BUILT, reviewed, findings fixed (`docs/platform/reviews/lockstep-engine.md`) |
 | XP-14 | Offer executed code edges as features. | BUILT, independent review pending (XP-70) |
-| XP-20 | Bind the vehicle to the contracts. | BUILT, independent review pending (XP-70) |
-| XP-21 | Give the vehicle physics that react to what is driven. | BUILT, independent review pending (XP-70) |
-| XP-22 | Turn the safety concept into executable rules. | BUILT, independent review pending (XP-70) |
-| XP-23 | Import the 58 existing scenarios. | BUILT, independent review pending (XP-70) |
+| XP-20 | Bind the vehicle to the contracts. | BUILT, reviewed, findings answered (`docs/platform/reviews/vehicle-profile.md`) |
+| XP-21 | Give the vehicle physics that react to what is driven. | BUILT, reviewed, findings answered (`docs/platform/reviews/vehicle-profile.md`) |
+| XP-22 | Turn the safety concept into executable rules. | BUILT, reviewed, findings answered (`docs/platform/reviews/vehicle-profile.md`) |
+| XP-23 | Import the 58 existing scenarios. | BUILT, reviewed, findings answered (`docs/platform/reviews/vehicle-profile.md`) |
 | XP-30 | Keep runs, replay them and compare them. | BUILT, independent review pending (XP-70) |
 | XP-31 | Generate, select and shrink scenarios. | BUILT, independent review pending (XP-70) |
 | XP-32 | Run the campaign as a service and every night. | PARTLY: command line and campaign work; the nightly workflow and the container have never run |

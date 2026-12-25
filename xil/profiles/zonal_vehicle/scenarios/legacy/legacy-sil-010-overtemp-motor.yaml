@@ -57,7 +57,9 @@ expect:
   max: 0
   from_ms: 25000
 - check: state_reached
-  state: SAFE_STOP
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
   within_ms: 15000
   after_ms: 10000
 verifies:

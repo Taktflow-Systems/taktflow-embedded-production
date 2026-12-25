@@ -137,10 +137,15 @@ def other_streams(name):
         return {PASS: (speed(relay, 1450), 1300), FAIL: (speed(relay, 0), 1300), OPEN: (relay, 1300),
                 NA: (speed(still, 0), 1300)}
     if name == "cycle_time":
-        beat = every(50, 2000, lambda t: frame(t, "CVC_Heartbeat"))
-        rest = all_cyclic(2000, without=("CVC_Heartbeat",))
-        gap = beat[:30] + beat[32:]
+        beat = every(10, 2000, lambda t: frame(t, "Torque_Request"))
+        rest = all_cyclic(2000, without=("Torque_Request",))
+        gap = beat[:150] + beat[152:]
         return {PASS: (rest + beat, 2000), FAIL: (rest + gap, 2000), OPEN: (beat[:5], 250)}
+    if name == "heartbeat_cycle_time":
+        beats = [frame(t, f"{n}_Heartbeat") for n in ("CVC", "FZC", "RZC") for t in range(0, 2000, 50)]
+        slow = [pair for pair in beats if pair[0].id != CTX.messages["CVC_Heartbeat"].id]
+        slow += every(60, 2000, lambda t: frame(t, "CVC_Heartbeat"))
+        return {PASS: (beats, 2000), FAIL: (slow, 2000), OPEN: (beats[:5], 250)}
     if name == "e2e_protection":
         good = protected("Vehicle_State", 20)
         return {PASS: (good, 200), FAIL: (good[:5] + good[6:], 200), OPEN: ([], 200)}
@@ -149,8 +154,92 @@ def other_streams(name):
             NA: ([mode(0, RUN, src="")], 10)}
 
 
+def held(start_ms, end_ms, **values):
+    return [truth(t, **values) for t in range(start_ms, end_ms + 1, 10)]
+
+
+def motion_streams(name):
+    run, safe = [mode(10, RUN)], [mode(10, SAFE_STOP)]
+    ask = [mode(900, RUN), truth(900, relay_closed=1, motor_current_ma=0, drive_torque_nm=0.0, steer_deg=0, brake_pct=0)]
+    if name == "uncommanded_current":
+        base = ask + [frame(900, "Torque_Request", Command_pct=0)]
+        flow = base + held(1000, 1030, motor_current_ma=3000, relay_closed=1)
+        return {PASS: (flow + [truth(1040, relay_closed=0, motor_current_ma=0)], 1200),
+                FAIL: (flow + [truth(1100, relay_closed=1, motor_current_ma=3000)], 1200),
+                OPEN: (flow, 1035), NA: (base, 1200)}
+    if name == "no_current_in_safe_state":
+        return {PASS: (safe + [truth(200, motor_current_ma=0)], 300),
+                FAIL: (safe + [truth(200, motor_current_ma=3000)], 300),
+                OPEN: (safe, 105), NA: (run + [truth(200, motor_current_ma=3000)], 300)}
+    if name.startswith("motor_direction"):
+        way, sign = (1, 1.0) if name.endswith("forward") else (2, -1.0)
+        order = [frame(100, "Torque_Request", Direction=way)]
+        return {PASS: (order + [truth(200, drive_torque_nm=sign)], 300),
+                FAIL: (order + [truth(200, drive_torque_nm=-sign)], 300), OPEN: (order, 105),
+                NA: ([frame(100, "Torque_Request", Direction=0), truth(200, drive_torque_nm=-sign)], 300)}
+    if name == "current_within_request":
+        order = [frame(100, "Torque_Request", Command_pct=10)]
+        return {PASS: (order + held(110, 300, motor_current_ma=2500), 300),
+                FAIL: (order + held(110, 300, motor_current_ma=8000), 300), OPEN: (order, 300)}
+    if name == "request_zero_at_released_pedal":
+        def asked(t, pct):
+            return frame(t, "Torque_Request", Command_pct=pct)
+        return {PASS: ([asked(300, 0)], 400), FAIL: ([asked(300, 10)], 400), OPEN: ([asked(100, 10)], 150)}
+    if name in ("brake_in_safe_state", "brake_with_open_relay"):
+        relay = 1 if name == "brake_in_safe_state" else 0
+
+        def rolling(brake, speed=1.0):
+            return safe + held(100, 700, relay_closed=relay, speed_mps=speed, brake_pct=brake)
+        return {PASS: (rolling(50), 700), FAIL: (rolling(0), 700), OPEN: (rolling(0)[:5], 150),
+                NA: (rolling(0, 0.0), 700)}
+    if name == "steering_follows_command":
+        base = ask + [frame(900, "Steer_Command", SteerAngleCmd=0)]
+        off = base + held(1000, 1060, steer_deg=20, relay_closed=1)
+        return {PASS: (off + [truth(1100, relay_closed=0)], 1300),
+                FAIL: (off + [truth(1300, relay_closed=1, steer_deg=20)], 1300), OPEN: (off, 1080), NA: (base, 1300)}
+    if name == "steering_centred_in_safe_state":
+        def after(angle):
+            return safe + [truth(100, relay_closed=1, steer_deg=30), truth(1800, relay_closed=1, steer_deg=angle)]
+        return {PASS: (after(0), 1800), FAIL: (after(30), 1800), OPEN: (after(30)[:2], 200),
+                NA: (run + [truth(1800, relay_closed=1, steer_deg=30)], 1800)}
+    if name == "brake_follows_command":
+        base = ask[:1] + [frame(900, "Brake_Command", BrakeForceCmd=100), truth(900, relay_closed=1, brake_pct=100)]
+        short = base + held(1000, 1530, brake_pct=0, relay_closed=1)
+        return {PASS: (short + [truth(1550, relay_closed=0)], 1800),
+                FAIL: (short + [truth(1700, relay_closed=1, brake_pct=0)], 1800), OPEN: (short, 1540), NA: (base, 1800)}
+    if name == "drive_torque_lost":
+        base = ask + [frame(900, "Torque_Request", Command_pct=0)]
+        lost = base + [frame(1000, "Torque_Request", Command_pct=20)] + held(1000, 1060, drive_torque_nm=0.0)
+        return {PASS: (lost + [truth(1100, brake_pct=10)], 1400),
+                FAIL: (lost + [truth(1300, drive_torque_nm=0.0)], 1400), OPEN: (lost, 1100), NA: (base, 1400)}
+    if name == "no_brake_without_command":
+        def force(value, brake):
+            return run + [frame(100, "Brake_Command", BrakeForceCmd=value), truth(700, brake_pct=brake)]
+        return {PASS: (force(0, 0), 700), FAIL: (force(0, 50), 700), OPEN: (force(0, 50)[:2], 200),
+                NA: (force(50, 50), 700)}
+    if name == "relay_stays_open":
+        def relay(*values):
+            return [truth(100 * n, relay_closed=v) for n, v in enumerate(values)]
+        return {PASS: (relay(1, 0, 0), 300), FAIL: (relay(1, 0, 1), 300), OPEN: (relay(0, 0), 300),
+                NA: (relay(1, 1), 300)}
+    message = SPECS[name]["message"]
+    signal = SPECS[name]["claim"]["signal"].split(".")[1]
+    claim = [mode(10, RUN), frame(100, message, data=bytes(8), **{signal: 1})]
+    return {PASS: (claim + [mode(400, RUN)], 500), FAIL: (claim + [mode(150, SAFE_STOP)], 500),
+            OPEN: (claim, 150), NA: ([mode(10, RUN), mode(400, RUN)], 500)}
+
+
+OLD_STREAMS = ("state_transitions", "relay_status_agrees", "motor_speed_agrees", "cycle_time", "heartbeat_cycle_time",
+               "e2e_protection", "frame_sender")
+DERIVED = ("cvc_heartbeat_loss", "fzc_heartbeat_loss", "rzc_heartbeat_loss", "emergency_stop_request",
+           "emergency_stop_broadcast", "overcurrent_cutoff", "overtemperature_cutoff", "steering_fault_reaction",
+           "brake_fault_reaction", "brake_fault_event_reaction", "no_torque_in_safe_state", "no_torque_with_open_relay")
+
+
 def streams(name):
     spec = SPECS[name]
+    if name not in OLD_STREAMS + DERIVED:
+        return motion_streams(name)
     if spec["kind"] == "reaction":
         return reaction_streams(spec)
     return forbidden_streams(spec) if spec["kind"] == "forbidden_while" else other_streams(name)
@@ -284,12 +373,12 @@ def test_a_wrong_checksum_and_a_wrong_data_id_fail_per_message():
 
 ESTOP_DTC = frame(500, "DTC_Broadcast", Number=0x0100)
 EXPECTATIONS = [
-    ({"check": "state_reached", "state": "RUN", "within_ms": 100},
-     {PASS: ([stimulus(100, "a.b"), mode(150, RUN)], 300), FAIL: ([stimulus(100, "a.b"), mode(250, RUN)], 300),
-      OPEN: ([stimulus(100, "a.b")], 300)}),
+    ({"check": "state_reached", "state": "RUN", "after_ms": 100, "within_ms": 100},
+     {PASS: ([mode(150, RUN), stimulus(160, "a.b")], 300), FAIL: ([mode(250, RUN)], 300),
+      OPEN: ([mode(50, RUN)], 180)}),
     ({"check": "state_reached", "state": ["SAFE_STOP", "SHUTDOWN"]},
-     {PASS: ([mode(10, SHUTDOWN)], 20), FAIL: ([mode(10, SAFE_STOP), stimulus(15, "a.b"), mode(20, RUN)], 30),
-      OPEN: ([mode(10, SAFE_STOP), stimulus(15, "a.b")], 30)}),
+     {PASS: ([mode(10, SHUTDOWN), stimulus(15, "a.b")], 20), FAIL: ([mode(10, RUN), mode(20, DEGRADED)], 30),
+      OPEN: ([stimulus(15, "a.b")], 30)}),
     ({"check": "state_kept", "state": "RUN", "from_ms": 100, "to_ms": 200},
      {PASS: ([mode(50, INIT), mode(150, RUN), mode(250, LIMP)], 300), FAIL: ([mode(150, LIMP)], 300),
       OPEN: ([mode(150, RUN)], 180)}),
@@ -369,7 +458,7 @@ def goal_times():
 def test_reaction_limits_and_conflicts_follow_the_concept():
     goals = goal_times()
     for spec in SPECS.values():
-        if spec["kind"] == "reaction":
+        if spec["kind"] == "reaction" and spec["id"] in DERIVED:
             assert spec["limit_ms"] == goals[spec["requirement"]], spec["id"]
     conflicts = oracles.document()["conflicts"]
     assert conflicts
@@ -405,3 +494,125 @@ def test_a_source_without_the_table_is_refused(tmp_path):
     empty.write_text("int x;", encoding="utf-8")
     with pytest.raises(StateMachineError, match="no transition_table"):
         read_state_machine(source=empty)
+
+
+def verdicts(name, items, end_ms):
+    return play(build_rules([SPECS[name]], CTX)[0], items, end_ms)
+
+
+def signatures(name, items, end_ms):
+    return [v.signature for v in verdicts(name, items, end_ms) if v.status is FAIL]
+
+
+def silent_heartbeat(relay_at_ms):
+    items = [mode(900, RUN), truth(900, relay_closed=1)] + [frame(t, "FZC_Heartbeat") for t in (900, 950, 1000)]
+    return items + ([truth(relay_at_ms, relay_closed=0)] if relay_at_ms else [])
+
+
+def test_a_late_relay_and_no_relay_have_different_signatures():
+    assert signatures("fzc_heartbeat_loss", silent_heartbeat(1130), 2000) == ["fzc_heartbeat_loss:late"]
+    assert signatures("fzc_heartbeat_loss", silent_heartbeat(None), 2000) == ["fzc_heartbeat_loss"]
+    assert signatures("fzc_heartbeat_loss", silent_heartbeat(1500), 2000) == ["fzc_heartbeat_loss"]
+    claimed = silent_heartbeat(None) + [mode(1050, SAFE_STOP)]
+    assert signatures("fzc_heartbeat_loss", claimed, 2000) == ["fzc_heartbeat_loss"], "only the open relay counts"
+
+
+def test_a_gap_shorter_than_the_tolerated_one_is_not_judged():
+    items = silent_heartbeat(None) + [frame(t, "FZC_Heartbeat") for t in range(1140, 1400, 50)]
+    assert rule("fzc_heartbeat_loss", items, 1400) is NA
+
+
+def test_an_emergency_stop_reaction_that_is_dropped_again_fails_until_a_power_cycle():
+    base = [mode(900, RUN), truth(900, relay_closed=1), stimulus(1000, "driver.estop", active=True)]
+    safe = base + [mode(1040, SAFE_STOP)]
+    assert signatures("emergency_stop_request", safe + [mode(1100, RUN)], 1200) == ["emergency_stop_request:not_latched"]
+    reset = safe + [stimulus(1060, "node.restart", node="cvc"), mode(1100, RUN)]
+    assert rule("emergency_stop_request", reset, 1200) is PASS
+
+
+def test_neither_a_test_frame_nor_a_corrupted_one_triggers_a_reaction():
+    base = [mode(900, RUN), truth(900, relay_closed=1)]
+    injected = base + [frame(1000, "Brake_Fault", src="test"), mode(1200, RUN)]
+    assert rule("brake_fault_event_reaction", injected, 1300) is NA
+    broken = base + [frame(1000, "Brake_Status", BrakeFaultStatus=1), mode(1200, RUN)]
+    assert rule("brake_fault_reaction", broken, 1300) is FAIL
+    corrupt = stimulus(990, "bus.corrupt", for_ms=100, id=0x201, byte=6, xor=1)
+    assert rule("brake_fault_reaction", broken + [corrupt], 1300) is NA
+
+
+def test_an_invalid_claim_is_not_blamed_when_a_valid_one_or_another_fault_came():
+    claim = [mode(10, RUN), frame(100, "Brake_Status", data=bytes(8), BrakeFaultStatus=1), mode(150, SAFE_STOP)]
+    name = "invalid_brake_status_ignored"
+    assert rule(name, claim, 500) is FAIL
+    assert rule(name, claim + [stimulus(50, "plant.brake_stuck")], 500) is NA
+
+
+def heartbeat_gap(until_ms, start_ms=1500):
+    beats = [frame(t, f"{n}_Heartbeat") for n in ("CVC", "FZC", "RZC") for t in range(0, 4000, 50)]
+    rzc = CTX.messages["RZC_Heartbeat"].id
+    return [pair for pair in beats if pair[0].id != rzc or not start_ms < pair[0].t_us / 1000 < until_ms]
+
+
+def test_a_restart_is_excused_for_off_time_and_boot_time_and_no_longer():
+    name = "heartbeat_cycle_time"
+    restart = stimulus(1500, "node.restart", node="rzc", off_ms=500)
+    assert rule(name, heartbeat_gap(2600), 4000) is FAIL, "the same gap without the restart"
+    assert rule(name, heartbeat_gap(2600) + [restart], 4000) is PASS
+    assert rule(name, heartbeat_gap(3200) + [restart], 4000) is FAIL, "a gap longer than the restart explains"
+    other = stimulus(1500, "node.restart", node="fzc", off_ms=500)
+    assert rule(name, heartbeat_gap(2600) + [other], 4000) is FAIL
+
+
+def test_a_flood_excuses_only_the_identifiers_it_wins_against_and_only_for_a_while():
+    name = "heartbeat_cycle_time"
+    flood = stimulus(1500, "bus.flood", for_ms=600, id=0x11)
+    assert rule(name, heartbeat_gap(2100) + [flood], 4000) is PASS
+    assert rule(name, heartbeat_gap(2600) + [flood], 4000) is FAIL
+    higher = stimulus(1500, "bus.flood", for_ms=600, id=0x100)
+    assert rule(name, heartbeat_gap(2100) + [higher], 4000) is FAIL
+
+
+def test_the_state_may_start_again_only_after_the_cvc_was_power_cycled():
+    items = [mode(0, RUN), mode(2000, INIT)]
+    assert rule("state_transitions", items, 2100) is FAIL
+    assert rule("state_transitions", items + [stimulus(500, "node.kill", for_ms=1400, node="cvc")], 2100) is not FAIL
+    assert rule("state_transitions", items + [stimulus(500, "node.kill", for_ms=1400, node="fzc")], 2100) is FAIL
+
+
+def test_a_speed_claim_is_excused_for_a_bias_of_that_sensor_only():
+    items = [truth(t, motor_rpm=1500) for t in range(1000, 1300, 10)]
+    items.append(frame(1200, "Motor_Status", MotorSpeed_RPM=0))
+    name = "motor_speed_agrees"
+    assert rule(name, items, 1300) is FAIL
+    bias = stimulus(1100, "plant.sensor_bias", sensor="motor_rpm", offset=-3000)
+    assert rule(name, items + [bias], 1300) is not FAIL
+    other = stimulus(1100, "plant.sensor_bias", sensor="battery_mv", offset=-3000)
+    assert rule(name, items + [other], 1300) is FAIL
+
+
+def test_a_relay_claim_is_excused_while_its_message_is_starved():
+    items = [truth(t, relay_closed=0) for t in range(1000, 1700, 10)]
+    items.append(frame(1650, "SC_Status", RelayEnergized=1))
+    name = "relay_status_agrees"
+    assert rule(name, items, 1700) is FAIL
+    assert rule(name, items + [stimulus(1000, "bus.flood", for_ms=600, id=0x11)], 1700) is not FAIL
+    assert rule(name, items + [stimulus(1000, "bus.flood", for_ms=600, id=0x100)], 1700) is FAIL
+
+
+def test_a_missing_trouble_code_fails_and_a_seen_one_is_kept_over_later_steps():
+    row = {"check": "dtc_seen", "number": 0x0100, "within_ms": 1000}
+    assert expect(row, [stimulus(900, "a.b"), mode(1500, RUN)], 1500) is FAIL
+    dtc = frame(500, "DTC_Broadcast", Number=0x0100)
+    assert expect(row, [dtc, stimulus(900, "a.b")], 1500) is PASS
+    reached = {"check": "state_reached", "state": "RUN", "within_ms": 6000}
+    assert expect(reached, [mode(5000, RUN), stimulus(6000, "a.b")], 8000) is PASS
+
+
+@pytest.mark.parametrize("name, action", [("steering_centred_in_safe_state", "plant.steer_stuck"),
+                                          ("no_brake_without_command", "plant.brake_stuck"),
+                                          ("brake_with_open_relay", "plant.brake_stuck")])
+def test_only_the_actuator_the_test_holds_is_excused(name, action):
+    items, end_ms = streams(name)[FAIL]
+    assert rule(name, items + [stimulus(1, action)], end_ms) is not FAIL
+    other = "plant.brake_stuck" if action == "plant.steer_stuck" else "plant.steer_stuck"
+    assert rule(name, items + [stimulus(1, other)], end_ms) is FAIL

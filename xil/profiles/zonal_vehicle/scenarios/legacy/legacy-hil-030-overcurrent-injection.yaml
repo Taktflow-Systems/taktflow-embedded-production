@@ -1,7 +1,7 @@
 schema: xil.scenario/1
 name: legacy-hil-030-overcurrent-injection
 seed: 1
-duration_ms: 12000
+duration_ms: 11000
 steps:
 - at_ms: 6000
   do: plant.overcurrent
@@ -11,15 +11,13 @@ expect:
 - check: state_reached
   state: RUN
   within_ms: 6000
-- check: signal_range
-  signal: Vehicle_State.Mode
-  min: 2
-  max: 4
-  from_ms: 11000
-- check: frame_seen
-  message: Vehicle_State
-  after_ms: 11000
-  within_ms: 1000
+- check: state_reached
+  state:
+  - DEGRADED
+  - SAFE_STOP
+  - SHUTDOWN
+  within_ms: 5000
+  after_ms: 6000
 - check: dtc_seen
   number: 58113
   within_ms: 11000

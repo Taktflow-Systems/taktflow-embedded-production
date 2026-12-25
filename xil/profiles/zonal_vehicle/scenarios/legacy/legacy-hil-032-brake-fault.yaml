@@ -12,7 +12,9 @@ expect:
   state: RUN
   within_ms: 6000
 - check: state_reached
-  state: SAFE_STOP
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
   within_ms: 5000
   after_ms: 6000
 - check: dtc_seen
@@ -23,4 +25,5 @@ verifies:
 - SSR-FZC-007
 notes: 'Imported from test/hil/scenarios/hil_032_brake_fault.yaml, old id HIL-032.
 
-  Note: the description demands SAFE_STOP and the DTC; RUN is not accepted.'
+  Note: the description demands SAFE_STOP and the DTC; RUN is not accepted. The old
+  brake_fault set a flag in the old plant; here the brake servo sticks at 50 percent.'

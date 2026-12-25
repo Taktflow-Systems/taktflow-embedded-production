@@ -16,7 +16,9 @@ expect:
   state: RUN
   within_ms: 6000
 - check: state_reached
-  state: SAFE_STOP
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
   within_ms: 500
   after_ms: 8500
 - check: frame_seen

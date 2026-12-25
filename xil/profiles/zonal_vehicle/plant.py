@@ -4,13 +4,17 @@
 No policy: the plant holds no vehicle state, raises no fault codes and protects nothing; that is the ECUs' work.
 Drive power needs an enabled motor bridge with a direction and a duty AND a closed safety relay. The motor
 current is regulated by the inverter (current proportional to duty), which is what the thresholds of the
-ECUs expect. A fault current (overcurrent, creep) sits below the bridge: only the relay stops it.
+ECUs expect. A fault current (overcurrent, creep) stands for a shorted switch: it gives torque whatever the
+bridge is told (forwards without a direction) and only the relay stops it.
+The relay also supplies both servos (TSR-029). Without it, or without a command (the key is absent), a servo has
+no holding torque and takes no new command: the steering stays where it is (no load is modelled) and the brake
+releases. The speed sensor has no direction, a limit of this world.
 
 Actuators read: motor_duty_pct, motor_direction (1, -1, 0), motor_enabled, relay_closed, steer_cmd_deg,
 brake_cmd_pct. Sensors returned, in the units of the virtual sensor frames: motor_current_ma, motor_temp_dc,
 motor_rpm, battery_mv, steer_raw (14 bit, -45..45 deg), brake_adc (0..1000), brake_current_ma.
 A sensor_bias offset is in those units.
-Truth "drive_torque_nm" is the signed torque the powered bridge applies at the motor shaft before the speed
+Truth "drive_torque_nm" is the signed torque bridge or fault apply at the motor shaft before the speed
 limit of the motor takes it away: it is exactly 0 whenever nothing drives. Noise comes from one generator seeded by reset(); no host time.
 """
 
@@ -64,6 +68,8 @@ class VehicleParameters:
     steer_current_ma_per_deg: float = 20.0  # old plant steering_model.py
     brake_rate_pct_s: float = 200.0        # old plant brake_model.py
     brake_current_ma_per_pct: float = 15.0  # old plant brake_model.py
+    # Without supply or PWM: no holding torque, the linkage releases the brake (assumed, no data sheet or document).
+    unpowered_brake_release_pct_s: float = 200.0
     current_noise_ma: float = 30.0         # assumed, one standard deviation, only while current flows
     temp_noise_dc: float = 1.5             # assumed
     rpm_noise: float = 2.0                 # assumed, only while turning
@@ -180,9 +186,13 @@ class VehiclePlant:
         driven = p.rated_current_ma * duty if powered else 0.0
         fault = max(self._value("plant.overcurrent", 0.0), self._value("plant.creep_current", 0.0))
         self.current_ma = max(driven, fault) if self._relay else 0.0
-        self.drive_torque_nm = direction * p.motor_constant_nm_a * driven / 1000.0
         if not powered:
+            direction = direction or 1.0
+        self.drive_torque_nm = direction * p.motor_constant_nm_a * self.current_ma / 1000.0 if self.current_ma else 0.0
+        if not self.current_ma:
             return 0.0
+        if fault > driven:
+            duty = 1.0  # a short puts the whole supply on the motor
         target = p.no_load_rpm * duty * self.battery_mv / p.battery_nominal_mv
         turning = self.speed * direction / p.wheel_radius_m * p.gear_ratio * 60.0 / (2.0 * math.pi)
         share = max(0.0, min(1.0, (target - turning) / (p.speed_taper * target))) if target > 0 else 0.0
@@ -190,11 +200,16 @@ class VehiclePlant:
 
     def _servos(self, actuators: Mapping[str, float], dt: float) -> None:
         p = self.parameters
-        steer = max(-p.steer_limit_deg, min(p.steer_limit_deg, actuators.get("steer_cmd_deg", 0.0)))
-        brake = max(0.0, min(100.0, actuators.get("brake_cmd_pct", 0.0)))
+        supplied = actuators.get("relay_closed", 0.0) > 0.5
+        steer_on, brake_on = supplied and "steer_cmd_deg" in actuators, supplied and "brake_cmd_pct" in actuators
+        limit = p.steer_limit_deg
+        steer = max(-limit, min(limit, actuators["steer_cmd_deg"])) if steer_on else self.steer_deg
+        brake = max(0.0, min(100.0, actuators["brake_cmd_pct"])) if brake_on else 0.0
+        rate = p.brake_rate_pct_s if brake_on else p.unpowered_brake_release_pct_s
         self.steer_deg = self._value("plant.steer_stuck", _approach(self.steer_deg, steer, p.steer_rate_deg_s * dt))
-        self.brake_pct = self._value("plant.brake_stuck", _approach(self.brake_pct, brake, p.brake_rate_pct_s * dt))
-        self._steer_error, self._brake_error = abs(steer - self.steer_deg), abs(brake - self.brake_pct)
+        self.brake_pct = self._value("plant.brake_stuck", _approach(self.brake_pct, brake, rate * dt))
+        self._steer_error = abs(steer - self.steer_deg) if steer_on else 0.0
+        self._brake_error = abs(brake - self.brake_pct) if brake_on else 0.0
 
     def _move(self, drive_force: float, dt: float) -> None:
         p = self.parameters

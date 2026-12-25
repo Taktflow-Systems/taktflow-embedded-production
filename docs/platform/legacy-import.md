@@ -9,7 +9,7 @@ For all files:
 - The teardown steps and the fault reset before a run are not carried over: every run starts fresh.
 - Waits for boot before the first action are replaced by the start time of 6000 ms.
 - Run time limits, ASPICE and ASIL labels and the MQTT requirement flag are not carried over.
-- A state that the old SIL runner also accepted (SHUTDOWN for SAFE_STOP, or a state seen at any time) is not accepted.
+- SHUTDOWN, the stronger safe state, is accepted for SAFE_STOP. A state the old SIL runner accepted because it had been seen at any time is not.
 - Value checks under keys that the old runners ignored are checked here as the keys say.
 
 | File | Result | Lost | Notes |
@@ -27,7 +27,7 @@ For all files:
 | test/sil/scenarios/sil_011_steering_sensor_failure.yaml | partly | check 4 (dtc_broadcast): the sending ECU (source 2) is not checked |  |
 | test/sil/scenarios/sil_012_multiple_faults.yaml | partly | check 1 (dtc_broadcast): the sending ECU (source 3) is not checked; check 2 (dtc_broadcast): the sending ECU (source 2) is not checked; check 6 (fault_priority): neither fault masks the other; only the two separate DTC checks remain |  |
 | test/sil/scenarios/sil_013_recovery_from_safe.yaml | partly | fault counts kept across the reset (in the description, never checked) |  |
-| test/sil/scenarios/sil_014_long_duration.yaml | partly | check 2 (alive_counter_wrap): number of alive counter wraps; only the standing end-to-end rule judges the counters; check 3 (can_timing_jitter): heartbeat jitter limit; only the standing cycle time rule judges it; check 5 (battery_soc_monotonic): battery charge only falls; Battery_Status carries no charge signal; check 6 (no_stuck_signals): no more than 200 identical frames in a row | baseline battery_soc is not recorded; no check compares against it; baseline alive_counters is not recorded; no check compares against it; the single neutral steer and brake frames of normal_drive are not sent (the CVC overwrites them) |
+| test/sil/scenarios/sil_014_long_duration.yaml | partly | check 2 (alive_counter_wrap): number of alive counter wraps; only the standing end-to-end rule judges the counters; check 3 (can_timing_jitter): heartbeat jitter limit; only the standing rules judge it: 10 percent for CVC, FZC and RZC, looser (20 percent and 2 ms) for the others; check 5 (battery_soc_monotonic): battery charge only falls; Battery_Status carries no charge signal; check 6 (no_stuck_signals): no more than 200 identical frames in a row | baseline battery_soc is not recorded; no check compares against it; baseline alive_counters is not recorded; no check compares against it; the single neutral steer and brake frames of normal_drive are not sent (the CVC overwrites them) |
 | test/sil/scenarios/sil_015_power_cycle.yaml | partly | check 6 (all_heartbeats_active): periodic sending; only the standing cycle time rule judges it; DTCs still readable after the power cycle (in the description, never checked) | the single neutral steer and brake frames of normal_drive are not sent (the CVC overwrites them) |
 | test/sil/scenarios/sil_017_gateway_ml_anomaly.yaml | not possible | check 1 (mqtt_message): an MQTT alert of the gateway; the gateway is not part of a world; check 2 (mqtt_payload_field): a field of an MQTT alert of the gateway; the gateway is not part of a world; check 3 (mqtt_payload_field): a field of an MQTT alert of the gateway; the gateway is not part of a world |  |
 | test/hil/scenarios/hil_001_motor_current_response.yaml | full |  | the injected torque frame had no valid end-to-end protection; imported as the pedal position the description asks for |
@@ -50,7 +50,7 @@ For all files:
 | test/hil/scenarios/hil_025_tcu_uds_read_did.yaml | full |  | the old check waived the TCU response the description demands; it is checked here |
 | test/hil/scenarios/hil_030_overcurrent_injection.yaml | full |  | the description allows DEGRADED or SAFE_STOP and not RUN; the state range also admits LIMP |
 | test/hil/scenarios/hil_031_steering_fault.yaml | full |  | the description demands SAFE_STOP and the DTC; RUN is not accepted |
-| test/hil/scenarios/hil_032_brake_fault.yaml | full |  | the description demands SAFE_STOP and the DTC; RUN is not accepted |
+| test/hil/scenarios/hil_032_brake_fault.yaml | full |  | the description demands SAFE_STOP and the DTC; RUN is not accepted. The old brake_fault set a flag in the old plant; here the brake servo sticks at 50 percent |
 | test/hil/scenarios/hil_033_battery_undervoltage.yaml | partly | the state of charge forced along with the voltage (plant.battery has none) |  |
 | test/hil/scenarios/hil_034_motor_overtemp.yaml | partly | check 2 (dtc_broadcast): the sending ECU (source 3) is not checked | the description demands the DTC, which the old file did not check |
 | test/hil/scenarios/hil_040_e2e_vehicle_state.yaml | partly | check 1 (e2e): checksum and alive counter of Vehicle_State; only the standing end-to-end rule judges them |  |

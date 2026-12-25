@@ -17,6 +17,7 @@ expect:
   within_ms: 1000
 - check: signal_range
   signal: Motor_Temperature.WindingTemp1_C
+  min: 100.0
   from_ms: 11000
 - check: dtc_seen
   number: 58114

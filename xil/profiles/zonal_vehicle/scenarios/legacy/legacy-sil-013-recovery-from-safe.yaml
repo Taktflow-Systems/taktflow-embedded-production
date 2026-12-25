@@ -55,7 +55,9 @@ expect:
   after_ms: 19000
   within_ms: 15000
 - check: state_reached
-  state: SAFE_STOP
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
   within_ms: 500
   after_ms: 8000
 - check: state_reached

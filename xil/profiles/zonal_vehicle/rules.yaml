@@ -9,6 +9,19 @@ expectations:
   dtc_signal: DTC_Broadcast.Number
 
 # Limits: safety-goals.md 5.1 (approved concept). analysis_ms: ftti-complete.md; pipeline_ms: step1_validate_dbc.py
+# First frame of a node after power on (measured 511 ms, cvc to rzc); queued frames after a bus flood.
+startup: {boot_ms: 600, settle_ms: 100}
+
+# FSR-019 rule 1 to 3 and SSR-CVC-016: forward one step, one way back, emergency stop and SC override from any state.
+tables:
+  vehicle_state:
+    INIT: [RUN, SAFE_STOP, SHUTDOWN]
+    RUN: [DEGRADED, SAFE_STOP, SHUTDOWN]
+    DEGRADED: [RUN, LIMP, SAFE_STOP, SHUTDOWN]
+    LIMP: [SAFE_STOP, SHUTDOWN]
+    SAFE_STOP: [SHUTDOWN]
+    SHUTDOWN: []
+
 conflicts:
   - {subject: unintended steering (Steering_Status in the pipeline), requirement: SG-003,
      concept_ms: 100, analysis_ms: 50, pipeline_ms: 200, used_ms: 100}
@@ -27,10 +40,9 @@ rules:
   - id: state_transitions
     kind: transition
     requirement: SSR-CVC-016
-    why: The vehicle state changes only as the table of the CVC allows, plus the recovery the code does outside it.
+    why: The vehicle state changes only as FSR-019 allows. The table is the requirement, not the code of the CVC.
     signal: Vehicle_State.Mode
     table: vehicle_state
-    extra_edges: [[SAFE_STOP, INIT]]
 
   - id: no_torque_in_safe_state
     kind: forbidden_while
@@ -52,37 +64,40 @@ rules:
     kind: reaction
     requirement: SG-008
     why: >-
-      The Safety Controller declares the loss after SC_HB_TIMEOUT_TICKS (100 ms) and confirms for SC_HB_CONFIRM_TICKS
-      (30 ms): 130 ms after the last heartbeat at the earliest, above the 100 ms of SG-008. The limit stays.
-    trigger: {loss: CVC_Heartbeat, missing_ms: 100}
+      FSR-016 opens the kill relay on a lost heartbeat, within the 100 ms of SG-008. TSR-027/028 take 150 ms plus 50 ms
+      and 5 ms relay dropout, so a relay that opens by 205 ms is "late" (a known conflict). A gap shorter than the
+      150 ms of TSR-027 is tolerated and not judged.
+    trigger: {loss: CVC_Heartbeat, missing_ms: 150}
     armed_when: &operating {signal: Vehicle_State.Mode, in: [RUN, DEGRADED, LIMP]}
-    response: &safe
-      any:
-        - {signal: truth.relay_closed, eq: 0}
-        - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
+    response: &relay_open {signal: truth.relay_closed, eq: 0}
     limit_ms: 100
+    late_ms: 205
 
   - id: fzc_heartbeat_loss
     kind: reaction
     requirement: SG-008
     why: >-
-      Safe state within 100 ms of the last FZC heartbeat. SC: 100 ms timeout plus 30 ms confirmation is 130 ms, so only
-      the CVC's own timeout can meet the limit. The limit stays.
-    trigger: {loss: FZC_Heartbeat, missing_ms: 100}
+      FSR-016 opens the kill relay on a lost heartbeat, within the 100 ms of SG-008. TSR-027/028 take 150 ms plus 50 ms
+      and 5 ms relay dropout, so a relay that opens by 205 ms is "late" (a known conflict). A gap shorter than the
+      150 ms of TSR-027 is tolerated and not judged.
+    trigger: {loss: FZC_Heartbeat, missing_ms: 150}
     armed_when: *operating
-    response: *safe
+    response: *relay_open
     limit_ms: 100
+    late_ms: 205
 
   - id: rzc_heartbeat_loss
     kind: reaction
     requirement: SG-008
     why: >-
-      Safe state within 100 ms of the last RZC heartbeat. SC: 100 ms timeout plus 30 ms confirmation is 130 ms, so only
-      the CVC's own timeout can meet the limit. The limit stays.
-    trigger: {loss: RZC_Heartbeat, missing_ms: 100}
+      FSR-016 opens the kill relay on a lost heartbeat, within the 100 ms of SG-008. TSR-027/028 take 150 ms plus 50 ms
+      and 5 ms relay dropout, so a relay that opens by 205 ms is "late" (a known conflict). A gap shorter than the
+      150 ms of TSR-027 is tolerated and not judged.
+    trigger: {loss: RZC_Heartbeat, missing_ms: 150}
     armed_when: *operating
-    response: *safe
+    response: *relay_open
     limit_ms: 100
+    late_ms: 205
 
   - id: emergency_stop_request
     kind: reaction
@@ -90,8 +105,12 @@ rules:
     why: An actuated emergency stop must reach the safe state within the 100 ms of SG-008.
     trigger: {stimulus: driver.estop, with: {active: true}}
     armed_when: *operating
-    response: *safe
+    response: &safe
+      any:
+        - {signal: truth.relay_closed, eq: 0}
+        - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
     limit_ms: 100
+    latch: true
 
   - id: emergency_stop_broadcast
     kind: reaction
@@ -101,15 +120,19 @@ rules:
     armed_when: *operating
     response: *safe
     limit_ms: 100
+    latch: true
 
   - id: overcurrent_cutoff
     kind: reaction
     requirement: SG-006
-    why: SM-002 cuts the motor above 25 A held for more than 10 ms; SG-006 allows 500 ms from the onset.
+    why: >-
+      SM-002 cuts the motor above 25 A held for more than 10 ms; SG-006 allows 500 ms from the onset. SSR-RZC-004
+      enables it again only after a CVC reset.
     trigger: {when: {signal: truth.motor_current_ma, gt: 25000}, hold_ms: 10}
     armed_when: &driven {signal: truth.drive_torque_nm, abs_gt: 0.01}
     response: &motor_off {signal: truth.drive_torque_nm, abs_le: 0.01}
     limit_ms: 500
+    latch: true
 
   - id: overtemperature_cutoff
     kind: reaction
@@ -163,8 +186,8 @@ rules:
 
   - id: motor_speed_agrees
     kind: agreement
-    requirement: SG-002
-    why: The loss of drive is detected from the RZC's speed; it may lag 500 ms and be off by 100 rpm or 10 percent.
+    requirement: SSR-RZC-015
+    why: The RZC's speed comes from the encoder; it may lag 500 ms and be off by 100 rpm or 10 percent.
     claim: Motor_Status.MotorSpeed_RPM
     truth: truth.motor_rpm
     abs_truth: true
@@ -173,6 +196,7 @@ rules:
     delay_ms: 500
     startup_ms: 1000
     armed_when: {signal: truth.motor_rpm, abs_gt: 100}
+    excused_by: [{stimulus: plant.sensor_bias, with: {sensor: motor_rpm}}]
 
   - id: cycle_time
     kind: cycle_time
@@ -183,7 +207,16 @@ rules:
     tolerance_pct: 20
     slack_ms: 2
     startup_ms: 1000
-    ignore: [FZC_Virtual_Sensors, RZC_Virtual_Sensors]
+    ignore: [FZC_Virtual_Sensors, RZC_Virtual_Sensors, CVC_Heartbeat, FZC_Heartbeat, RZC_Heartbeat]
+
+  - id: heartbeat_cycle_time
+    kind: cycle_time
+    requirement: FSR-014
+    why: The zone ECU heartbeats come every 50 ms plus or minus 5 ms.
+    only: [CVC_Heartbeat, FZC_Heartbeat, RZC_Heartbeat]
+    tolerance_pct: 10
+    slack_ms: 0
+    startup_ms: 1000
 
   - id: e2e_protection
     kind: e2e
@@ -204,3 +237,219 @@ rules:
       A node that sends another node's frame defeats its supervision. DTC_Broadcast is left out: every ECU sends it
       and names itself in ECU_Source. The virtual sensor frames come from the test side.
     ignore: [DTC_Broadcast, FZC_Virtual_Sensors, RZC_Virtual_Sensors]
+
+  - id: uncommanded_current
+    kind: reaction
+    requirement: FSR-026
+    why: >-
+      R1, TSR-052: more than 500 mA for 20 ms with a torque request of 0 or in a safe state opens the kill relay
+      within 25 ms.
+    trigger:
+      when:
+        all:
+          - {signal: truth.motor_current_ma, gt: 500}
+          - any:
+              - {signal: Torque_Request.Command_pct, eq: 0}
+              - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
+      hold_ms: 20
+    response: *relay_open
+    limit_ms: 45
+
+  - id: no_current_in_safe_state
+    kind: forbidden_while
+    requirement: SG-001
+    why: SS-MOTOR-OFF also covers current the bridge does not command, for example a shorted switch.
+    while: {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
+    require: {signal: truth.motor_current_ma, le: 500}
+    settle_ms: 50
+
+  - id: motor_direction_forward
+    kind: forbidden_while
+    requirement: FSR-021
+    why: R2, forward commanded gives no reverse torque after 50 ms.
+    while: {signal: Torque_Request.Direction, eq: 1}
+    require: {signal: truth.drive_torque_nm, ge: -0.01}
+    settle_ms: 50
+
+  - id: motor_direction_reverse
+    kind: forbidden_while
+    requirement: FSR-021
+    why: R2, reverse commanded gives no forward torque after 50 ms.
+    while: {signal: Torque_Request.Direction, eq: 2}
+    require: {signal: truth.drive_torque_nm, le: 0.01}
+    settle_ms: 50
+
+  - id: current_within_request
+    kind: upper_bound
+    requirement: FSR-022
+    why: >-
+      R3: the current stays within 20 percent (and 500 mA noise) above 250 mA per percent of the request. Less
+      than asked is allowed: the RZC limits and derates.
+    signal: truth.motor_current_ma
+    limit_signal: Torque_Request.Command_pct
+    scale: 300
+    margin: 500
+    hold_ms: 50
+    delay_ms: 200
+
+  - id: request_zero_at_released_pedal
+    kind: idle_input
+    requirement: SG-001
+    why: R3, a released pedal asks for no torque; 200 ms for filter and ramp.
+    stimulus: driver.pedal
+    argument: pct
+    signal: Torque_Request.Command_pct
+    settle_ms: 200
+
+  - id: brake_in_safe_state
+    kind: forbidden_while
+    requirement: FSR-018
+    why: R4, SS-MOTOR-OFF has the brakes applied; a vehicle that still rolls 500 ms later must be braked.
+    while:
+      all:
+        - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
+        - {signal: truth.relay_closed, eq: 1}
+        - {signal: truth.speed_mps, abs_gt: 0.1}
+    require: {signal: truth.brake_pct, ge: 10}
+    excused_by: [{stimulus: plant.brake_stuck}]
+    settle_ms: 500
+
+  - id: brake_with_open_relay
+    kind: forbidden_while
+    requirement: FSR-018
+    why: >-
+      R4 with the relay open: TSR-029 takes the supply of the brake servo, SS-MOTOR-OFF still asks for brakes. The
+      vehicle rolls unbraked; a question to the safety owner.
+    while:
+      all:
+        - {signal: truth.relay_closed, eq: 0}
+        - {signal: truth.speed_mps, abs_gt: 0.1}
+    require: {signal: truth.brake_pct, ge: 10}
+    excused_by: [{stimulus: plant.brake_stuck}]
+    settle_ms: 500
+
+  - id: steering_follows_command
+    kind: reaction
+    requirement: SG-003
+    why: >-
+      R5, FSR-006: more than 5 degrees from the command for 50 ms is a fault, and SG-003 gives 100 ms to the safe
+      state. Judged on the true servo position, so a fault the FZC never sees still fails.
+    trigger:
+      when:
+        all:
+          - {signal: truth.steer_deg, minus: Steer_Command.SteerAngleCmd, abs_gt: 5}
+          - {signal: truth.relay_closed, eq: 1}
+      hold_ms: 50
+    armed_when: *operating
+    response: *safe
+    limit_ms: 150
+
+  - id: steering_centred_in_safe_state
+    kind: forbidden_while
+    requirement: FSR-007
+    why: R5, a safe state centres the steering; 45 degrees at 30 degrees a second take 1.5 s.
+    while:
+      all:
+        - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
+        - {signal: truth.relay_closed, eq: 1}
+    require: {signal: truth.steer_deg, abs_le: 5}
+    excused_by: [{stimulus: plant.steer_stuck}]
+    settle_ms: 1600
+
+  - id: brake_follows_command
+    kind: reaction
+    requirement: SG-004
+    why: >-
+      R5 for the brake: more than 10 percent short of the command for longer than the 500 ms of a full servo stroke,
+      then the 50 ms of SG-004.
+    trigger:
+      when:
+        all:
+          - {signal: truth.brake_pct, minus: Brake_Command.BrakeForceCmd, lt: -10}
+          - {signal: truth.relay_closed, eq: 1}
+      hold_ms: 520
+    armed_when: *operating
+    response: *safe
+    limit_ms: 570
+
+  - id: drive_torque_lost
+    kind: reaction
+    requirement: SG-002
+    why: R6, torque asked for and none at the motor for 50 ms leads to a controlled stop within 200 ms.
+    trigger:
+      when:
+        all:
+          - {signal: Torque_Request.Command_pct, gt: 0}
+          - {signal: truth.drive_torque_nm, abs_le: 0.01}
+          - {signal: Vehicle_State.Mode, in: [RUN, DEGRADED]}
+      hold_ms: 50
+    response:
+      any:
+        - {signal: truth.relay_closed, eq: 0}
+        - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
+        - {signal: truth.brake_pct, gt: 0}
+    limit_ms: 200
+
+  - id: no_brake_without_command
+    kind: forbidden_while
+    requirement: SG-005
+    why: R7, no brake force while no brake is commanded in an operating state; 500 ms for the servo to release.
+    while:
+      all:
+        - {signal: Brake_Command.BrakeForceCmd, eq: 0}
+        - *operating
+    require: {signal: truth.brake_pct, le: 5}
+    excused_by: [{stimulus: plant.brake_stuck}]
+    settle_ms: 500
+
+  - id: relay_stays_open
+    kind: latched
+    requirement: FSR-016
+    why: R8, TSR-028 and TSR-029, the opened kill relay is not energized again without a power cycle of the SC.
+    holds: *relay_open
+    reset_nodes: [sc]
+
+  - id: invalid_brake_status_ignored
+    kind: ignored_when_invalid
+    requirement: TSR-024
+    why: R9, a Brake_Status with a wrong checksum that reports a fault causes no safe state.
+    message: Brake_Status
+    claim: {signal: Brake_Status.BrakeFaultStatus, ne: 0}
+    safe: &safe_state {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
+    within_ms: 200
+    allowed: &only_bus [driver.pedal, bus.corrupt, bus.inject]
+    poly: 0x1D
+    init: 0xFF
+    xor_out: 0xFF
+    crc_byte: 1
+    data_from: 2
+
+  - id: invalid_steering_status_ignored
+    kind: ignored_when_invalid
+    requirement: TSR-024
+    why: R9, the same for Steering_Status.
+    message: Steering_Status
+    claim: {signal: Steering_Status.SteerFaultStatus, ne: 0}
+    safe: *safe_state
+    within_ms: 200
+    allowed: *only_bus
+    poly: 0x1D
+    init: 0xFF
+    xor_out: 0xFF
+    crc_byte: 1
+    data_from: 2
+
+  - id: invalid_estop_ignored
+    kind: ignored_when_invalid
+    requirement: TSR-024
+    why: R9, the same for an emergency stop broadcast with a wrong checksum.
+    message: EStop_Broadcast
+    claim: {signal: EStop_Broadcast.Active, eq: 1}
+    safe: *safe_state
+    within_ms: 200
+    allowed: *only_bus
+    poly: 0x1D
+    init: 0xFF
+    xor_out: 0xFF
+    crc_byte: 1
+    data_from: 2

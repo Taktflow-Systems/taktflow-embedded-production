@@ -26,7 +26,7 @@ from xil.profiles.zonal_vehicle.vsm import REPO, read_state_machine
 
 RULES = Path(__file__).with_name("rules.yaml")
 DBC = REPO / "gateway/taktflow_vehicle.dbc"
-_TOP = {"schema", "truth", "expectations", "conflicts", "rules"}
+_TOP = {"schema", "truth", "expectations", "conflicts", "rules", "startup", "tables"}
 _CONFLICT = {"subject", "requirement", "concept_ms", "analysis_ms", "pipeline_ms", "used_ms"}
 
 
@@ -38,6 +38,7 @@ def document(path: Path = RULES) -> Mapping[str, Any]:
     if raw["schema"] != "xil.rules/1":
         raise RuleError(f"{path.name}: schema must be 'xil.rules/1'")
     check_keys(raw["expectations"], {"state_signal", "dtc_signal"}, set(), "expectations")
+    check_keys(raw["startup"], {"boot_ms", "settle_ms"}, set(), "startup")
     for index, row in enumerate(raw["conflicts"]):
         check_keys(row, _CONFLICT, set(), f"conflicts[{index}]")
     return raw
@@ -45,7 +46,7 @@ def document(path: Path = RULES) -> Mapping[str, Any]:
 
 @lru_cache(maxsize=None)
 def context() -> Context:
-    """Messages and signals from the DBC, state names and allowed changes from the CVC sources."""
+    """Messages and signals from the DBC, state names from the CVC sources, allowed changes from rules.yaml."""
     import cantools
 
     messages, signals, labels = {}, {TRUTH + key for key in document()["truth"]}, {}
@@ -64,8 +65,12 @@ def context() -> Context:
     machine = read_state_machine()
     state_signal = document()["expectations"]["state_signal"]
     labels[state_signal] = dict(machine.states)
-    table = TransitionTable({value: name for name, value in machine.states.items()}, machine.edges)
-    return Context(messages, frozenset(signals), labels, {"vehicle_state": table})
+    edges = frozenset((machine.states[origin], machine.states[target])
+                      for origin, targets in document()["tables"]["vehicle_state"].items() for target in targets)
+    table = TransitionTable({value: name for name, value in machine.states.items()}, edges)
+    startup = document()["startup"]
+    return Context(messages, frozenset(signals), labels, {"vehicle_state": table}, startup["boot_ms"],
+                   startup["settle_ms"])
 
 
 def _whole(row: Mapping[str, Any], key: str, where: str, default: int | None = None) -> int | None:

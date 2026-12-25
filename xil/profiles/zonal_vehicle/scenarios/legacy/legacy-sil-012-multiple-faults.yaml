@@ -26,11 +26,15 @@ expect:
   number: 53249
   within_ms: 13500
 - check: state_reached
-  state: SAFE_STOP
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
   within_ms: 3000
   after_ms: 6000
 - check: state_kept
-  state: SAFE_STOP
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
   from_ms: 13000
 - check: frame_seen
   message: Motor_Status

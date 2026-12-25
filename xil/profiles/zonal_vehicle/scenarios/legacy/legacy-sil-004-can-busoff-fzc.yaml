@@ -27,7 +27,9 @@ expect:
   max: 0
   from_ms: 6200
 - check: state_reached
-  state: SAFE_STOP
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
   within_ms: 500
   after_ms: 6000
 - check: frame_seen

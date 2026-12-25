@@ -37,8 +37,9 @@ notes: 'Imported from test/sil/scenarios/sil_014_long_duration.yaml, old id SIL-
   Lost: check 2 (alive_counter_wrap): number of alive counter wraps; only the standing
   end-to-end rule judges the counters.
 
-  Lost: check 3 (can_timing_jitter): heartbeat jitter limit; only the standing cycle
-  time rule judges it.
+  Lost: check 3 (can_timing_jitter): heartbeat jitter limit; only the standing rules
+  judge it: 10 percent for CVC, FZC and RZC, looser (20 percent and 2 ms) for the
+  others.
 
   Lost: check 5 (battery_soc_monotonic): battery charge only falls; Battery_Status
   carries no charge signal.

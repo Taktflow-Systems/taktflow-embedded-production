@@ -261,3 +261,10 @@ def test_the_world_runs_the_vehicle_with_this_profile():
     with World(manifest) as world:
         result = world.run(load(FOLDER / "scenarios" / "basic" / "drive-and-coast.yaml"))
         assert world.engine.datagrams and len(world.engine.sent) == 2 * (result.simulated_us // 10_000 + 1)
+
+
+def test_an_fzc_that_is_not_running_sends_no_servo_command():
+    assert not {"steer_cmd_deg", "brake_cmd_pct"} & set(outputs(fzc__pwm_num_channels=0, fzc__Brake_PrevBrakeCmd=0,
+                                                               fzc__Steering_PrevAngle10=0,
+                                                               fzc__Steering_PwmDisableLevel=0,
+                                                               fzc__Brake_FaultLatched=0))

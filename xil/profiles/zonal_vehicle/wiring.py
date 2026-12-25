@@ -9,11 +9,10 @@ FZC: PWM channel 1 holds the steering pulse width in microseconds (Swc_Steering.
 ever written low, so they say nothing.
 SC: relay is GIO port A pin 0 of sc.gio_pin_state (2 ports x 8 pins), 1 = energised.
 
-The FZC and RZC programs call neither Pwm_Init nor Dio_Init, so their drivers refuse every write and the
-registers stay 0. While a driver is not initialised (pwm_num_channels, dio_initialized), the values the
-software component hands to that driver are read instead: Motor_DutyPct with Motor_FaultLatched,
-Steering_PrevAngle10 with Steering_PwmDisableLevel, Brake_PrevBrakeCmd with Brake_FaultLatched. Once the
-firmware initialises the drivers, registers and pins are read without a change here.
+While a driver is not initialised (pwm_num_channels, dio_initialized), the values the software component hands
+to that driver are read instead: Motor_DutyPct with Motor_FaultLatched, Steering_PrevAngle10 with
+Steering_PwmDisableLevel, Brake_PrevBrakeCmd with Brake_FaultLatched. An FZC that is not running (no PWM and
+all of these 0) sends no servo command: the two servo keys are absent.
 """
 
 from __future__ import annotations
@@ -58,6 +57,9 @@ def _motor(engine: Engine) -> dict[str, float]:
 def _servos(engine: Engine) -> dict[str, float]:
     channels = _one(engine, "fzc.pwm_num_channels")
     duty = engine.probe("fzc.pwm_duty")
+    fallbacks = ("Steering_PrevAngle10", "Steering_PwmDisableLevel", "Brake_PrevBrakeCmd", "Brake_FaultLatched")
+    if not channels and not any(_one(engine, f"fzc.{name}") for name in fallbacks):
+        return {}
     if channels > STEER_CHANNEL:
         steer = (duty[STEER_CHANNEL] - 1500.0) * 45.0 / 500.0 if duty[STEER_CHANNEL] else 0.0
     elif _one(engine, "fzc.Steering_PwmDisableLevel"):

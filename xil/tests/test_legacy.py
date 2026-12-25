@@ -65,7 +65,8 @@ def test_names_exist_in_the_vocabulary_or_the_dbc(fresh):
             assert step.stimulus.args.get("node", "cvc") in NODES
         for row in item.expect:
             assert row["check"] in CHECKS
-            assert row.get("state", "RUN") in states
+            wanted = row.get("state", "RUN")
+            assert set([wanted] if isinstance(wanted, str) else wanted) <= states
             assert row.get("message", "CVC_Heartbeat") in messages
             assert row.get("signal", "Vehicle_State.Mode") in signals
 
@@ -101,7 +102,7 @@ def test_old_and_repaired_spelling_give_the_same_scenario(tmp_path):
     old = _convert(tmp_path, sample("fault", "expected_state", "timeout_ms", "min"))
     new = _convert(tmp_path, sample("type", "expected", "within_ms", "min_value"))
     assert old.scenario == new.scenario
-    assert {"check": "state_reached", "state": "SAFE_STOP", "after_ms": 6000, "within_ms": 5000} in old.scenario.expect
+    assert {"check": "state_reached", "state": ["SAFE_STOP", "SHUTDOWN"], "after_ms": 6000, "within_ms": 5000} in old.scenario.expect
     assert old.scenario.expect[-1]["min"] == 25.0
 
 
@@ -122,3 +123,10 @@ def test_distances_are_kept_and_a_reset_ends_the_faults(tmp_path):
     assert steps[(6000, "driver.pedal")].args == {"pct": 95}
     assert steps[(6500, "plant.overcurrent")].for_ms == 10500 - 6500
     assert steps[(10500, "node.restart")].args["off_ms"] in (3000, 6000)
+
+
+def test_the_limits_of_a_value_check_are_read_from_min_and_max(tmp_path):
+    result = _convert(tmp_path, {"id": "HIL-999", "steps": [{"action": "wait", "seconds": 1}],
+                                 "verdicts": [{"type": "can_message", "can_id": 0x302,
+                                               "field": "Motor_Temperature_WindingTemp1_C", "min": 100.0}]})
+    assert result.scenario.expect[-1]["min"] == 100.0

@@ -16,7 +16,9 @@ expect:
   state: RUN
   within_ms: 6000
 - check: state_reached
-  state: SAFE_STOP
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
   within_ms: 2000
   after_ms: 11250
 - check: frame_seen
@@ -67,7 +69,9 @@ expect:
   after_ms: 15250
   within_ms: 1000
 - check: state_kept
-  state: SAFE_STOP
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
   from_ms: 13250
 verifies:
 - SWR-CVC-018

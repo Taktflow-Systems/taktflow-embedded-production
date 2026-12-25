@@ -53,7 +53,8 @@ FIELDS = {"estop_active": "Active", "torque_request": "Command_pct", "steer_angl
 MAIN_SIGNAL = {0x301: "Phase_mA", 0x302: "WindingTemp1_C"}
 NO_COUNTERPART = {
     "alive_counter_wrap": "number of alive counter wraps; only the standing end-to-end rule judges the counters",
-    "can_timing_jitter": "heartbeat jitter limit; only the standing cycle time rule judges it",
+    "can_timing_jitter": "heartbeat jitter limit; only the standing rules judge it: 10 percent for CVC, FZC and RZC, "
+                         "looser (20 percent and 2 ms) for the others",
     "battery_soc_monotonic": "battery charge only falls; Battery_Status carries no charge signal",
     "no_stuck_signals": "no more than 200 identical frames in a row",
     "fault_priority": "neither fault masks the other; only the two separate DTC checks remain",
@@ -64,7 +65,7 @@ NO_COUNTERPART = {
 # What a description demands and the old keys did not check, per old id.
 EXTRA_CHECKS: dict[str, list[dict[str, Any]]] = {
     "SIL-002": [{"check": "signal_range", "signal": "Motor_Status.MotorSpeed_RPM", "min": 1, "from_ms": 56250}],
-    "SIL-003": [{"check": "state_kept", "state": "SAFE_STOP", "from_ms": 13250}],
+    "SIL-003": [{"check": "state_kept", "state": ["SAFE_STOP", "SHUTDOWN"], "from_ms": 13250}],
     "SIL-006": [{"check": "state_reached", "state": "DEGRADED", "after_ms": START_MS, "within_ms": 9500}],
     "HIL-024": [{"check": "frame_seen", "message": "UDS_Resp_TCU", "after_ms": START_MS, "within_ms": 2000}],
     "HIL-025": [{"check": "frame_seen", "message": "UDS_Resp_TCU", "after_ms": START_MS, "within_ms": 2000}],
@@ -85,7 +86,8 @@ REMARKS: dict[str, str] = {
     "HIL-025": "the old check waived the TCU response the description demands; it is checked here",
     "HIL-030": "the description allows DEGRADED or SAFE_STOP and not RUN; the state range also admits LIMP",
     "HIL-031": "the description demands SAFE_STOP and the DTC; RUN is not accepted",
-    "HIL-032": "the description demands SAFE_STOP and the DTC; RUN is not accepted",
+    "HIL-032": "the description demands SAFE_STOP and the DTC; RUN is not accepted. The old brake_fault set a "
+               "flag in the old plant; here the brake servo sticks at 50 percent",
     "HIL-034": "the description demands the DTC, which the old file did not check",
     "HIL-064": "no_dtc is stricter than the description, which only rules out the watchdog DTC",
 }
@@ -355,23 +357,20 @@ class _Judge:
         states = _first(verdict, "expected", "expected_state", default="RUN")
         states = states if isinstance(states, list) else [states]
         states = [state for state in states if state != "RUN"] or states
-        if len(states) > 1:
-            mode = _dbc().get_message_by_name("Vehicle_State").get_signal_by_name("Vehicle_State_Mode")
-            numbers = [int(mode.choice_to_number(state)) for state in states]
-            self._range("Vehicle_State.Mode", self._from(verdict), min(numbers), max(numbers))
-            self._seen("Vehicle_State", self._from(verdict), PRESENT_MS)
-            return
+        if "SAFE_STOP" in states and "SHUTDOWN" not in states:
+            states = [*states, "SHUTDOWN"]  # the stronger safe state (SSR-CVC-016, SC override)
+        wanted = states[0] if len(states) == 1 else states
         within = int(_first(verdict, "within_ms", "timeout_ms", default=10000))
         after = 0 if self.line.last_action is None else self._trigger(verdict)
         if verdict.get("continuous") or self.old_id == "SIL-002":
-            self.checks.append({"check": "state_kept", "state": states[0], "from_ms": START_MS})
+            self.checks.append({"check": "state_kept", "state": wanted, "from_ms": START_MS})
         elif self.old_id == "SIL-012" and "remains" in str(verdict.get("description", "")):
-            self.checks.append({"check": "state_kept", "state": states[0], "from_ms": after + within})
+            self.checks.append({"check": "state_kept", "state": wanted, "from_ms": after + within})
         else:
             if self.old_id == "SIL-009":
                 after = self.line.marks["restart"]
                 self.result.lost.append(f"{label}: RUN during the corruption; the CVC that reports it is stopped")
-            row = {"check": "state_reached", "state": states[0], "within_ms": within}
+            row = {"check": "state_reached", "state": wanted, "within_ms": within}
             if after:
                 row["after_ms"] = after
             self.checks.append(row)
@@ -403,6 +402,7 @@ class _Judge:
 
     def _value(self, verdict: dict, message: str, signal: str, dbc_signal: Any) -> None:
         low = high = _first(verdict, "expected")
+        low, high = _first(verdict, "min", "min_value", default=low), _first(verdict, "max", "max_value", default=high)
         if "expected_above" in verdict:
             low = round(verdict["expected_above"] + dbc_signal.scale, 3)
         if "expected_below" in verdict:
@@ -564,8 +564,8 @@ def report(results: list[Result]) -> str:
         "- The teardown steps and the fault reset before a run are not carried over: every run starts fresh.",
         "- Waits for boot before the first action are replaced by the start time of 6000 ms.",
         "- Run time limits, ASPICE and ASIL labels and the MQTT requirement flag are not carried over.",
-        "- A state that the old SIL runner also accepted (SHUTDOWN for SAFE_STOP, or a state seen at any time) "
-        "is not accepted.",
+        "- SHUTDOWN, the stronger safe state, is accepted for SAFE_STOP. A state the old SIL runner accepted because "
+        "it had been seen at any time is not.",
         "- Value checks under keys that the old runners ignored are checked here as the keys say.", "",
         "| File | Result | Lost | Notes |", "|---|---|---|---|",
     ]

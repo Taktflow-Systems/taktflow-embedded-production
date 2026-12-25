@@ -75,7 +75,9 @@ expect:
   number: 58369
   within_ms: 18500
 - check: state_reached
-  state: SAFE_STOP
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
   within_ms: 8000
   after_ms: 13500
 - check: frame_seen

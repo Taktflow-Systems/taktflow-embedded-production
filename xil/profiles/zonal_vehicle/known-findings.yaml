@@ -2,4 +2,20 @@
 #   - signature: "the signature exactly as in finding.json"
 #     reason: "why it is accepted for now, with the issue that tracks it"
 schema: xil.known-findings/1
-findings: []
+findings:
+  - signature: "cvc_heartbeat_loss:late"
+    reason: >-
+      The relay opens after about 130 ms. SG-008 (safety-goals.md 5.1) asks 100 ms, TSR-027 and TSR-028 design 150 ms
+      plus 50 ms. A requirement conflict for the safety owner; a relay that never opens has another signature.
+  - signature: "fzc_heartbeat_loss:late"
+    reason: >-
+      The relay opens after about 130 ms. SG-008 (safety-goals.md 5.1) asks 100 ms, TSR-027 and TSR-028 design 150 ms
+      plus 50 ms. A requirement conflict for the safety owner; a relay that never opens has another signature.
+  - signature: "rzc_heartbeat_loss:late"
+    reason: >-
+      The relay opens after about 130 ms. SG-008 (safety-goals.md 5.1) asks 100 ms, TSR-027 and TSR-028 design 150 ms
+      plus 50 ms. A requirement conflict for the safety owner; a relay that never opens has another signature.
+  - signature: "brake_with_open_relay"
+    reason: >-
+      TSR-029 cuts the supply of the brake servo with the motor, SS-MOTOR-OFF and FSR-018 ask for brakes. The plant
+      assumes no holding torque without supply. Open question to the safety owner: what stops the vehicle then.
