@@ -233,6 +233,12 @@ def motion_streams(name):
         closed = base + held(1000, 1040, relay_closed=1, motor_current_ma=3000)
         return {PASS: (base + held(1000, 1200, relay_closed=1, motor_current_ma=0), 1200), FAIL: (closed, 1200),
                 OPEN: (closed[:4], 1010), NA: (base, 1200)}
+    if name == "relay_closed_onto_short":
+        base = [mode(900, RUN), truth(900, relay_closed=0, motor_current_ma=0),
+                frame(900, "Torque_Request", Command_pct=45)]
+        closed = base + held(1000, 1070, relay_closed=1, motor_current_ma=26000)
+        return {PASS: (base + held(1000, 1200, relay_closed=1, motor_current_ma=11000), 1200), FAIL: (closed, 1200),
+                OPEN: (closed[:4], 1010), NA: (base, 1200)}
     if name == "derating_opens_relay":
         def tripped(reason, relay):
             return [truth(100, motor_temp_c=70, relay_closed=1), frame(200, "SC_Status", FaultReason=reason),
@@ -949,7 +955,8 @@ def test_a_relay_closed_onto_current_is_found_after_a_kill_and_after_an_instant_
     assert rule(name, closed(3000), 1300) is NA  # the relay never closed again
     assert rule(name, closed(3000, 0, SC_RESTART), 1300) is FAIL
     assert rule(name, closed(3000, 40, SC_RESTART), 1300) is PASS  # current somebody asked for
-    assert rule(name, closed(28000, 40, SC_RESTART), 1300) is FAIL
+    assert rule("relay_closed_onto_short", closed(28000, 40, SC_RESTART), 1300) is FAIL
+    assert rule(name, closed(28000, 0, SC_RESTART), 1300) is FAIL
     assert rule(name, closed(0, 0, SC_RESTART), 1300) is PASS
     assert rule(name, closed(3000, 0, stimulus(1000, "node.restart", node="fzc", off_ms=0)), 1300) is NA
 
@@ -1385,6 +1392,19 @@ def test_the_guard_of_a_closed_relay_gets_the_time_of_tsr_052():
 
     assert opened_after(30) is PASS
     assert opened_after(40) is FAIL
+
+
+def test_a_short_behind_a_relay_that_closes_gets_the_time_of_the_plausibility_check():
+    """First run on main: with torque asked for, TSR-041 gives 50 ms; the 25 ms of TSR-052 are for no torque."""
+    def opened_after(ms, pct):
+        items = [mode(900, RUN), truth(900, relay_closed=0, motor_current_ma=0), frame(900, "Torque_Request", Command_pct=pct),
+                 *held(1000, 990 + ms, relay_closed=1, motor_current_ma=26000),
+                 truth(1000 + ms, relay_closed=0, motor_current_ma=0)]
+        return FAIL in [rule(name, items, 1300) for name in ("relay_closed_onto_current", "relay_closed_onto_short")]
+
+    assert not opened_after(50, 45)
+    assert opened_after(80, 45)
+    assert opened_after(50, 0)
 
 
 def test_overlapping_delays_of_one_message_excuse_their_sum():

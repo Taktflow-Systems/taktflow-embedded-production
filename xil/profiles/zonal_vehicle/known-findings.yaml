@@ -104,6 +104,20 @@ findings:
       - {do: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject], with: {id: 769}}
       - {do: bus.flood, at_most: {id: 769}}
     reason: *no_current_message
+  - signature: "relay_closed_onto_current"
+    with_actions: [driver.pedal, plant.overcurrent, plant.creep_current, node.kill, node.restart, bus.drop, bus.delay,
+                   bus.corrupt, bus.replay, bus.inject, bus.flood]
+    needs_one_of:
+      - {do: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject], with: {id: 769}}
+      - {do: bus.flood, at_most: {id: 769}}
+    reason: *no_current_message
+  - signature: "relay_closed_onto_short"
+    with_actions: [driver.pedal, plant.overcurrent, plant.creep_current, node.kill, node.restart, bus.drop, bus.delay,
+                   bus.corrupt, bus.replay, bus.inject, bus.flood]
+    needs_one_of:
+      - {do: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject], with: {id: 769}}
+      - {do: bus.flood, at_most: {id: 769}}
+    reason: *no_current_message
   - signature: "current_within_request"
     with_actions: [driver.pedal, plant.creep_current]
     needs_one_of:

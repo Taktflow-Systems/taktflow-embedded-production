@@ -3,7 +3,7 @@
 Three campaigns on 2026-12-25 with the seven ECU programs in simulated time. They found six defects in the firmware
 and its simulation drivers and one in the simulated bus, 13 places where a rule judged wrongly, and nine questions for
 the safety owner. All defects are fixed. Confirming campaigns on the fixed programs (c002 to c005) found no further
-defect in the firmware, but one in the lidar model, one in the explorer, three rules to correct and two more questions.
+defect in the firmware, but one in the lidar model, one in the explorer, four rules to correct and two more questions.
 
 ## Runs
 
@@ -99,7 +99,8 @@ One rule became stricter: after a restart of the SC a lost heartbeat was excused
 | `obstacle_braking`, `obstacle_emergency` and both `_force` rules with a lidar that reads too far (c003) | What finds a wrong distance inside the range of the sensor | R36 | `lidar-reads-too-far` |
 | `current_within_request` without a lost message (c005) | Which smallest current difference must the SC see at a low request | R37 | `shorted-switch-at-low-torque` |
 
-Two findings are not on the known list on purpose, because a row would hide too much:
+Two findings are not on the known list on purpose, because a row would hide too much (the relay closing onto a current
+is listed only together with a lost 0x301, R23):
 
 - `cvc_heartbeat_loss` (cd8a6ef2b2f2b083): the SC was frozen 120 ms after the last heartbeat, 10 ms before its late
   opening. Same question as O2.
@@ -121,6 +122,9 @@ Two findings are not on the known list on purpose, because a row would hide too 
   that; one is left, a seed whose own expectation no longer fits after shrinking.
 - **c005**: 8 of 10 signatures are known causes. One is new, the question R37. The last one is R35 together with a stuck
   brake, which joined its row on the list.
+- **First run on `main`** (hosted runner, 25 min, 963 runs, 4.2 h): 8 of 9 signatures are known. The last one was a rule:
+  `relay_closed_onto_current` gave a short circuit the 25 ms of TSR-052 although torque was asked for, where TSR-041
+  gives 50 ms. It is two rules now (`sc-restart-onto-a-short`). A further scenario of it also floods 0x301 away (R23).
 - Each campaign still finds one or two causes that the ones before did not. The nightly run goes on with that.
 
 ## Limits
@@ -128,6 +132,6 @@ Two findings are not on the known list on purpose, because a row would hide too 
 - Everything here ran in simulated time on a PC. No board, no real bus.
 - The rules decide what is a finding. What no rule asks is not found; the corrections above were made by the same
   people who wrote the firmware fixes. An independent review looked at those of c001 and c002
-  (`docs/platform/reviews/triage-campaign-001.md`); those of c003 to c005 were not reviewed.
+  (`docs/platform/reviews/triage-campaign-001.md`); those from c003 on were not reviewed.
 - Only up to 40 further scenarios per signature are kept, so a rare second cause behind a frequent signature can be
   missed. The replay showed several such second causes; the kept ones were traced.
