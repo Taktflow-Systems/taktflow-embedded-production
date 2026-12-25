@@ -12,6 +12,25 @@ from typing import Any
 import can
 
 _STAMP_TRUST_S = 5.0
+_CLOCK_SET_S = 0.002  # a larger change of the wall clock between two frames is a step, not a drift
+
+
+class StampAge:
+    """How old a stamp of the wall clock is. That clock may be set while a frame is under way: a virtual machine that
+    follows its host jumps by more than a second. The age is then counted on the clock the stamp was taken from."""
+
+    def __init__(self, wall: Callable[[], float] = time.time, steady: Callable[[], float] = time.monotonic):
+        self._wall, self._steady = wall, steady
+        self._offset = self._before = wall() - steady()
+
+    def __call__(self, stamp: float) -> float:
+        now = self._steady()
+        offset = self._wall() - now
+        if abs(offset - self._offset) > _CLOCK_SET_S:
+            self._before = self._offset
+        self._offset = offset
+        ages = [now + known - stamp for known in (offset, self._before)]
+        return min((age for age in ages if 0 <= age < _STAMP_TRUST_S), default=0.0)
 
 
 class Port:
@@ -32,13 +51,13 @@ class Port:
             self.bus.send(message, timeout=0.05)
 
     def _receive(self) -> None:
+        age_of = StampAge()
         while not self._stop.is_set():
             message = self.bus.recv(0.02)
             if message is None or message.is_error_frame or message.is_remote_frame:
                 continue
             # The interface's own stamp is used when it is on the host clock; some devices count from power-on.
-            age = time.time() - message.timestamp
-            age = age if 0 <= age < _STAMP_TRUST_S else 0.0
+            age = age_of(message.timestamp)
             waiting = self.replies.get(message.arbitration_id)
             if waiting is not None:
                 waiting.put(bytes(message.data))

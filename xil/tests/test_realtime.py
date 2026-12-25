@@ -581,3 +581,27 @@ def test_a_killed_node_takes_the_processes_it_started_along(engine):
     while alive(child) and time.monotonic() < deadline:
         time.sleep(0.01)
     assert not alive(child)
+
+
+@pytest.mark.parametrize("step", [1.29, -1.29])
+def test_a_step_of_the_wall_clock_does_not_move_a_frame_in_time(step):
+    from xil.engine.realtime.bus import StampAge
+
+    clock = {"steady": 100.0, "wall": 5000.0}
+
+    def later(seconds):
+        clock["steady"] += seconds
+        clock["wall"] += seconds
+
+    age = StampAge(lambda: clock["wall"], lambda: clock["steady"])
+    stamp = clock["wall"]
+    later(0.003)
+    assert age(stamp) == pytest.approx(0.003)
+    stamp = clock["wall"]
+    later(0.001)
+    clock["wall"] += step  # set between the stamp and the reading
+    assert age(stamp) == pytest.approx(0.001)
+    stamp = clock["wall"]
+    later(0.002)
+    assert age(stamp) == pytest.approx(0.002)  # stamped on the new clock
+    assert age(17.0) == 0.0  # a device that counts from power-on
