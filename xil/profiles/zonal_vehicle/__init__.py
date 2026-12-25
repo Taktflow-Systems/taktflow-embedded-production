@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Profile of the zonal vehicle: seven ECUs, one CAN bus, and the bindings between them and the physics.
+
+Actuators: wiring.py. Frames: codec.py. What a test can do: actions.py. Coverage: features.py.
+Physics: plant.py. Judges: oracles.py with rules.yaml.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from xil.contract import Engine, Frame, Oracle, Plant, Probe, Stimulus, Unsupported
+from xil.profiles.zonal_vehicle import actions, wiring
+from xil.profiles.zonal_vehicle.codec import Codec
+from xil.profiles.zonal_vehicle.features import Features
+
+BUS = "can0"
+
+
+class ZonalVehicle:
+    name = "zonal_vehicle"
+
+    def __init__(self) -> None:
+        self._codec = Codec()
+        self._driver = actions.Driver()
+
+    def probes(self) -> Sequence[Probe]:
+        return list(wiring.PROBES)
+
+    def actuators(self, engine: Engine) -> Mapping[str, float]:
+        return wiring.actuators(engine)
+
+    def sensors(self, engine: Engine, t_us: int, values: Mapping[str, float]) -> None:
+        """Once per plant period; the driver's for_ms ends here too, as this is the profile's only clock."""
+        self._driver.tick(engine, t_us)
+        for can_id, data, node in self._codec.sensor_frames(values):
+            engine.send(BUS, can_id, data, to=(node,))
+
+    def apply(self, engine: Engine, plant: Plant, stimulus: Stimulus) -> None:
+        if stimulus.action in actions.NOT_SUPPORTED:
+            raise Unsupported(stimulus.action, actions.NOT_SUPPORTED[stimulus.action])
+        if stimulus.action.startswith("driver."):
+            self._driver.apply(engine, stimulus)
+        else:
+            plant.apply(stimulus)
+
+    def capabilities(self, engine: Engine, plant: Plant) -> frozenset[str]:
+        return actions.DRIVER_ACTIONS | (frozenset(plant.capabilities) - set(actions.NOT_SUPPORTED))
+
+    def decode(self, frame: Frame) -> Mapping[str, float] | None:
+        return self._codec.decode(frame)
+
+    def oracles(self, expectations: Sequence[Mapping[str, Any]]) -> Sequence[Oracle]:
+        from xil.profiles.zonal_vehicle.oracles import build
+
+        return build(expectations)
+
+    def features(self) -> Features:
+        return Features()
+
+    def action_space(self) -> Mapping[str, Mapping[str, Any]]:
+        return actions.action_space()

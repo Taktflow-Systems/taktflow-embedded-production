@@ -1,0 +1,35 @@
+schema: xil.world/1
+name: sil
+profile: zonal_vehicle
+notes: all seven ECU programs, unmodified, on one bus in simulated time, with the vehicle physics
+engine: {kind: lockstep}
+plant: {kind: vehicle}
+nodes:
+  cvc:
+    binding: software
+    buses: {vcan0: can0}
+    options: {program: "{ecus}/cvc", env: {CAN_INTERFACE: vcan0, SPI_PEDAL_UDP_PORT: "9100"}, udp: [9100]}
+  fzc:
+    binding: software
+    buses: {vcan0: can0}
+    options: {program: "{ecus}/fzc", env: {CAN_INTERFACE: vcan0}}
+  rzc:
+    binding: software
+    buses: {vcan0: can0}
+    options: {program: "{ecus}/rzc", env: {CAN_INTERFACE: vcan0}}
+  sc:
+    binding: software
+    buses: {vcan0: can0}
+    options: {program: "{ecus}/sc", env: {CAN_INTERFACE: vcan0}}
+  bcm:
+    binding: software
+    buses: {vcan0: can0}
+    options: {program: "{ecus}/bcm", env: {CAN_INTERFACE: vcan0}}
+  icu:
+    binding: software
+    buses: {vcan0: can0}
+    options: {program: "{ecus}/icu", env: {CAN_INTERFACE: vcan0}}
+  tcu:
+    binding: software
+    buses: {vcan0: can0}
+    options: {program: "{ecus}/tcu", env: {CAN_INTERFACE: vcan0}}
