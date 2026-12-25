@@ -574,6 +574,39 @@ void test_CanTp_tx_fc_wait_resets_timer(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies SWR-TCU-012 -- any PDU other than the physical one is functional and is named so to Dcm */
+void test_CanTp_functional_sf_is_marked(void)
+{
+    uint8 frame[8] = { 0x02u, 0x10u, 0x01u, 0u, 0u, 0u, 0u, 0u };
+    PduInfoType pdu = { frame, 8u };
+    CanTp_RxIndication(0x02u, &pdu);
+    TEST_ASSERT_TRUE(mock_tp_rx_called);
+    TEST_ASSERT_EQUAL_UINT16(DCM_RX_PDU_FUNCTIONAL, mock_tp_rx_pdu_id);
+}
+
+/** @verifies SWR-TCU-012 -- ISO 15765-2: functional addressing is single frame only */
+void test_CanTp_functional_first_frame_is_ignored(void)
+{
+    uint8 frame[8] = { 0x10u, 0x14u, 0x2Eu, 0xF1u, 0x90u, 0u, 0u, 0u };
+    PduInfoType pdu = { frame, 8u };
+    CanTp_RxIndication(0x02u, &pdu);
+    TEST_ASSERT_EQUAL(CANTP_STATE_IDLE, CanTp_GetRxState());
+    TEST_ASSERT_FALSE(mock_tp_rx_called);
+}
+
+/** @verifies SWR-TCU-012 -- a functional request does not break a physical segmented reception */
+void test_CanTp_functional_sf_keeps_physical_reception(void)
+{
+    uint8 ff[8] = { 0x10u, 0x0Au, 0x2Eu, 0xF1u, 0x90u, 1u, 2u, 3u };
+    uint8 sf[8] = { 0x02u, 0x3Eu, 0x00u, 0u, 0u, 0u, 0u, 0u };
+    PduInfoType ff_pdu = { ff, 8u };
+    PduInfoType sf_pdu = { sf, 8u };
+    CanTp_RxIndication(0x01u, &ff_pdu);
+    CanTp_RxIndication(0x02u, &sf_pdu);
+    TEST_ASSERT_EQUAL(CANTP_STATE_RX_WAIT_CF, CanTp_GetRxState());
+    TEST_ASSERT_FALSE(mock_tp_rx_called);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -614,6 +647,9 @@ int main(void)
 
     /* FC Wait */
     RUN_TEST(test_CanTp_tx_fc_wait_resets_timer);
+    RUN_TEST(test_CanTp_functional_sf_is_marked);
+    RUN_TEST(test_CanTp_functional_first_frame_is_ignored);
+    RUN_TEST(test_CanTp_functional_sf_keeps_physical_reception);
 
     return UNITY_END();
 }

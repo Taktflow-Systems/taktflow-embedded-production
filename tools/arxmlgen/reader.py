@@ -1109,6 +1109,8 @@ class ArxmlReader:
                 ecu.uds_rx_pdu_name = ecu_data["uds_rx_pdu_name"]
             if "uds_tx_pdu_name" in ecu_data:
                 ecu.uds_tx_pdu_name = ecu_data["uds_tx_pdu_name"]
+            if "uds_func_pdu_name" in ecu_data:
+                ecu.uds_func_pdu_name = ecu_data["uds_func_pdu_name"]
 
             # RTE/Com MainFunction period (from *_RTE_PERIOD_MS in thresholds or constants)
             for section in ("thresholds", "constants"):

@@ -807,6 +807,85 @@ void test_Dcm_TpRxIndication_error_discards(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies SWR-TCU-013 -- a functional request gets no negative response but NRC 0x12 and 0x13 */
+static void functional(const uint8* req, PduLengthType len)
+{
+    PduInfoType pdu = { (uint8*)req, len };
+    Dcm_TpRxIndication(DCM_RX_PDU_FUNCTIONAL, &pdu, NTFRSLT_OK);
+    Dcm_MainFunction();
+}
+
+void test_Dcm_functional_suppresses_service_not_supported(void)
+{
+    const uint8 req[] = { 0x01u, 0x0Cu };
+    functional(req, 2u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_tx_count);
+}
+
+void test_Dcm_functional_suppresses_out_of_range(void)
+{
+    const uint8 req[] = { 0x22u, 0x12u, 0x34u };
+    functional(req, 3u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_tx_count);
+}
+
+void test_Dcm_functional_sends_wrong_length(void)
+{
+    const uint8 req[] = { 0x3Eu };
+    functional(req, 1u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_tx_count);
+    TEST_ASSERT_EQUAL_HEX8(0x13u, mock_tx_data[2]);
+}
+
+void test_Dcm_functional_sends_subfunction_not_supported(void)
+{
+    const uint8 req[] = { 0x11u, 0x7Au };
+    functional(req, 2u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_tx_count);
+    TEST_ASSERT_EQUAL_HEX8(0x12u, mock_tx_data[2]);
+}
+
+void test_Dcm_physical_after_functional_still_answers_nrc(void)
+{
+    const uint8 req[] = { 0x01u, 0x0Cu };
+    PduInfoType pdu = { (uint8*)req, 2u };
+    functional(req, 2u);
+    Dcm_TpRxIndication(DCM_RX_PDU_PHYSICAL, &pdu, NTFRSLT_OK);
+    Dcm_MainFunction();
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_tx_count);
+    TEST_ASSERT_EQUAL_HEX8(0x11u, mock_tx_data[2]);
+}
+
+static uint8 mock_obd_nrc;
+
+static uint8 mock_obd(const uint8* req, PduLengthType len, uint8* rsp, PduLengthType* rspLen)
+{
+    (void)len;
+    rsp[0] = (uint8)(req[0] + 0x40u);
+    *rspLen = 1u;
+    return mock_obd_nrc;
+}
+
+/** @verifies SWR-TCU-011 -- OBD services go to the registered handler */
+void test_Dcm_obd_goes_to_handler(void)
+{
+    const uint8 req[] = { 0x04u };
+    mock_obd_nrc = 0u;
+    Dcm_SetObdHandler(mock_obd);
+    functional(req, 1u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_tx_count);
+    TEST_ASSERT_EQUAL_HEX8(0x44u, mock_tx_data[0]);
+}
+
+void test_Dcm_obd_refusal_is_silent_when_functional(void)
+{
+    const uint8 req[] = { 0x01u, 0xFEu };
+    mock_obd_nrc = 0x31u;
+    Dcm_SetObdHandler(mock_obd);
+    functional(req, 2u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_tx_count);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -864,6 +943,13 @@ int main(void)
     /* TpRxIndication (CanTp integration) */
     RUN_TEST(test_Dcm_TpRxIndication_success);
     RUN_TEST(test_Dcm_TpRxIndication_error_discards);
+    RUN_TEST(test_Dcm_functional_suppresses_service_not_supported);
+    RUN_TEST(test_Dcm_functional_suppresses_out_of_range);
+    RUN_TEST(test_Dcm_functional_sends_wrong_length);
+    RUN_TEST(test_Dcm_functional_sends_subfunction_not_supported);
+    RUN_TEST(test_Dcm_physical_after_functional_still_answers_nrc);
+    RUN_TEST(test_Dcm_obd_goes_to_handler);
+    RUN_TEST(test_Dcm_obd_refusal_is_silent_when_functional);
 
     return UNITY_END();
 }

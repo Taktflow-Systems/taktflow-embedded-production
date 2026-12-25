@@ -26,7 +26,7 @@ static boolean cantp_initialized = FALSE;
 
 /* ---- Forward Declarations ---- */
 
-static void CanTp_HandleSF(const PduInfoType* PduInfoPtr);
+static void CanTp_HandleSF(const PduInfoType* PduInfoPtr, PduIdType upperId);
 static void CanTp_HandleFF(const PduInfoType* PduInfoPtr);
 static void CanTp_HandleCF(const PduInfoType* PduInfoPtr);
 static void CanTp_HandleFC(const PduInfoType* PduInfoPtr);
@@ -72,13 +72,19 @@ void CanTp_RxIndication(PduIdType RxPduId, const PduInfoType* PduInfoPtr)
         return;  /* Empty frame — ignore */
     }
 
-    (void)RxPduId;  /* Single-channel: PDU ID not used for routing */
-
     pciType = PduInfoPtr->SduDataPtr[0] & CANTP_N_PCI_MASK;
+
+    /* Functional addressing (ISO 15765-2): single frames only, and never over a physical reception */
+    if (RxPduId != cantp_config->rxPduId) {
+        if ((pciType == CANTP_N_PCI_SF) && (cantp_channel.rxState == CANTP_STATE_IDLE)) {
+            CanTp_HandleSF(PduInfoPtr, DCM_RX_PDU_FUNCTIONAL);
+        }
+        return;
+    }
 
     switch (pciType) {
     case CANTP_N_PCI_SF:
-        CanTp_HandleSF(PduInfoPtr);
+        CanTp_HandleSF(PduInfoPtr, cantp_config->upperRxPduId);
         break;
     case CANTP_N_PCI_FF:
         CanTp_HandleFF(PduInfoPtr);
@@ -220,7 +226,7 @@ CanTp_StateType CanTp_GetTxState(void)
 
 /* ---- Frame Handlers ---- */
 
-static void CanTp_HandleSF(const PduInfoType* PduInfoPtr)
+static void CanTp_HandleSF(const PduInfoType* PduInfoPtr, PduIdType upperId)
 {
     PduLengthType sfLen;
     PduInfoType upperPdu;
@@ -249,7 +255,7 @@ static void CanTp_HandleSF(const PduInfoType* PduInfoPtr)
     upperPdu.SduDataPtr = cantp_channel.rxBuf;
     upperPdu.SduLength  = sfLen;
 
-    Dcm_TpRxIndication(cantp_config->upperRxPduId, &upperPdu, NTFRSLT_OK);
+    Dcm_TpRxIndication(upperId, &upperPdu, NTFRSLT_OK);
 }
 
 static void CanTp_HandleFF(const PduInfoType* PduInfoPtr)

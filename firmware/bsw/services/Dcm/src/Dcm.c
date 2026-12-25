@@ -35,6 +35,8 @@ static boolean                dcm_initialized = FALSE;
 static uint8          dcm_rx_buf[DCM_TX_BUF_SIZE];
 static PduLengthType  dcm_rx_len;
 static boolean        dcm_request_pending;
+static boolean        dcm_request_functional;
+static Dcm_ObdFuncType dcm_obd_handler;
 
 /* Response buffer */
 static uint8   dcm_tx_buf[DCM_TX_BUF_SIZE];
@@ -97,6 +99,12 @@ static void dcm_send_response(const uint8* data, PduLengthType length)
 
 static void dcm_send_nrc(uint8 sid, uint8 nrc)
 {
+    /* Project rule SWR-TCU-013: every ECU hears a functional request, so only these two NRCs are sent */
+    if ((dcm_request_functional == TRUE) && (nrc != DCM_NRC_SUBFUNCTION_NOT_SUPPORTED) &&
+        (nrc != DCM_NRC_INCORRECT_MSG_LENGTH)) {
+        return;
+    }
+
     dcm_tx_buf[0] = DCM_NEGATIVE_RESPONSE_SID;
     dcm_tx_buf[1] = sid;
     dcm_tx_buf[2] = nrc;
@@ -387,9 +395,25 @@ static void dcm_process_request(const uint8* data, PduLengthType length)
         break;
 
     default:
-        dcm_send_nrc(sid, DCM_NRC_SERVICE_NOT_SUPPORTED);
+        if ((sid >= 0x01u) && (sid <= 0x0Au) && (dcm_obd_handler != NULL_PTR)) {
+            PduLengthType rsp_len = 0u;
+            uint8 nrc = dcm_obd_handler(data, length, dcm_tx_buf, &rsp_len);
+
+            if (nrc != 0u) {
+                dcm_send_nrc(sid, nrc);
+            } else {
+                dcm_send_response(dcm_tx_buf, rsp_len);
+            }
+        } else {
+            dcm_send_nrc(sid, DCM_NRC_SERVICE_NOT_SUPPORTED);
+        }
         break;
     }
+}
+
+void Dcm_SetObdHandler(Dcm_ObdFuncType Handler)
+{
+    dcm_obd_handler = Handler;
 }
 
 /* ---- API Implementation ---- */
@@ -410,6 +434,8 @@ void Dcm_Init(const Dcm_ConfigType* ConfigPtr)
 
     dcm_rx_len           = 0u;
     dcm_request_pending  = FALSE;
+    dcm_request_functional = FALSE;
+    dcm_obd_handler = NULL_PTR;
     dcm_current_session  = DCM_DEFAULT_SESSION;
     dcm_s3_timer_ms      = 0u;
 
@@ -448,8 +474,6 @@ void Dcm_MainFunction(void)
 
 void Dcm_RxIndication(PduIdType RxPduId, const PduInfoType* PduInfoPtr)
 {
-    (void)RxPduId;
-
     if ((dcm_initialized == FALSE) || (dcm_config == NULL_PTR)) {
         Det_ReportError(DET_MODULE_DCM, 0u, DCM_API_RX_INDICATION, DET_E_UNINIT);
         return;
@@ -467,6 +491,7 @@ void Dcm_RxIndication(PduIdType RxPduId, const PduInfoType* PduInfoPtr)
 
     (void)memcpy(dcm_rx_buf, PduInfoPtr->SduDataPtr, PduInfoPtr->SduLength);
     dcm_rx_len = PduInfoPtr->SduLength;
+    dcm_request_functional = (RxPduId == DCM_RX_PDU_FUNCTIONAL) ? TRUE : FALSE;
     dcm_request_pending = TRUE;
 }
 

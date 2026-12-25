@@ -64,6 +64,10 @@ typedef struct {
     uint8               DataLength;    /**< DID data length in bytes        */
 } Dcm_DidTableType;
 
+/** OBD-II handler: writes the whole response and returns 0, or returns the NRC */
+typedef uint8 (*Dcm_ObdFuncType)(const uint8* Request, PduLengthType Length,
+                                  uint8* Response, PduLengthType* ResponseLength);
+
 /** Dcm module configuration */
 typedef struct {
     const Dcm_DidTableType*  DidTable;       /**< DID table array           */
@@ -98,6 +102,9 @@ extern Std_ReturnType CanTp_Transmit(PduIdType TxPduId, const PduInfoType* PduIn
  * @param  ConfigPtr  DID table and timing config (must not be NULL)
  */
 void Dcm_Init(const Dcm_ConfigType* ConfigPtr);
+
+/** @brief  Register the handler of the OBD services 0x01..0x0A (after Dcm_Init) */
+void Dcm_SetObdHandler(Dcm_ObdFuncType Handler);
 
 /**
  * @brief  Cyclic main function — processes pending requests, manages S3 timer

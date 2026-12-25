@@ -33,6 +33,7 @@ ecus:
   cvc:
     uds_rx_pdu_name: "UDS_Phys_Req_CVC"
     uds_tx_pdu_name: "UDS_Resp_CVC"
+    uds_func_pdu_name: "UDS_Func_Request"
     dtc_events:
       CVC_DTC_PEDAL_PLAUSIBILITY: 0
       CVC_DTC_PEDAL_STUCK: 1
@@ -167,6 +168,7 @@ ecus:
   fzc:
     uds_rx_pdu_name: "UDS_Phys_Req_FZC"
     uds_tx_pdu_name: "UDS_Resp_FZC"
+    uds_func_pdu_name: "UDS_Func_Request"
     dtc_events:
       FZC_DTC_STEER_PLAUSIBILITY: 0
       FZC_DTC_STEER_RANGE: 1
@@ -332,6 +334,7 @@ ecus:
   rzc:
     uds_rx_pdu_name: "UDS_Phys_Req_RZC"
     uds_tx_pdu_name: "UDS_Resp_RZC"
+    uds_func_pdu_name: "UDS_Func_Request"
     dtc_events:
       RZC_DTC_OVERCURRENT: 0
       RZC_DTC_OVERTEMP: 1
@@ -550,6 +553,7 @@ ecus:
   tcu:
     uds_rx_pdu_name: "UDS_Phys_Req_TCU"
     uds_tx_pdu_name: "UDS_Resp_TCU"
+    uds_func_pdu_name: "UDS_Func_Request"
     dtc_events:
       TCU_DTC_AGING_CLEAR_CYCLES: 0
 

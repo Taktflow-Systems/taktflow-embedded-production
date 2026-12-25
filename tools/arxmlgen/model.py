@@ -147,6 +147,7 @@ class Ecu:
     # From sidecar (optional)
     uds_rx_pdu_name: str = ""
     uds_tx_pdu_name: str = ""
+    uds_func_pdu_name: str = ""  # set only where the ECU serves functional requests through CanTp
     dtc_events: dict[str, int] = field(default_factory=dict)
     rte_period_ms: int = 10  # Com_MainFunction_Tx call period (from *_RTE_PERIOD_MS)
     com_rx_period_ms: int = 10  # Com_MainFunction_Rx call period (from sidecar runnables)
