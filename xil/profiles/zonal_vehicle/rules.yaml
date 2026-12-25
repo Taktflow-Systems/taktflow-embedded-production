@@ -414,21 +414,31 @@ rules:
     kind: switched_on
     requirement: FSR-026
     why: >-
-      The kill relay must not be closed onto a motor that draws current nobody asked for, or more than the 25 A of
-      SM-002: a restarted Safety Controller has to look first. TSR-052 gives 20 ms to detect and 5 ms to open,
-      which 10 ms plant samples show after 30 ms.
-    switch: {signal: truth.relay_closed, eq: 1}
-    also_after: [{stimulus: node.restart, with: {node: sc}}]
+      The kill relay must not be closed onto a motor that draws current nobody asked for: a restarted Safety
+      Controller has to look first. TSR-052 gives 20 ms to detect and 5 ms to open, which 10 ms plant samples show
+      after 30 ms.
+    switch: &relay_closes {signal: truth.relay_closed, eq: 1}
+    also_after: &sc_restarts [{stimulus: node.restart, with: {node: sc}}]
     forbid:
-      any:
-        - {signal: truth.motor_current_ma, gt: 25000}
-        - all:
-            - {signal: truth.motor_current_ma, gt: 500}
-            - any:
-                - {signal: Torque_Request.Command_pct, eq: 0}
-                - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
+      all:
+        - {signal: truth.motor_current_ma, gt: 500}
+        - any:
+            - {signal: Torque_Request.Command_pct, eq: 0}
+            - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
     within_ms: 100
     hold_ms: 30
+
+  - id: relay_closed_onto_short
+    kind: switched_on
+    requirement: FSR-022
+    why: >-
+      As above for more than the 25 A of SM-002, whatever is asked for. The SC sees no current while the relay is
+      open. With torque asked for the plausibility check of TSR-041 opens it: 61 ms as for current_within_request.
+    switch: *relay_closes
+    also_after: *sc_restarts
+    forbid: {signal: truth.motor_current_ma, gt: 25000}
+    within_ms: 100
+    hold_ms: 61
 
   - id: derating_opens_relay
     kind: forbidden_while

@@ -1,0 +1,12 @@
+schema: xil.scenario/1
+name: found-sc-restart-onto-a-short
+notes: >-
+  First run on main, f7385d7183787f53. The Safety Controller cannot see a short circuit while the relay is open; it
+  closes the relay with 45 percent asked for and opens it again after 50 ms (TSR-041).
+verifies: [TSR-041]
+duration_ms: 9400
+steps:
+  - {at_ms: 6000, do: driver.pedal, with: {pct: 45}}
+  - {at_ms: 8080, do: node.kill, with: {node: sc}, for_ms: 1100}
+  - {at_ms: 8820, do: plant.overcurrent, with: {current_ma: 26000}}
+expect: []
