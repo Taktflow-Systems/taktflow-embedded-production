@@ -10,6 +10,7 @@ BUILTIN = {
     "engine": {
         "lockstep": "xil.engine.lockstep:LockstepEngine",
         "realtime": "xil.engine.realtime:RealtimeEngine",
+        "renode": "xil.engine.renode:RenodeEngine",
         "replay": "xil.engine.replay:ReplayEngine",
         "toy": "xil.testing.toy:ToyEngine",
     },

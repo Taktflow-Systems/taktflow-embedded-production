@@ -67,7 +67,7 @@ P5; the bench last. The critical path is XP-10, XP-12, XP-20, XP-32, XP-33.
 | XP-63 | Measure the distance between two worlds. | OPEN |
 | XP-64 | Run the first campaign on the bench. | BLOCKED (bench not assembled) |
 | XP-65 | Decide on an emulated target. | DONE: yes for CVC, FZC and RZC in Renode, no for the SC |
-| XP-66 | Run the real STM32 images as a world. | OPEN |
+| XP-66 | Run the real STM32 images as a world. | BUILT: three images on one bus, equal hashes, CVC self test passes; start-and-idle fails on the image (stubbed drivers); review pending |
 | XP-70 | Have everything reviewed by someone who did not write it. | OPEN |
 | XP-71 | Land the branch. | OPEN |
 
@@ -562,7 +562,7 @@ The same scenarios on boards.
 ### XP-66
 
 - **Goal**: Run the real STM32 images of CVC, FZC and RZC as a world with emulated time.
-- **Status**: OPEN
+- **Status**: BUILT, independent review pending (XP-70)
 - **Inputs**: `docs/platform/decision-emulated-target.md`; Renode 1.17.1 named by the environment variable `XIL_RENODE`; the STM32CubeG4 package (HAL sources are not in the repository)
 - **Deliverables**:
   - `xil/engine/renode/__init__.py`: `RenodeEngine` (virtual time, CAN frames in and out, no branching)

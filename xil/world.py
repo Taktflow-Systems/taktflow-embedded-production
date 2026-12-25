@@ -146,7 +146,8 @@ class World:
 
     def _check_clock(self) -> None:
         if "clock.virtual" in self.engine.capabilities:
-            bad = [node.name for node in self.manifest.nodes if node.binding not in VIRTUAL_BINDINGS]
+            allowed = getattr(self.engine, "virtual_bindings", VIRTUAL_BINDINGS)  # an emulator that takes time grants
+            bad = [node.name for node in self.manifest.nodes if node.binding not in allowed]
             if bad:
                 raise ManifestError(f"nodes {bad} are emulated or real: they need an engine on wall-clock time")
 

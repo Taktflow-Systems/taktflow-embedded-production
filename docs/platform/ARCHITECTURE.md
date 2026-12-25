@@ -62,8 +62,9 @@ platform they do not yet work together:
 6. **Core without domain.** `xil/` knows frames, nodes, plants and judges. DBC, ECUs, vehicle states and safety goals
    live in the profile `xil/profiles/zonal_vehicle/`. Another system is another profile.
 7. **Everything is replaceable by name** through `xil/registry.py`: engine, plant, profile.
-8. **Simulated time only where every node is a model or software.** One emulated or real node puts the world on
-   wall-clock time, and jitter is then part of the evidence. `World` refuses the wrong combination.
+8. **Simulated time only where the engine controls the time of every node.** Models and software, and emulated nodes
+   whose emulator takes time grants. One real node puts the world on wall-clock time, and jitter is then part of the
+   evidence. `World` refuses the wrong combination.
 
 ## 4. Structure
 
@@ -129,6 +130,9 @@ a whole world is forked at any instant, so many futures are tried from one inter
 Bus faults that need a device in the line are declared only when such a device is configured. This engine carries the
 bench and the mixed bench, and the same engine on a virtual bus tests it without hardware.
 
+**renode** (an emulator that takes time grants). The real STM32 images of CVC, FZC and RZC in simulated time, slower
+than real time, without faults and branching. The other ECUs are frames of a recorded `sil` run and do not react.
+
 **replay**. A recorded run as an engine: new judges and new views can be applied to old data.
 
 A further engine attaches by name through the registry. Running one scenario on two engines and comparing the results
@@ -142,6 +146,7 @@ Every node has a binding: `model`, `software`, `emulated` or `real`. The world m
 |---|---|---|---|---|---|
 | `sil` | software | software | software | vehicle | simulated |
 | `sil-godot` | software | software | software | godot | simulated |
+| `target-image` | emulated, the real images | recorded frames | recorded frames | vehicle, relay stated closed | simulated |
 | `sil-realtime` | software on a virtual bus | software | software | vehicle | wall clock |
 | `bench-mixed` | any subset real | software or real | software | vehicle or godot | wall clock |
 | `bench` | real | real | software | vehicle, or none with real actuators | wall clock |
