@@ -105,6 +105,12 @@ typedef struct {
 #define COM_COMM_STATUS_OK      0u
 #define COM_COMM_STATUS_TIMEOUT 1u
 
+/** Value an RX signal takes when its PDU fails E2E for good; signals without an entry take 0 */
+typedef struct {
+    uint16 RteSignalId;
+    uint32 Value;
+} Com_RxSafeValueType;
+
 /** Com module configuration */
 typedef struct {
     const Com_SignalConfigType*  signalConfig;    /**< Legacy combined table (deprecated) */
@@ -118,10 +124,13 @@ typedef struct {
     const Com_RxPduConfigType*   rxPduConfig;
     uint8                        rxPduCount;
     uint8                        mainFunctionPeriodMs;  /**< How often Com_MainFunction_Tx is called (ms). 0=use default 10ms. */
+    const Com_RxSafeValueType*   rxSafeValues;    /**< NULL = all zero */
+    uint8                        rxSafeValueCount;
 } Com_ConfigType;
 
 /* ---- External dependencies ---- */
 extern Std_ReturnType PduR_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr);
+extern Std_ReturnType PduR_CancelTransmit(PduIdType TxPduId);
 
 /* ---- API Functions ---- */
 

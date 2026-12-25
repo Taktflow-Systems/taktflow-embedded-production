@@ -70,6 +70,12 @@ void CanIf_Init(const CanIf_ConfigType* ConfigPtr);
 Std_ReturnType CanIf_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr);
 
 /**
+ * @brief Take back a frame of this PDU that still waits in the CAN driver
+ * @return E_OK if one was removed, E_NOT_OK if none waited
+ */
+Std_ReturnType CanIf_CancelTransmit(PduIdType TxPduId);
+
+/**
  * @brief RX indication from CAN driver
  *
  * Called by Can_MainFunction_Read when a message is received.

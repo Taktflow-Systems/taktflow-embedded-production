@@ -1,0 +1,11 @@
+schema: xil.scenario/1
+name: found-heartbeat-lost-after-sc-restart
+notes: >-
+  Campaign 001, c02da7ad2be8af69. A restarted Safety Controller closed the relay and then ignored a lost heartbeat
+  for the rest of its start-up grace (drive-chain.md R28).
+verifies: [SG-008, TSR-027]
+duration_ms: 11000
+steps:
+  - {at_ms: 7000, do: node.restart, with: {node: sc, off_ms: 200}}
+  - {at_ms: 9000, do: node.kill, with: {node: rzc}}
+expect: []

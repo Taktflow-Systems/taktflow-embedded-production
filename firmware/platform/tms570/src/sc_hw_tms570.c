@@ -27,6 +27,7 @@
 
 #include "sc_types.h"
 #include "Sc_Hw_Cfg.h"
+#include "sc_reset.h"
 
 /* HALCoGen CAN API — declared extern to avoid HL_can.h include
  * (HL_sys_common.h triggers -Werror with tiarmclang legacy TI macro warnings).
@@ -871,6 +872,23 @@ boolean esm_is_flag_set(uint8 group, uint8 channel)
  * @return TRUE (stub — real STC implementation deferred)
  * @note   TODO:HARDWARE — implement STC self-test
  */
+#define SC_SYSESR_ADDR    0xFFFFFFE4u   /* system exception status register */
+#define SC_SYSESR_ALL     0x0000FFFFu   /* write 1 to clear */
+
+/* SYSESR as read by sc_startup.S before the HALCoGen startup cleared it */
+extern volatile uint32 sc_reset_sysesr;
+
+boolean hw_reset_is_power_on(void)
+{
+    volatile uint32* sysesr = (volatile uint32*)SC_SYSESR_ADDR;
+    uint32 cause = sc_reset_sysesr;
+
+    /* Used once: a start that skips the reset vector finds no cause and stays open */
+    sc_reset_sysesr = 0u;
+    *sysesr = SC_SYSESR_ALL;
+    return SC_Reset_IsPowerOn(cause);
+}
+
 boolean hw_lockstep_bist(void)
 {
     /* TODO:HARDWARE — STC (Self-Test Controller) runs lockstep

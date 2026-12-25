@@ -1,0 +1,28 @@
+schema: xil.scenario/1
+name: legacy-hil-004-steering-tracking
+seed: 1
+duration_ms: 9000
+steps:
+- at_ms: 6000
+  do: bus.inject
+  with:
+    id: 258
+    data: 002d000000000000
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: Steering_Status
+  after_ms: 8000
+  within_ms: 1000
+verifies:
+- TSR-010
+- SSR-FZC-002
+notes: 'Imported from test/hil/scenarios/hil_004_steering_tracking.yaml, old id HIL-004.
+
+  Lost: the effect of the injected Steer_Command: it has no valid end-to-end protection
+  and the CVC sends its own command.
+
+  Lost: the steering angle follows the command, and virtual sensor frame 0x600 (description
+  only).'

@@ -43,6 +43,23 @@ typedef uint8           Std_ReturnType;
 /* Torque_Request.Direction — generated value from Cvc_Cfg.h.
  * 1=Forward while torque is requested, 0=Neutral (motor-spin fix) */
 #define CVC_SIG_TORQUE_REQUEST_DIRECTION   167u
+#define CVC_SIG_MOTOR_CUTOFF       28u
+#define CVC_SIG_OBSTACLE_ZONE      95u
+#define CVC_LIDAR_ZONE_BRAKING     2u
+#define CVC_COM_RX_LIDAR_DISTANCE 10u
+
+typedef enum {
+    COM_SIGNAL_QUALITY_FRESH     = 0u,
+    COM_SIGNAL_QUALITY_E2E_FAIL  = 1u,
+    COM_SIGNAL_QUALITY_TIMED_OUT = 2u
+} Com_SignalQualityType;
+
+static Com_SignalQualityType mock_lidar_quality;
+
+Com_SignalQualityType Com_GetRxPduQuality(uint16 RxPduId)
+{
+    return (RxPduId == CVC_COM_RX_LIDAR_DISTANCE) ? mock_lidar_quality : COM_SIGNAL_QUALITY_FRESH;
+}
 
 /* Com Signal IDs used by Swc_Pedal.c (mirrors Cvc_Cfg.h) */
 #define CVC_COM_SIG_TORQUE_REQUEST_COMMAND_PCT    21u
@@ -222,6 +239,7 @@ void setUp(void)
     mock_rte_write_count   = 0u;
     mock_rte_last_write_id = 0u;
     mock_vehicle_state     = CVC_STATE_RUN;
+    mock_lidar_quality     = COM_SIGNAL_QUALITY_FRESH;
     for (i = 0u; i < MOCK_RTE_MAX_SIGNALS; i++) {
         mock_rte_signals[i] = 0u;
     }
@@ -324,6 +342,70 @@ void test_Both_sensors_max_position_1000(void)
 }
 
 /* ==================================================================
+ * SG-007: No drive torque towards an obstacle
+ * ================================================================== */
+
+/** @verifies TSR-019, SSR-FZC-012 — warning keeps the torque; braking, emergency and lidar fault take it at once */
+void test_Obstacle_zone_takes_the_torque(void)
+{
+    uint32 zone;
+
+    for (zone = 0u; zone <= 4u; zone++) {
+        mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
+        run_cycles(8192u, 8192u, 250u);
+        TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+
+        mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = zone;
+        run_cycles(8192u, 8192u, 1u);
+        if (zone >= 2u) {
+            TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+            TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST_DIRECTION]);
+        } else {
+            TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+        }
+    }
+}
+
+/** @verifies SWR-CVC-016 — a cutoff request of the FZC (0x211) is zero torque for the RZC */
+void test_Cutoff_request_takes_the_torque(void)
+{
+    run_cycles(8192u, 8192u, 250u);
+    mock_rte_signals[CVC_SIG_MOTOR_CUTOFF] = 1u;
+    run_cycles(8192u, 8192u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+}
+
+/** @verifies SWR-CVC-015, TSR-019 — a lost or corrupted 0x220 (zone cleared by Com) does not give the torque back */
+void test_Obstacle_zone_survives_a_lost_message(void)
+{
+    uint8 quality;
+
+    for (quality = COM_SIGNAL_QUALITY_E2E_FAIL; quality <= COM_SIGNAL_QUALITY_TIMED_OUT; quality++) {
+        mock_lidar_quality = COM_SIGNAL_QUALITY_FRESH;
+        mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 2u;
+        run_cycles(8192u, 8192u, 5u);
+        mock_lidar_quality = (Com_SignalQualityType)quality;
+        mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
+        run_cycles(8192u, 8192u, 200u);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    }
+    mock_lidar_quality = COM_SIGNAL_QUALITY_FRESH;
+    run_cycles(8192u, 8192u, 200u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+}
+
+/** @verifies SG-007 — with the pedal held the torque returns over the ramp, not in one step */
+void test_Torque_ramps_after_obstacle(void)
+{
+    run_cycles(8192u, 8192u, 250u);
+    mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 2u;
+    run_cycles(8192u, 8192u, 10u);
+    mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
+    run_cycles(8192u, 8192u, 4u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] <= 2u);
+}
+
+/* ==================================================================
  * SWR-CVC-003: Plausibility Check
  * ================================================================== */
 
@@ -374,7 +456,7 @@ void test_Plausibility_pass_resets_debounce(void)
 void test_Plausibility_s1_zero_s2_max(void)
 {
     /* Delta = 16383 >> 819 threshold */
-    run_cycles(0u, 16383u, 3u);
+    run_cycles(1u, 16382u, 3u);
 
     uint32 fault = mock_rte_signals[CVC_SIG_PEDAL_FAULT];
     TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_PLAUSIBILITY, fault);
@@ -394,30 +476,113 @@ void test_Plausibility_reports_DTC(void)
  * SWR-CVC-004: Stuck Detection
  * ================================================================== */
 
-/** @verifies SWR-CVC-004 — Stuck detection: same value for 100 consecutive cycles */
+/** @verifies SWR-CVC-004 — one sensor frozen while the other moves: fault after 100 samples */
 void test_Stuck_detection_100_cycles(void)
 {
-    /* Same value (delta < 10) for 100 cycles */
-    run_cycles(5000u, 5000u, 99u);
-
-    uint32 fault99 = mock_rte_signals[CVC_SIG_PEDAL_FAULT];
-    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_NO_FAULT, fault99);
-
-    /* Cycle 100: stuck fault triggers */
     run_cycles(5000u, 5000u, 1u);
+    run_cycles(5000u, 5100u, 99u);
+    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_NO_FAULT, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
 
-    uint32 fault100 = mock_rte_signals[CVC_SIG_PEDAL_FAULT];
-    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_STUCK, fault100);
+    run_cycles(5000u, 5100u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_STUCK, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+}
+
+/** @verifies SWR-CVC-004 — the second sensor is monitored too */
+void test_Stuck_detection_second_sensor(void)
+{
+    run_cycles(5000u, 5000u, 1u);
+    run_cycles(5100u, 5000u, 100u);
+    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_STUCK, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+}
+
+/** @verifies SWR-CVC-004 — a pedal at rest is not stuck */
+void test_Pedal_at_rest_is_not_stuck(void)
+{
+    uint16 i;
+    for (i = 0u; i < 500u; i++) {
+        run_cycles(410u, 410u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_NO_FAULT, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+    }
+}
+
+/** @verifies SWR-CVC-006, SSR-CVC-006 — zero torque as long as the sensor stays stuck, then the latch time */
+void test_Stuck_stays_while_sensor_is_stuck(void)
+{
+    uint16 i;
+    mock_rte_signals[CVC_SIG_VEHICLE_STATE] = CVC_STATE_RUN;
+    run_cycles(8000u, 8000u, 1u);
+    run_cycles(8000u, 7300u, 100u);
+    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_STUCK, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    for (i = 0u; i < 300u; i++) {
+        /* the good sensor moves on and comes back to where the window started */
+        run_cycles(8000u, (i < 150u) ? 7300u : 8000u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_STUCK, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    }
+    run_cycles(8100u, 8100u, 49u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    run_cycles(8100u, 8100u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_NO_FAULT, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+}
+
+/** @verifies SWR-CVC-004 — a nudge at the noise band is no stuck sensor */
+void test_Stuck_not_on_a_nudge(void)
+{
+    run_cycles(8000u, 8000u, 1u);
+    for (uint16 i = 0u; i < 300u; i++) {
+        run_cycles(8010u, 8011u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_NO_FAULT, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+    }
+}
+
+/** @verifies SWR-CVC-004 — the other sensor has to move more than five noise bands */
+void test_Stuck_needs_clear_movement_of_other(void)
+{
+    run_cycles(8000u, 8000u, 1u);
+    for (uint16 i = 0u; i < 300u; i++) {
+        run_cycles(8000u, 8050u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_NO_FAULT, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+    }
+    run_cycles(8000u, 8051u, 100u);
+    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_STUCK, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
 }
 
 /** @verifies SWR-CVC-004 — DTC reported on stuck fault */
 void test_Stuck_reports_DTC(void)
 {
-    run_cycles(5000u, 5000u, 101u);
+    run_cycles(5000u, 5000u, 1u);
+    run_cycles(5000u, 5100u, 100u);
 
     TEST_ASSERT_EQUAL_UINT8(1u, mock_dem_event_reported[CVC_DTC_PEDAL_STUCK]);
     TEST_ASSERT_EQUAL_UINT8(DEM_EVENT_STATUS_FAILED,
                             mock_dem_event_status[CVC_DTC_PEDAL_STUCK]);
+}
+
+/** @verifies SSR-CVC-005 — 0x0000 held for 3 cycles is a fault of that sensor, not 2 */
+void test_Rail_low_sensor1_after_3_cycles(void)
+{
+    run_cycles(0u, 410u, 2u);
+    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_NO_FAULT, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+    run_cycles(0u, 410u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_SENSOR1_FAIL, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+}
+
+/** @verifies SSR-CVC-005 — 0x3FFF held for 3 cycles is a fault of that sensor */
+void test_Rail_high_sensor2_after_3_cycles(void)
+{
+    run_cycles(16000u, 16383u, 3u);
+    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_SENSOR2_FAIL, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+}
+
+/** @verifies SSR-CVC-005 — an interrupted rail reading restarts the count */
+void test_Rail_count_restarts(void)
+{
+    run_cycles(0u, 410u, 2u);
+    run_cycles(1u, 410u, 1u);
+    run_cycles(0u, 410u, 2u);
+    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_NO_FAULT, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
 }
 
 /* ==================================================================
@@ -582,7 +747,7 @@ void test_Ramp_limit_caps_torque_increase(void)
 void test_Mode_limit_run_max_1000(void)
 {
     mock_vehicle_state = CVC_STATE_RUN;
-    run_cycles(16383u, 16383u, 250u);
+    run_cycles(15973u, 15973u, 250u);
 
     uint32 torque = mock_rte_signals[CVC_SIG_TORQUE_REQUEST];
     /* RTE slot is the scaled 0..100 percentage: 1000 internal -> 100 */
@@ -595,7 +760,7 @@ void test_Mode_limit_run_max_1000(void)
 void test_Mode_limit_degraded_max_750(void)
 {
     mock_vehicle_state = CVC_STATE_DEGRADED;
-    run_cycles(16383u, 16383u, 250u);
+    run_cycles(15973u, 15973u, 250u);
 
     uint32 torque = mock_rte_signals[CVC_SIG_TORQUE_REQUEST];
     /* RTE slot is the scaled 0..100 percentage: 750 internal -> 75 */
@@ -608,7 +773,7 @@ void test_Mode_limit_degraded_max_750(void)
 void test_Mode_limit_limp_max_300(void)
 {
     mock_vehicle_state = CVC_STATE_LIMP;
-    run_cycles(16383u, 16383u, 250u);
+    run_cycles(15973u, 15973u, 250u);
 
     uint32 torque = mock_rte_signals[CVC_SIG_TORQUE_REQUEST];
     /* RTE slot is the scaled 0..100 percentage: 300 internal -> 30 */
@@ -794,7 +959,7 @@ void test_Plausibility_boundary_exact_threshold(void)
 void test_Plausibility_boundary_one_below_threshold(void)
 {
     /* delta = 818 — just under threshold, should NOT fault */
-    run_cycles(0u, 818u, 10u);
+    run_cycles(1u, 819u, 10u);
 
     uint32 fault = mock_rte_signals[CVC_SIG_PEDAL_FAULT];
     TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_NO_FAULT, fault);
@@ -827,11 +992,11 @@ void test_Fault_injection_sensor1_adc_0xFFFF(void)
  *  Fault injection: ADC returns stuck-at 0x0000 */
 void test_Fault_injection_both_sensors_adc_0x0000(void)
 {
-    /* Both at 0x0000 — stuck detection should fire after 100 cycles */
-    run_cycles(0u, 0u, 101u);
+    /* Both at 0x0000: rail fault after 3 cycles (SSR-CVC-005), sensor 1 named first */
+    run_cycles(0u, 0u, 3u);
 
     uint32 fault = mock_rte_signals[CVC_SIG_PEDAL_FAULT];
-    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_STUCK, fault);
+    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_SENSOR1_FAIL, fault);
 }
 
 /** @verifies SWR-CVC-005
@@ -898,13 +1063,13 @@ void test_Ramp_immediate_decrease_allowed(void)
 {
     /* Build up torque */
     mock_vehicle_state = CVC_STATE_RUN;
-    run_cycles(16383u, 16383u, 250u);
+    run_cycles(15973u, 15973u, 250u);
 
     uint32 torque_high = mock_rte_signals[CVC_SIG_TORQUE_REQUEST];
     TEST_ASSERT_TRUE(torque_high >= 95u);   /* scaled 0..100 percentage */
 
     /* Suddenly release pedal to 0 — torque should drop immediately */
-    run_cycles(0u, 0u, 1u);
+    run_cycles(410u, 410u, 1u);
 
     uint32 torque_low = mock_rte_signals[CVC_SIG_TORQUE_REQUEST];
     TEST_ASSERT_EQUAL_UINT32(0u, torque_low);
@@ -965,6 +1130,10 @@ int main(void)
     RUN_TEST(test_Normal_read_position_average);
     RUN_TEST(test_Both_sensors_zero_position_zero);
     RUN_TEST(test_Both_sensors_max_position_1000);
+    RUN_TEST(test_Obstacle_zone_takes_the_torque);
+    RUN_TEST(test_Cutoff_request_takes_the_torque);
+    RUN_TEST(test_Torque_ramps_after_obstacle);
+    RUN_TEST(test_Obstacle_zone_survives_a_lost_message);
     RUN_TEST(test_RTE_write_pedal_position_each_cycle);
     RUN_TEST(test_RTE_write_pedal_fault_each_cycle);
 
@@ -981,7 +1150,15 @@ int main(void)
 
     /* SWR-CVC-004: Stuck detection */
     RUN_TEST(test_Stuck_detection_100_cycles);
+    RUN_TEST(test_Stuck_detection_second_sensor);
+    RUN_TEST(test_Pedal_at_rest_is_not_stuck);
+    RUN_TEST(test_Rail_low_sensor1_after_3_cycles);
+    RUN_TEST(test_Rail_high_sensor2_after_3_cycles);
+    RUN_TEST(test_Rail_count_restarts);
     RUN_TEST(test_Stuck_reports_DTC);
+    RUN_TEST(test_Stuck_stays_while_sensor_is_stuck);
+    RUN_TEST(test_Stuck_not_on_a_nudge);
+    RUN_TEST(test_Stuck_needs_clear_movement_of_other);
 
     /* SWR-CVC-005: Sensor SPI failure */
     RUN_TEST(test_Sensor1_spi_failure);

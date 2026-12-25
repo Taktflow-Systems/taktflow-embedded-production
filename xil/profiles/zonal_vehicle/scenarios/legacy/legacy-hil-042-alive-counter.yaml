@@ -1,0 +1,20 @@
+schema: xil.scenario/1
+name: legacy-hil-042-alive-counter
+seed: 1
+duration_ms: 8000
+steps: []
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: Vehicle_State
+  after_ms: 7000
+  within_ms: 1000
+verifies:
+- TSR-024
+- SSR-FZC-015
+notes: 'Imported from test/hil/scenarios/hil_042_alive_counter.yaml, old id HIL-042.
+
+  Lost: check 1 (e2e): checksum and alive counter of Vehicle_State; only the standing
+  end-to-end rule judges them.'

@@ -1,0 +1,11 @@
+schema: xil.scenario/1
+name: found-obstacle-with-open-relay
+notes: >-
+  Campaign 001, 6f961aded70dd391. The relay opens for the creep current in the same moment; without it the brake
+  servo has no supply (TSR-029, brake_with_open_relay).
+verifies: [SG-007]
+duration_ms: 6400
+steps:
+  - {at_ms: 6000, do: plant.creep_current, with: {current_ma: 1200}}
+  - {at_ms: 6000, do: env.obstacle, with: {distance_m: 0.02}}
+expect: []

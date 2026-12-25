@@ -60,18 +60,16 @@ verdicts:
   - type: vehicle_state
     expected: SAFE_STOP
     within_ms: 500
-    phase: "after_estop"
     description: "Vehicle must be in SAFE_STOP after E-Stop (pre-condition)"
 
   - type: vehicle_state
     expected: RUN
     within_ms: 15000
-    phase: "after_reset"
     description: "Vehicle must return to RUN within 10 seconds after reset"
 
   - type: can_message
     can_id: 0x001
-    field: estop_active
+    field: EStop_Broadcast_Active
     expected: 0
     description: "EStop_Active must be 0 after reset"
 

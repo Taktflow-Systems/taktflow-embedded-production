@@ -23,6 +23,7 @@
  * @standard AUTOSAR, ISO 26262 Part 6
  * @copyright Taktflow Systems 2026
  */
+#include "Main_Tick.h"
 #include "Std_Types.h"
 #include "Fzc_Cfg.h"
 
@@ -42,6 +43,8 @@
 #include "CanTp.h"
 #include "Dcm.h"
 #include "Rte.h"
+#include "Pwm.h"
+#include "Dio.h"
 #include "IoHwAb.h"
 #include "Spi.h"
 #include "Uart.h"
@@ -159,13 +162,25 @@ static const Adc_ConfigType adc_config = {
     .resolution = 12u,
 };
 
+/** PWM driver configuration */
+static const Pwm_ChannelConfigType pwm_channels[] = {
+    { .frequency = 50u, .defaultDuty = 0u, .polarity = PWM_HIGH, .idleState = PWM_LOW },  /* Ch 0: not used */
+    { .frequency = 50u, .defaultDuty = 0u, .polarity = PWM_HIGH, .idleState = PWM_LOW },  /* Ch 1: steering servo */
+    { .frequency = 50u, .defaultDuty = 0u, .polarity = PWM_HIGH, .idleState = PWM_LOW },  /* Ch 2: brake servo */
+};
+
+static const Pwm_ConfigType pwm_config = {
+    .numChannels = 3u,
+    .channels    = pwm_channels,
+};
+
 /** IoHwAb channel mapping for FZC */
 static const IoHwAb_ConfigType iohwab_config = {
     .SteeringSpiChannel   = 0u,   /* SPI1 for AS5048A angle sensor */
     .SteeringCsChannel    = 0u,   /* CS pin for AS5048A            */
     .SteeringSpiSequence  = 0u,
-    .SteeringServoPwmCh   = 0u,   /* TIM2_CH1 (PA0) steering servo */
-    .BrakeServoPwmCh      = 1u,   /* TIM2_CH2 (PA1) brake servo    */
+    .SteeringServoPwmCh   = 1u,   /* TIM2_CH1 (PA0) steering servo */
+    .BrakeServoPwmCh      = 2u,   /* TIM2_CH2 (PA1) brake servo    */
     .BrakePositionAdcGroup = 3u,  /* ADC group 3: brake potentiometer feedback */
     .EStopDioChannel      = 2u,
     .BuzzerDioChannel     = 8u,   /* PB8 buzzer output             */
@@ -215,18 +230,20 @@ static const Swc_Lidar_ConfigType lidar_config = {
 
 /** WdgM supervised entity configuration */
 static const WdgM_SupervisedEntityConfigType wdgm_se_config[] = {
-    { 0u, 1u, 1u, 3u },   /* SE 0: Swc_Steering    — ASIL D, 3 failures tolerated */
-    { 1u, 1u, 1u, 3u },   /* SE 1: Swc_Brake       — ASIL D */
-    { 2u, 1u, 1u, 3u },   /* SE 2: Swc_Lidar       — ASIL C */
-    { 3u, 1u, 1u, 3u },   /* SE 3: Swc_Heartbeat   — ASIL C */
-    { 4u, 1u, 1u, 3u },   /* SE 4: Swc_FzcSafety   — ASIL D */
-    { 5u, 1u, 1u, 5u },   /* SE 5: Swc_Buzzer      — QM/ASIL B, more tolerant */
+    /* id, min, max checkpoints per 100 ms cycle (100 ms / runnable period), failed cycles tolerated */
+    { 0u, 9u, 11u, 3u },   /* SE 0: Swc_Steering, 10 ms */
+    { 1u, 9u, 11u, 3u },   /* SE 1: Swc_Brake, 10 ms */
+    { 2u, 9u, 11u, 3u },   /* SE 2: Swc_Lidar, 10 ms */
+    { 3u, 1u, 3u, 3u },   /* SE 3: Swc_Heartbeat, 50 ms */
+    { 4u, 9u, 11u, 3u },   /* SE 4: Swc_FzcSafety, 10 ms */
+    { 5u, 9u, 11u, 5u },   /* SE 5: Swc_Buzzer, 10 ms */
 };
 
 static const WdgM_ConfigType wdgm_config = {
     .seConfig      = wdgm_se_config,
     .seCount       = (uint8)(sizeof(wdgm_se_config) / sizeof(wdgm_se_config[0])),
     .wdtDioChannel = 0u,   /* PB0 — TPS3823 WDI (also driven by Swc_FzcSafety) */
+    .expiredDemEventId = (uint8)FZC_DTC_WATCHDOG_FAIL,
 };
 
 /* ==================================================================
@@ -508,6 +525,8 @@ int main(void)
     Dcm_Init(&fzc_dcm_config);
     Spi_Init(&spi_config);
     Adc_Init(&adc_config);
+    Pwm_Init(&pwm_config);   /* without these two the drivers refuse every output write */
+    Dio_Init();
     IoHwAb_Init(&iohwab_config);
     Uart_Init(&uart_config);   /* UART for TFMini-S lidar */
     Rte_Init(&fzc_rte_config);
@@ -599,16 +618,16 @@ int main(void)
 
         /* 1ms task: RTE scheduler (dispatches runnables internally)
          * Main_Hw_GetTick() returns microseconds; 1ms = 1000us */
-        if ((tick_us - last_1ms_us) >= 1000u)
+        while ((tick_us - last_1ms_us) >= 1000u)
         {
-            last_1ms_us = tick_us;
+            last_1ms_us = Main_TickAdvance(last_1ms_us, tick_us, 1000u);
             Rte_MainFunction();
         }
 
         /* 10ms tasks: CanTp, Dcm, BswM, UART timeout monitoring */
         if ((tick_us - last_10ms_us) >= 10000u)
         {
-            last_10ms_us = tick_us;
+            last_10ms_us = Main_TickAdvance(last_10ms_us, tick_us, 10000u);
             CanTp_MainFunction();
             Dcm_MainFunction();
             BswM_MainFunction();
@@ -619,7 +638,7 @@ int main(void)
         /* 100ms tasks: WdgM, Dem (DTC broadcast) */
         if ((tick_us - last_100ms_us) >= 100000u)
         {
-            last_100ms_us = tick_us;
+            last_100ms_us = Main_TickSupervision(last_100ms_us, tick_us, 100000u);
             WdgM_MainFunction();
             Dem_MainFunction();
         }
@@ -627,7 +646,7 @@ int main(void)
         /* 5s debug task: platform-specific status print (UART on STM32, no-op on POSIX) */
         if ((tick_us - last_5s_us) >= 5000000u)
         {
-            last_5s_us = tick_us;
+            last_5s_us = Main_TickAdvance(last_5s_us, tick_us, 5000000u);
             Main_Hw_DebugPrintStatus(tick_us);
         }
     }

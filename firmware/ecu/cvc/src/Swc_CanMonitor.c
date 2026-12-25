@@ -21,12 +21,28 @@
  */
 
 #include "Swc_CanMonitor.h"
+#include "Cvc_Cfg.h"
+#include "Cvc_App.h"
+#include "Com.h"
+#include "Can.h"
+#include "Swc_VehicleState.h"
+
+/* Peers send nothing for the first 500 ms: silence counts after a first frame or this time */
+#define CANMON_ARM_TIMEOUT_MS  2000u
+#define CANMON_PERIOD_MS         10u
+/* Values returned by Can_GetControllerErrorState */
+#define CAN_ERRORSTATE_ACTIVE     0u
+#define CAN_ERRORSTATE_WARNING    1u
+#define CAN_ERRORSTATE_BUSOFF     2u
 
 /* ==================================================================
  * Module State (all static file-scope — ASIL D: no dynamic memory)
  * ================================================================== */
 
 static uint8   CanMon_Initialized;
+static uint32  CanMon_TimeMs;
+static uint32  CanMon_RxCount;
+static boolean CanMon_Armed;
 static uint8   CanMon_Status;
 
 /* Silence detection */
@@ -54,12 +70,61 @@ void Swc_CanMonitor_Init(void)
     CanMon_ErrorWarnActive     = FALSE;
     CanMon_RecoveryAttempts    = 0u;
     CanMon_RecoveryWindowStartMs = 0u;
+    CanMon_TimeMs              = 0u;
+    CanMon_RxCount             = 0u;
+    CanMon_Armed               = FALSE;
     CanMon_Initialized         = TRUE;
 }
 
 /* ==================================================================
  * API: Swc_CanMonitor_Check
  * ================================================================== */
+
+/* 10 ms runnable: feeds the check from the controller and Com reception status (SWR-CVC-024) */
+void Swc_CanMonitor_MainFunction(void)
+{
+    uint8 errState = CAN_ERRORSTATE_ACTIVE;
+    boolean received;
+
+    if (CanMon_Initialized != TRUE)
+    {
+        return;
+    }
+
+    CanMon_TimeMs += CANMON_PERIOD_MS;
+    (void)Can_GetControllerErrorState(0u, &errState);
+
+    received = ((Com_GetRxPduQuality(CVC_COM_RX_LIDAR_DISTANCE) == COM_SIGNAL_QUALITY_FRESH) ||
+                (Com_GetRxPduQuality(CVC_COM_RX_MOTOR_CURRENT) == COM_SIGNAL_QUALITY_FRESH) ||
+                (Com_GetRxPduQuality(CVC_COM_RX_FZC_HEARTBEAT) == COM_SIGNAL_QUALITY_FRESH) ||
+                (Com_GetRxPduQuality(CVC_COM_RX_RZC_HEARTBEAT) == COM_SIGNAL_QUALITY_FRESH))
+                   ? TRUE : FALSE;
+    if (received == TRUE)
+    {
+        CanMon_Armed = TRUE;
+    }
+    else if (CanMon_TimeMs >= CANMON_ARM_TIMEOUT_MS)
+    {
+        CanMon_Armed = TRUE;
+    }
+    else
+    {
+        /* still starting up */
+    }
+    if ((received == TRUE) || (CanMon_Armed == FALSE))
+    {
+        CanMon_RxCount++;
+    }
+
+    if (Swc_CanMonitor_Check((errState == CAN_ERRORSTATE_BUSOFF) ? TRUE : FALSE,
+                             CanMon_RxCount,
+                             (errState == CAN_ERRORSTATE_WARNING) ? TRUE : FALSE,
+                             CanMon_TimeMs) == CANMON_STATUS_SAFE_STOP)
+    {
+        Swc_VehicleState_OnEvent(CVC_EVT_CAN_TIMEOUT_DUAL);
+    }
+}
+
 
 /**
  * @safety_req SWR-CVC-024

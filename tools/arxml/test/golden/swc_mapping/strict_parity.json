@@ -9,11 +9,11 @@
   },
   "summary": {
     "swcs": 48,
-    "ports": 848,
-    "interfaces": 182,
+    "ports": 853,
+    "interfaces": 183,
     "runnables": 71,
     "events": 71,
-    "mapped_signal_identities": 374,
+    "mapped_signal_identities": 376,
     "unmapped_signals": 185,
     "unmapped_runnables": 69,
     "differences": 0
@@ -33,8 +33,8 @@
     {
       "ecu": "CVC",
       "swcs": 12,
-      "port_bindings": 379,
-      "mapped_provided_signals": 58,
+      "port_bindings": 381,
+      "mapped_provided_signals": 59,
       "mapped_required_signals": 98,
       "unmapped_provided_signals": 0,
       "unmapped_required_signals": 0,
@@ -44,9 +44,9 @@
     {
       "ecu": "FZC",
       "swcs": 12,
-      "port_bindings": 237,
+      "port_bindings": 240,
       "mapped_provided_signals": 42,
-      "mapped_required_signals": 41,
+      "mapped_required_signals": 42,
       "unmapped_provided_signals": 0,
       "unmapped_required_signals": 0,
       "mapped_runnables": 21,

@@ -80,11 +80,13 @@ void IoHwAb_Init(const IoHwAb_ConfigType* ConfigPtr)
 
     /* Initialize injection buffers to safe neutral defaults.
      * Steering uses 14-bit SPI format: 8191 = center = 0°.
-     * All other sensors: 0 = safe (no current, no temp, no brake). */
+     * Pedals: released. All other sensors: 0 = safe (no current, no temp, no brake). */
     for (i = 0u; i < IOHWAB_SENSOR_COUNT; i++) {
         iohwab_sensor_values[i] = 0u;
     }
     iohwab_sensor_values[IOHWAB_SENSOR_STEERING] = 8191u;  /* 14-bit center = 0° */
+    iohwab_sensor_values[IOHWAB_SENSOR_PEDAL_0]  = IOHWAB_PEDAL_REST_RAW;
+    iohwab_sensor_values[IOHWAB_SENSOR_PEDAL_1]  = IOHWAB_PEDAL_REST_RAW;
     for (i = 0u; i < IOHWAB_PIN_COUNT; i++) {
         iohwab_pin_states[i] = STD_LOW;
     }
@@ -150,6 +152,32 @@ Std_ReturnType IoHwAb_ReadMotorCurrent(uint16* Current_mA)
 
     /* POSIX: return injected value directly (already in mA) */
     *Current_mA = iohwab_sensor_values[IOHWAB_SENSOR_MOTOR_CURRENT];
+    return E_OK;
+}
+
+/* The injected value is already in mA: no offset to apply */
+void IoHwAb_SetMotorCurrentZero(uint16 Counts)
+{
+    (void)Counts;
+}
+
+Std_ReturnType IoHwAb_ReadMotorCurrentRaw(uint16* Counts)
+{
+    uint32 counts;
+
+    if ((iohwab_initialized == FALSE) || (iohwab_config == NULL_PTR)) {
+        Det_ReportError(DET_MODULE_IOHWAB, 0u, IOHWAB_API_READ_SENSOR, DET_E_UNINIT);
+        return E_NOT_OK;
+    }
+
+    if (Counts == NULL_PTR) {
+        Det_ReportError(DET_MODULE_IOHWAB, 0u, IOHWAB_API_READ_SENSOR, DET_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+
+    /* ACS723 as the board wires it: mid-rail at 0 A, 100 mV/A, 3300 mV over 4096 counts */
+    counts = 2048u + (((uint32)iohwab_sensor_values[IOHWAB_SENSOR_MOTOR_CURRENT] * 4096u) / 33000u);
+    *Counts = (counts > 4095u) ? 4095u : (uint16)counts;
     return E_OK;
 }
 

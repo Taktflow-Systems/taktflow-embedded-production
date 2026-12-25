@@ -288,3 +288,45 @@ class TestComCfgAllEcus:
             content = files["Com_Cfg.c"]
             entries = re.findall(r"\{\s*\d+u,", content)
             assert len(entries) > 0, f"{ecu_name} has zero signal entries"
+
+
+# ===================================================================
+# RX deadlines against the receiver's main function period
+# ===================================================================
+
+class TestRxDeadlinePeriods:
+    """A deadline below two receiver periods expires between two good frames."""
+
+    def test_deadline_is_at_least_two_receiver_periods(self, load_model):
+        short = [
+            (name, pdu.name, pdu.timeout_ms, ecu.rte_period_ms)
+            for name, ecu in load_model.ecus.items()
+            for pdu in ecu.rx_pdus
+            if pdu.timeout_ms and pdu.timeout_ms < 2 * ecu.rte_period_ms
+        ]
+        assert short == []
+
+    def test_main_function_period_follows_requirement(self, load_model):
+        # SWR-BCM-012 and SWR-TCU-015: 10 ms, SWR-ICU-010: 50 ms
+        periods = {name: load_model.ecus[name].rte_period_ms for name in ("bcm", "tcu", "icu")}
+        assert periods == {"bcm": 10, "tcu": 10, "icu": 50}
+
+
+class TestE2eSafeValues:
+    """SG-008: a corrupted E-stop frame must not read as "released"."""
+
+    def test_estop_active_is_the_safe_value_of_every_receiver(self, generated_files):
+        for name in ("fzc", "rzc"):
+            content = generated_files[name]["Com_Cfg.c"]
+            assert "{ %s_SIG_ESTOP_BROADCAST_ACTIVE, 1u }," % name.upper() in content, name
+            assert ".rxSafeValueCount" in content, name
+
+
+class TestBusOffOrder:
+    """SWR-CVC-024/SWR-FZC-024/SWR-RZC-024: the monitor must see the stopped controller before CanSM restarts it."""
+
+    def test_busoff_detection_runs_before_the_can_loss_monitor(self, load_model):
+        for name, monitor in (("fzc", "Swc_FzcCanMonitor_Check"), ("rzc", "Swc_RzcSafety_MainFunction"),
+                              ("cvc", "Swc_CanMonitor_MainFunction")):
+            prio = {r.name: r.priority for swc in load_model.ecus[name].swcs for r in swc.runnables}
+            assert prio["Can_MainFunction_BusOff"] > prio[monitor], name

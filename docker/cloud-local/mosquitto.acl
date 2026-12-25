@@ -9,3 +9,7 @@ topic write taktflow/#
 user telegraf
 topic read vehicle/#
 topic read taktflow/#
+
+# Exploration campaign: publishes its own topics only (client certificate CN taktflow-xil).
+user taktflow-xil
+topic write taktflow/xil/#

@@ -1,0 +1,10 @@
+schema: xil.scenario/1
+name: found-overlapping-delays
+notes: >-
+  Campaign 001, f74f4513fd662900. Two delays of one message add up.
+verifies: [FSR-014]
+duration_ms: 10000
+steps:
+  - {at_ms: 7610, do: bus.delay, with: {id: 0x201, ms: 424}, for_ms: 1000}
+  - {at_ms: 7620, do: bus.delay, with: {id: 0x201, ms: 319}, for_ms: 1000}
+expect: []

@@ -126,7 +126,7 @@ BO_ 528 Brake_Fault: 4 FZC
  SG_ Brake_Fault_E2E_DataID : 0|4@1+ (1,0) [0|15] "" CVC,SC
  SG_ Brake_Fault_E2E_AliveCounter : 4|4@1+ (1,0) [0|15] "" CVC,SC
  SG_ Brake_Fault_E2E_CRC8 : 8|8@1+ (1,0) [0|255] "" CVC,SC
- SG_ Brake_Fault_FaultType : 16|4@1+ (1,0) [0|3] "" CVC,SC
+ SG_ Brake_Fault_FaultType : 16|4@1+ (1,0) [0|4] "" CVC,SC
  SG_ Brake_Fault_CommandedBrake : 20|8@1+ (1,0) [0|100] "%" CVC,SC
  SG_ Brake_Fault_MeasuredBrake : 28|4@1+ (10,0) [0|100] "%" CVC,SC
 
@@ -143,7 +143,7 @@ BO_ 544 Lidar_Distance: 8 FZC
  SG_ Lidar_Distance_E2E_CRC8 : 8|8@1+ (1,0) [0|255] "" CVC,ICU
  SG_ Lidar_Distance_Range_cm : 16|16@1+ (1,0) [0|1200] "cm" CVC,ICU
  SG_ Lidar_Distance_SignalStrength : 32|16@1+ (1,0) [0|65535] "" CVC,ICU
- SG_ Lidar_Distance_ObstacleZone : 48|4@1+ (1,0) [0|3] "" CVC,ICU
+ SG_ Lidar_Distance_ObstacleZone : 48|4@1+ (1,0) [0|4] "" CVC,ICU
  SG_ Lidar_Distance_SensorStatus : 52|4@1+ (1,0) [0|15] "" CVC,ICU
 
 BO_ 768 Motor_Status: 8 RZC
@@ -220,6 +220,7 @@ BO_ 1536 FZC_Virtual_Sensors: 8 CVC
  SG_ FZC_Virtual_Sensors_SteerAngle_Raw : 0|16@1+ (1,0) [0|16383] "" FZC
  SG_ FZC_Virtual_Sensors_BrakePos_ADC : 16|16@1+ (1,0) [0|1000] "" FZC
  SG_ FZC_Virtual_Sensors_BrakeCurrent_mA : 32|16@1+ (1,0) [0|65535] "mA" FZC
+ SG_ FZC_Virtual_Sensors_LidarDistance_cm : 48|16@1+ (1,0) [0|65535] "cm" FZC
 
 BO_ 1537 RZC_Virtual_Sensors: 8 CVC
  SG_ RZC_Virtual_Sensors_MotorCurrent_mA : 0|16@1+ (1,0) [0|65535] "mA" RZC
@@ -362,10 +363,11 @@ VAL_ 257 Torque_Request_Direction 0 "stopped" 1 "forward" 2 "reverse" ;
 VAL_ 259 Brake_Command_BrakeMode 0 "release" 1 "normal" 2 "emergency" 3 "auto" ;
 VAL_ 512 Steering_Status_SteerMode 0 "normal" 1 "return_center" 2 "disabled" 3 "local" ;
 VAL_ 513 Brake_Status_BrakeMode 0 "release" 1 "normal" 2 "auto_brake" 3 "emergency" ;
-VAL_ 528 Brake_Fault_FaultType 0 "PWM_mismatch" 1 "servo_stuck" 2 "overcurrent" 3 "timeout" ;
-VAL_ 529 Motor_Cutoff_Req_RequestType 0 "motor_cutoff" 1 "speed_reduce" 2 "e_stop_fwd" ;
+VAL_ 528 Brake_Fault_FaultType 0 "none" 1 "PWM_mismatch" 2 "command_timeout" 3 "latched" 4 "oscillation" ;
+VAL_ 529 Motor_Cutoff_Req_RequestType 0 "none" 1 "motor_cutoff" 2 "speed_reduce" 3 "e_stop_fwd" ;
 VAL_ 529 Motor_Cutoff_Req_Reason 0 "brake_fault" 1 "steer_fault" 2 "lidar_emergency" 3 "CAN_loss" ;
-VAL_ 544 Lidar_Distance_ObstacleZone 0 "emergency" 1 "braking" 2 "warning" 3 "clear" ;
+VAL_ 544 Lidar_Distance_ObstacleZone 0 "clear" 1 "warning" 2 "braking" 3 "emergency" 4 "sensor_fault" ;
+VAL_ 544 Lidar_Distance_SensorStatus 0 "ok" 1 "fault" 2 "degrade_request" ;
 VAL_ 768 Motor_Status_MotorDirection 0 "stopped" 1 "forward" 2 "reverse" ;
 VAL_ 769 Motor_Current_DirIsReverse 0 "forward" 1 "reverse" ;
 VAL_ 771 Battery_Status_Level 0 "critical_UV" 1 "UV_warn" 2 "normal" 3 "OV_warn" 4 "critical_OV" ;
@@ -443,7 +445,7 @@ BA_ "GenMsgCycleTime" BO_ 528 0;
 BA_ "GenMsgCycleTime" BO_ 529 50;
 BA_ "GenMsgCycleTime" BO_ 544 10;
 BA_ "GenMsgCycleTime" BO_ 768 100;
-BA_ "GenMsgCycleTime" BO_ 769 100;
+BA_ "GenMsgCycleTime" BO_ 769 10;
 BA_ "GenMsgCycleTime" BO_ 770 100;
 BA_ "GenMsgCycleTime" BO_ 771 1000;
 BA_ "GenMsgCycleTime" BO_ 848 100;
@@ -1102,6 +1104,9 @@ BA_ "GenSigStartValue" SG_ 1536 FZC_Virtual_Sensors_BrakePos_ADC 0;
 BA_ "Owner" SG_ 1536 FZC_Virtual_Sensors_BrakeCurrent_mA "Swc_FzcSensorFeeder";
 BA_ "ProducedBy" SG_ 1536 FZC_Virtual_Sensors_BrakeCurrent_mA "Plant_Sim (CAN)";
 BA_ "GenSigStartValue" SG_ 1536 FZC_Virtual_Sensors_BrakeCurrent_mA 0;
+BA_ "Owner" SG_ 1536 FZC_Virtual_Sensors_LidarDistance_cm "Swc_FzcSensorFeeder";
+BA_ "ProducedBy" SG_ 1536 FZC_Virtual_Sensors_LidarDistance_cm "Plant_Sim (CAN)";
+BA_ "GenSigStartValue" SG_ 1536 FZC_Virtual_Sensors_LidarDistance_cm 0;
 BA_ "Owner" SG_ 1537 RZC_Virtual_Sensors_MotorCurrent_mA "Swc_RzcSensorFeeder";
 BA_ "ProducedBy" SG_ 1537 RZC_Virtual_Sensors_MotorCurrent_mA "Plant_Sim (CAN)";
 BA_ "GenSigStartValue" SG_ 1537 RZC_Virtual_Sensors_MotorCurrent_mA 0;

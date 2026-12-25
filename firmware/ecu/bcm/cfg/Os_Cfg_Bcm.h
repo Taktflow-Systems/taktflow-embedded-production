@@ -21,9 +21,10 @@
 
 #define OS_TASK_BCM_1MS               ((TaskType)0u)
 #define OS_TASK_BCM_10MS              ((TaskType)1u)
-#define OS_TASK_BCM_100MS             ((TaskType)2u)
-#define OS_TASK_BCM_IDLE              ((TaskType)3u)
-#define OS_TASK_COUNT_BCM             ((uint8)4u)
+#define OS_TASK_BCM_50MS              ((TaskType)2u)
+#define OS_TASK_BCM_100MS             ((TaskType)3u)
+#define OS_TASK_BCM_IDLE              ((TaskType)4u)
+#define OS_TASK_COUNT_BCM             ((uint8)5u)
 
 /* ==================================================================
  * Task priorities — shorter period = higher priority; numeric 0 is the
@@ -33,7 +34,8 @@
 
 #define OS_TASK_PRIO_BCM_1MS              ((uint8)0u)
 #define OS_TASK_PRIO_BCM_10MS             ((uint8)1u)
-#define OS_TASK_PRIO_BCM_100MS            ((uint8)2u)
+#define OS_TASK_PRIO_BCM_50MS             ((uint8)2u)
+#define OS_TASK_PRIO_BCM_100MS            ((uint8)3u)
 
 /* ==================================================================
  * Schedule table IDs — one repeating table per period group
@@ -41,8 +43,9 @@
 
 #define OS_TABLE_BCM_1MS              ((ScheduleTableType)0u)
 #define OS_TABLE_BCM_10MS             ((ScheduleTableType)1u)
-#define OS_TABLE_BCM_100MS            ((ScheduleTableType)2u)
-#define OS_SCHED_TABLE_COUNT_BCM  ((uint8)3u)
+#define OS_TABLE_BCM_50MS             ((ScheduleTableType)2u)
+#define OS_TABLE_BCM_100MS            ((ScheduleTableType)3u)
+#define OS_SCHED_TABLE_COUNT_BCM  ((uint8)4u)
 
 /* ==================================================================
  * System counter — 1 tick per legacy RTE dispatch tick.
@@ -62,6 +65,7 @@
 
 void Os_Task_Bcm_1ms(void);
 void Os_Task_Bcm_10ms(void);
+void Os_Task_Bcm_50ms(void);
 void Os_Task_Bcm_100ms(void);
 void Os_Task_Bcm_Idle(void);
 

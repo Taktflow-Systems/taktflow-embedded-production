@@ -28,6 +28,13 @@
 #define IOHWAB_ADC_MAX_RAW     4095u  /**< 12-bit ADC max value              */
 #define IOHWAB_VREF_MV         3300u  /**< ADC reference voltage in mV       */
 
+/* ACS723LLCTR-20AB on the 3.3 V rail: 100 mV/A around mid rail (hw-design 5.3.3, SWR-RZC-005) */
+#define IOHWAB_CURRENT_ZERO_COUNTS   2048u
+#define IOHWAB_CURRENT_UA_PER_MV     10000u
+/* The output ends near +/-16.5 A: a reading this close to an end has no upper bound */
+#define IOHWAB_CURRENT_END_COUNTS    41u
+#define IOHWAB_CURRENT_SATURATED_MA  30000u  /**< top of Motor_Current range in the DBC */
+
 /* ---- Configuration Type ---- */
 
 /**
@@ -127,6 +134,20 @@ Std_ReturnType IoHwAb_ReadSteeringAngle(uint16* Angle);
  * @return E_OK on success, E_NOT_OK on null pointer / ADC failure
  */
 Std_ReturnType IoHwAb_ReadMotorCurrent(uint16* Current_mA);
+
+/**
+ * @brief  Read the ACS723 ADC channel unconverted, for the zero-current calibration
+ * @param  Counts  Output: ADC counts (0..4095)
+ * @return E_OK on success, E_NOT_OK on null pointer / ADC failure
+ * @note   SWR-RZC-008
+ */
+Std_ReturnType IoHwAb_ReadMotorCurrentRaw(uint16* Counts);
+
+/**
+ * @brief  Set the measured zero-current offset (SWR-RZC-008), mid rail after IoHwAb_Init
+ * @param  Counts  ADC counts at 0 A
+ */
+void IoHwAb_SetMotorCurrentZero(uint16 Counts);
 
 /**
  * @brief  Read motor temperature via ADC (NTC thermistor)

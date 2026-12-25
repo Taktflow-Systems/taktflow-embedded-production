@@ -96,6 +96,9 @@ static Std_ReturnType mock_e2e_rx_check(uint8 PduId, const uint8* Data, uint8 Le
 
 static CanIf_ConfigType canif_cfg;
 
+boolean Can_CancelPending(Can_IdType CanId) { (void)CanId; return FALSE; }
+void CanSM_ControllerBusOff(void) {}
+
 void setUp(void)
 {
     mock_can_write_result = CAN_OK;

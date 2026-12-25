@@ -67,7 +67,7 @@ verdicts:
 
   - type: can_message
     can_id: 0x303
-    field: battery_voltage_mv
+    field: Battery_Status_BatteryVoltage_mV
     expected_below: 8000
     description: "Battery voltage frames show values below 8.0V at end of drain"
 

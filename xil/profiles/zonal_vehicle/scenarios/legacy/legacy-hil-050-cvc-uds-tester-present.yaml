@@ -1,0 +1,24 @@
+schema: xil.scenario/1
+name: legacy-hil-050-cvc-uds-tester-present
+seed: 1
+duration_ms: 9000
+steps:
+- at_ms: 6000
+  do: bus.inject
+  with:
+    id: 2016
+    data: 023e000000000000
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: UDS_Resp_CVC
+  after_ms: 6000
+  within_ms: 3000
+verifies:
+- SWR-CVC-DCM-001
+notes: 'Imported from test/hil/scenarios/hil_050_cvc_uds_tester_present.yaml, old
+  id HIL-050.
+
+  Lost: the response bytes 0x7E 0x00 (only the presence of the response is checked).'

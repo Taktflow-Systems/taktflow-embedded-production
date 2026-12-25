@@ -40,6 +40,16 @@ typedef uint8           Std_ReturnType;
 
 /* Mirrors Com.h (blocked by COM_H guard below) */
 typedef uint8           Com_SignalIdType;
+typedef enum {
+    COM_SIGNAL_QUALITY_FRESH     = 0u,
+    COM_SIGNAL_QUALITY_E2E_FAIL  = 1u,
+    COM_SIGNAL_QUALITY_TIMED_OUT = 2u
+} Com_SignalQualityType;
+#define FZC_COM_RX_CVC_HEARTBEAT     1u
+#define FZC_COM_RX_RZC_HEARTBEAT     2u
+#define FZC_COM_RX_VEHICLE_STATE     7u
+#define FZC_COM_RX_STEER_COMMAND     9u
+#define FZC_COM_RX_BRAKE_COMMAND    10u
 
 /* ==================================================================
  * FZC Config Constants (from Fzc_Cfg.h — verified against generated header)
@@ -68,7 +78,10 @@ typedef uint8           Com_SignalIdType;
 #define FZC_COM_SIG_STEERING_STATUS_STEER_FAULT_STATUS  11u
 #define FZC_COM_SIG_BRAKE_STATUS_BRAKE_POSITION         17u
 #define FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE              25u
+#define FZC_SIG_BRAKE_FAULT_FAULT_TYPE                  41u
 #define FZC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE       31u
+#define FZC_COM_SIG_MOTOR_CUTOFF_REQ_REASON             32u
+#define FZC_SIG_MOTOR_CUTOFF_REQ_REASON                 114u
 #define FZC_COM_SIG_LIDAR_DISTANCE_RANGE_CM             36u
 #define FZC_COM_SIG_LIDAR_DISTANCE_SIGNAL_STRENGTH      37u
 #define FZC_COM_SIG_LIDAR_DISTANCE_OBSTACLE_ZONE        38u
@@ -124,6 +137,14 @@ Std_ReturnType Rte_Read(uint16 SignalId, uint32* DataPtr)
         return E_OK;
     }
     return E_NOT_OK;
+}
+
+/* One PDU that is received within its deadline, or none */
+static uint8 mock_fresh_pdu;
+
+Com_SignalQualityType Com_GetRxPduQuality(uint8 RxPduId)
+{
+    return (RxPduId == mock_fresh_pdu) ? COM_SIGNAL_QUALITY_FRESH : COM_SIGNAL_QUALITY_TIMED_OUT;
 }
 
 /* ==================================================================
@@ -204,6 +225,7 @@ void Swc_FzcCanMonitor_NotifyRx(void)
 
 void setUp(void)
 {
+    mock_fresh_pdu = FZC_COM_RX_CVC_HEARTBEAT;
     uint16 i;
 
     mock_rte_write_count = 0u;
@@ -311,6 +333,15 @@ void test_FzcCom_receive_no_signals_no_estop(void)
  * SWR-FZC-026: CAN Message Reception (2 tests)
  * ================================================================== */
 
+/** @verifies SWR-FZC-024 -- a cycle without a received frame is no sign of life of the bus */
+void test_FzcCom_receive_without_frame_does_not_notify(void)
+{
+    Swc_FzcCom_Init();
+    mock_fresh_pdu = 0xFFu;
+    Swc_FzcCom_Receive();
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_canmon_notify_count);
+}
+
 /** @verifies SWR-FZC-026 — Receive notifies CAN monitor each RX cycle
  *  (resets the silence counter — prevents false CAN-loss latch) */
 void test_FzcCom_receive_notifies_can_monitor(void)
@@ -335,153 +366,109 @@ void test_FzcCom_receive_no_com_signal_reads(void)
  * SWR-FZC-027: CAN Message Transmission (4 tests)
  * ================================================================== */
 
-/** @verifies SWR-FZC-027 — Heartbeat signals (ECU ID, mode, fault nibble)
- *  pushed to Com each cycle (50ms pacing enforced by Com config) */
-void test_FzcCom_transmit_heartbeat_signals(void)
+/** Runs the schedule n times and returns how many Com_SendSignal calls that made; each one is a frame */
+static uint16 run_schedule(uint16 n)
 {
-    mock_rte_signals[FZC_SIG_VEHICLE_STATE] = FZC_STATE_RUN;
-    mock_rte_signals[FZC_SIG_FAULT_MASK]    = 0x05u;
-
-    Swc_FzcCom_TransmitSchedule();
-
-    TEST_ASSERT_EQUAL_UINT8(TRUE,
-        mock_com_tx_signals[FZC_COM_SIG_FZC_HEARTBEAT_ECU_ID].sent);
-    TEST_ASSERT_EQUAL_UINT32((uint32)FZC_ECU_ID,
-        mock_com_tx_signals[FZC_COM_SIG_FZC_HEARTBEAT_ECU_ID].value);
-    TEST_ASSERT_EQUAL_UINT32((uint32)FZC_STATE_RUN,
-        mock_com_tx_signals[FZC_COM_SIG_FZC_HEARTBEAT_OPERATING_MODE].value);
-    TEST_ASSERT_EQUAL_UINT32(0x05u,
-        mock_com_tx_signals[FZC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS].value);
-}
-
-/** @verifies SWR-FZC-027 — Steering status sent via Com_SendSignal every cycle */
-void test_FzcCom_transmit_steering_status_10ms(void)
-{
-    /* Set steering angle and fault in RTE */
-    mock_rte_signals[FZC_SIG_STEER_ANGLE] = 45u;
-    mock_rte_signals[FZC_SIG_STEER_FAULT] = 0u;
+    uint16 i;
 
     mock_com_tx_count = 0u;
-
-    /* Single cycle should send steering data via Com_SendSignal */
-    Swc_FzcCom_TransmitSchedule();
-
-    /* At least 2 Com_SendSignal calls: steer_angle + steer_fault */
-    TEST_ASSERT_TRUE(mock_com_tx_count >= 2u);
-    TEST_ASSERT_EQUAL_UINT8(TRUE,
-        mock_com_tx_signals[FZC_COM_SIG_STEERING_STATUS_ACTUAL_ANGLE].sent);
-    TEST_ASSERT_EQUAL_UINT32(45u,
-        mock_com_tx_signals[FZC_COM_SIG_STEERING_STATUS_ACTUAL_ANGLE].value);
-    TEST_ASSERT_EQUAL_UINT8(TRUE,
-        mock_com_tx_signals[FZC_COM_SIG_STEERING_STATUS_STEER_FAULT_STATUS].sent);
-    TEST_ASSERT_EQUAL_UINT32(0u,
-        mock_com_tx_signals[FZC_COM_SIG_STEERING_STATUS_STEER_FAULT_STATUS].value);
+    for (i = 0u; i < n; i++) {
+        Swc_FzcCom_TransmitSchedule();
+    }
+    return mock_com_tx_count;
 }
 
-/** @verifies SWR-FZC-027 — Brake position sent via Com_SendSignal every cycle */
-void test_FzcCom_transmit_brake_position_10ms(void)
+/** @verifies SWR-FZC-027 — nothing to report: no event frame; Com sends the periodic messages itself */
+void test_FzcCom_no_event_no_frame(void)
 {
-    /* Set brake position in RTE */
-    mock_rte_signals[FZC_SIG_BRAKE_POS] = 75u;
+    mock_rte_signals[FZC_SIG_LIDAR_ZONE]  = FZC_LIDAR_ZONE_BRAKING;
+    mock_rte_signals[FZC_SIG_STEER_ANGLE] = 45u;
+    mock_rte_signals[FZC_SIG_BRAKE_POS]   = 75u;
+    (void)run_schedule(10u);
 
-    Swc_FzcCom_TransmitSchedule();
-
-    /* assert: brake position signal was sent with correct value */
-    TEST_ASSERT_EQUAL_UINT8(TRUE,
-        mock_com_tx_signals[FZC_COM_SIG_BRAKE_STATUS_BRAKE_POSITION].sent);
-    TEST_ASSERT_EQUAL_UINT32(75u,
-        mock_com_tx_signals[FZC_COM_SIG_BRAKE_STATUS_BRAKE_POSITION].value);
+    TEST_ASSERT_EQUAL_UINT16(0u, run_schedule(100u));
 }
 
-/** @verifies SWR-FZC-027 — Brake fault value pushed each cycle
- *  (TX pacing owned by Com cycle-time config, not the SWC) */
-void test_FzcCom_transmit_brake_fault_active(void)
+/** @verifies SWR-FZC-010 — after a reset the CVC is told ten times that there is no brake fault */
+void test_FzcCom_reset_clears_the_fault_of_before(void)
 {
-    /* Set brake fault active in RTE */
+    TEST_ASSERT_EQUAL_UINT16(10u, run_schedule(100u));
+    TEST_ASSERT_EQUAL_UINT8(TRUE, mock_com_tx_signals[FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE].sent);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_com_tx_signals[FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE].value);
+}
+
+/** @verifies SWR-FZC-010 — 0x210 goes out in the same cycle and every 10 ms while the fault lasts */
+void test_FzcCom_brake_fault_every_cycle(void)
+{
     mock_rte_signals[FZC_SIG_BRAKE_FAULT] = 1u;
 
-    Swc_FzcCom_TransmitSchedule();
-
-    /* assert: brake fault signal was sent with the fault type */
-    TEST_ASSERT_EQUAL_UINT8(TRUE,
-        mock_com_tx_signals[FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE].sent);
-    TEST_ASSERT_EQUAL_UINT32(1u,
-        mock_com_tx_signals[FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE].value);
+    TEST_ASSERT_EQUAL_UINT16(1u, run_schedule(1u));
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_com_tx_signals[FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE].value);
+    TEST_ASSERT_EQUAL_UINT16(20u, run_schedule(20u));
 }
 
-/* ==================================================================
- * SWR-FZC-027: Cyclic fault TX — always send, even when no fault (3 tests)
- * ================================================================== */
-
-/** @verifies SWR-FZC-027
- *  Equivalence class: brake fault signal always pushed, even when
- *  NO_FAULT. Prevents stale CVC shadow buffer. */
-void test_FzcCom_transmit_brake_fault_sent_when_no_fault(void)
+/** @verifies SWR-FZC-010 — the end of a fault is reported ten times: 0x210 has no reception timeout */
+void test_FzcCom_brake_fault_release_is_reported(void)
 {
-    /* brake fault = NO_FAULT (0) */
+    mock_rte_signals[FZC_SIG_BRAKE_FAULT] = 2u;
+    (void)run_schedule(3u);
     mock_rte_signals[FZC_SIG_BRAKE_FAULT] = FZC_BRAKE_NO_FAULT;
 
-    Swc_FzcCom_TransmitSchedule();
-
-    /* assert: brake fault signal was pushed (cyclic, not event-driven) */
-    TEST_ASSERT_EQUAL_UINT8(TRUE,
-        mock_com_tx_signals[FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE].sent);
-    /* assert: value = 0 (no fault) */
-    TEST_ASSERT_EQUAL_UINT32(0u,
-        mock_com_tx_signals[FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE].value);
+    TEST_ASSERT_EQUAL_UINT16(1u, run_schedule(1u));
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_com_tx_signals[FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE].value);
+    TEST_ASSERT_EQUAL_UINT16(9u, run_schedule(100u));
 }
 
-/** @verifies SWR-FZC-027
- *  Equivalence class: motor cutoff signal always pushed, even when
- *  inactive. Prevents stale CVC shadow buffer. */
-void test_FzcCom_transmit_motor_cutoff_sent_when_inactive(void)
+/** @verifies SWR-FZC-012, SSR-FZC-012 — 0x211 goes out in the same cycle and every 10 ms, with its reason */
+void test_FzcCom_motor_cutoff_every_cycle_with_reason(void)
 {
-    /* motor cutoff = 0 (inactive) */
+    (void)run_schedule(10u);  /* the frames after a reset */
+    mock_rte_signals[FZC_SIG_MOTOR_CUTOFF]            = 1u;
+    mock_rte_signals[FZC_SIG_MOTOR_CUTOFF_REQ_REASON] = 2u;
+
+    /* One frame more, because the reason changed */
+    TEST_ASSERT_EQUAL_UINT16(2u, run_schedule(1u));
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_com_tx_signals[FZC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE].value);
+    TEST_ASSERT_EQUAL_UINT32(2u, mock_com_tx_signals[FZC_COM_SIG_MOTOR_CUTOFF_REQ_REASON].value);
+    TEST_ASSERT_EQUAL_UINT8(FZC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE, mock_com_tx_last_sig);
+    TEST_ASSERT_EQUAL_UINT16(20u, run_schedule(20u));
+}
+
+/** @verifies SWR-FZC-012 — the end of the request is reported ten times */
+void test_FzcCom_motor_cutoff_release_is_reported(void)
+{
+    (void)run_schedule(10u);  /* the frames after a reset */
+    mock_rte_signals[FZC_SIG_MOTOR_CUTOFF] = 1u;
+    (void)run_schedule(3u);
     mock_rte_signals[FZC_SIG_MOTOR_CUTOFF] = 0u;
 
-    Swc_FzcCom_TransmitSchedule();
-
-    /* assert: motor cutoff signal was pushed (cyclic, not event-driven) */
-    TEST_ASSERT_EQUAL_UINT8(TRUE,
-        mock_com_tx_signals[FZC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE].sent);
-    /* assert: value = 0 (inactive) */
-    TEST_ASSERT_EQUAL_UINT32(0u,
-        mock_com_tx_signals[FZC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE].value);
+    TEST_ASSERT_EQUAL_UINT16(1u, run_schedule(1u));
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_com_tx_signals[FZC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE].value);
+    TEST_ASSERT_EQUAL_UINT16(9u, run_schedule(100u));
 }
 
-/** @verifies SWR-FZC-027
- *  Equivalence class: motor cutoff active (1) propagated to Com signal */
-void test_FzcCom_transmit_motor_cutoff_active(void)
+/** @verifies SWR-FZC-012 — a request that returns during the release is sent at once and in full */
+void test_FzcCom_motor_cutoff_returns_during_release(void)
 {
+    (void)run_schedule(10u);  /* the frames after a reset */
+    mock_rte_signals[FZC_SIG_MOTOR_CUTOFF] = 1u;
+    (void)run_schedule(1u);
+    mock_rte_signals[FZC_SIG_MOTOR_CUTOFF] = 0u;
+    (void)run_schedule(5u);
     mock_rte_signals[FZC_SIG_MOTOR_CUTOFF] = 1u;
 
-    Swc_FzcCom_TransmitSchedule();
-
-    TEST_ASSERT_EQUAL_UINT32(1u,
-        mock_com_tx_signals[FZC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE].value);
+    TEST_ASSERT_EQUAL_UINT16(1u, run_schedule(1u));
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_com_tx_signals[FZC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE].value);
+    mock_rte_signals[FZC_SIG_MOTOR_CUTOFF] = 0u;
+    TEST_ASSERT_EQUAL_UINT16(10u, run_schedule(100u));
 }
 
-/* ==================================================================
- * SWR-FZC-027: Lidar TX (1 test)
- * ================================================================== */
-
-/** @verifies SWR-FZC-027 — Lidar zone/range/signal-strength pushed each cycle
- *  so all consumers (CVC) always have current data */
-void test_FzcCom_transmit_lidar_signals(void)
+/** @verifies SWR-FZC-010 -- the fault type of 0x210 is in the slot Com sends */
+void test_FzcCom_brake_fault_type_in_the_slot_com_sends(void)
 {
-    mock_rte_signals[FZC_SIG_LIDAR_ZONE]   = FZC_LIDAR_ZONE_BRAKING;
-    mock_rte_signals[FZC_SIG_LIDAR_DIST]   = 0x0123u;
-    mock_rte_signals[FZC_SIG_LIDAR_SIGNAL] = 0xABCDu;
-
+    mock_rte_signals[FZC_SIG_BRAKE_FAULT] = 2u;
     Swc_FzcCom_TransmitSchedule();
-
-    TEST_ASSERT_EQUAL_UINT32((uint32)FZC_LIDAR_ZONE_BRAKING,
-        mock_com_tx_signals[FZC_COM_SIG_LIDAR_DISTANCE_OBSTACLE_ZONE].value);
-    TEST_ASSERT_EQUAL_UINT32(0x0123u,
-        mock_com_tx_signals[FZC_COM_SIG_LIDAR_DISTANCE_RANGE_CM].value);
-    /* Signal strength: SWC sends the high byte of the 16-bit raw value */
-    TEST_ASSERT_EQUAL_UINT32(0xABu,
-        mock_com_tx_signals[FZC_COM_SIG_LIDAR_DISTANCE_SIGNAL_STRENGTH].value);
+    TEST_ASSERT_EQUAL_UINT32(2u, mock_rte_signals[FZC_SIG_BRAKE_FAULT_FAULT_TYPE]);
 }
 
 /* ==================================================================
@@ -506,19 +493,15 @@ int main(void)
     RUN_TEST(test_FzcCom_receive_no_com_signal_reads);
 
     /* SWR-FZC-027: CAN Message Transmission */
-    RUN_TEST(test_FzcCom_transmit_heartbeat_signals);
-    RUN_TEST(test_FzcCom_transmit_steering_status_10ms);
-    RUN_TEST(test_FzcCom_transmit_brake_position_10ms);
-    RUN_TEST(test_FzcCom_transmit_brake_fault_active);
-
-    /* SWR-FZC-027: Cyclic fault TX — always send */
-    RUN_TEST(test_FzcCom_transmit_brake_fault_sent_when_no_fault);
-    RUN_TEST(test_FzcCom_transmit_motor_cutoff_sent_when_inactive);
-    RUN_TEST(test_FzcCom_transmit_motor_cutoff_active);
-
-    /* SWR-FZC-027: Lidar TX */
-    RUN_TEST(test_FzcCom_transmit_lidar_signals);
-
+    RUN_TEST(test_FzcCom_no_event_no_frame);
+    RUN_TEST(test_FzcCom_reset_clears_the_fault_of_before);
+    RUN_TEST(test_FzcCom_brake_fault_every_cycle);
+    RUN_TEST(test_FzcCom_brake_fault_release_is_reported);
+    RUN_TEST(test_FzcCom_motor_cutoff_every_cycle_with_reason);
+    RUN_TEST(test_FzcCom_motor_cutoff_release_is_reported);
+    RUN_TEST(test_FzcCom_motor_cutoff_returns_during_release);
+    RUN_TEST(test_FzcCom_brake_fault_type_in_the_slot_com_sends);
+    RUN_TEST(test_FzcCom_receive_without_frame_does_not_notify);
     return UNITY_END();
 }
 

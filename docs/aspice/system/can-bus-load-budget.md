@@ -26,7 +26,7 @@
 | 0x211 | Motor_Cutoff_Req | 4 | 50 | 79 | 1.58 | FZC |
 | 0x220 | Lidar_Distance | 8 | 10 | 111 | 11.10 | FZC |
 | 0x300 | Motor_Status | 8 | 100 | 111 | 1.11 | RZC |
-| 0x301 | Motor_Current | 8 | 100 | 111 | 1.11 | RZC |
+| 0x301 | Motor_Current | 8 | 10 | 111 | 11.10 | RZC |
 | 0x302 | Motor_Temperature | 8 | 100 | 111 | 1.11 | RZC |
 | 0x303 | Battery_Status | 6 | 1000 | 95 | 0.10 | RZC |
 | 0x350 | Body_Control_Cmd | 4 | 100 | 79 | 0.79 | CVC |
@@ -41,18 +41,18 @@
 |-----|---------------------|------------------|-------------------|
 | CVC | 44.27 | 8.9% | +7.9 (EStop × 10) |
 | FZC | 18.70 | 3.7% | +7.9 (Brake_Fault × 10) |
-| RZC | 4.90 | 1.0% | — |
+| RZC | 14.89 | 3.0% | — |
 | SC | 0.79 | 0.2% | — |
 | BCM | 1.90 | 0.4% | +0.6 (Door_Lock) |
 | ICU | 0.16 | <0.1% | — |
 | TCU | 0.16 | <0.1% | — |
-| **Total** | **70.88** | **14.2%** | **+16.4** |
+| **Total** | **80.87** | **16.2%** | **+16.4** |
 
 ## Worst-Case Burst (1s window)
 
 All cyclic messages + all events firing simultaneously:
-- Cyclic: 70.88 kbit/s
+- Cyclic: 80.87 kbit/s
 - Events (EStop 10×, Brake_Fault 10×, Door_Lock 1×, DTC 7×): ~16.4 kbit/s burst
-- **Peak: 87.3 kbit/s = 17.5% of 500 kbit/s**
+- **Peak: 97.3 kbit/s = 19.5% of 500 kbit/s**
 
 **Result: PASS — well within 75% budget.** Even with UDS diagnostic session (additional ~20 kbit/s), total stays under 25%.

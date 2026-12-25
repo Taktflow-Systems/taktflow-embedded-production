@@ -4,11 +4,6 @@ on:
   schedule:
     - cron: '0 2 * * *'
   workflow_dispatch:
-    inputs:
-      verbose:
-        description: 'Enable verbose SIL runner logs'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -58,12 +53,8 @@ jobs:
             scenario: sil_014_long_duration
           - group: 15
             scenario: sil_015_power_cycle
-          - group: 16
-            scenario: sil_016_gateway_telemetry
           - group: 17
             scenario: sil_017_gateway_ml_anomaly
-          - group: 18
-            scenario: sil_018_gateway_sap_qm
 
     steps:
       - name: Checkout repository
@@ -94,7 +85,7 @@ jobs:
           pip install -r test/sil/requirements.txt
 
       - name: Build Docker images
-        run: docker compose -f docker/docker-compose.sil.yml build
+        run: docker compose -f docker/docker-compose.dev.yml build
         env:
           DOCKER_BUILDKIT: 1
 
@@ -103,9 +94,6 @@ jobs:
         run: |
           chmod +x test/sil/run_sil.sh
           ARGS="--scenario=${{ matrix.scenario }} --timeout=${{ env.SIL_SCENARIO_TIMEOUT || '60' }}"
-          if [ "${{ inputs.verbose }}" = "true" ]; then
-            ARGS="$ARGS --verbose"
-          fi
           ./test/sil/run_sil.sh $ARGS 2>&1 | tee sil_output.log
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
         continue-on-error: true

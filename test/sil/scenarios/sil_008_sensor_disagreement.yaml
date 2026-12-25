@@ -61,7 +61,8 @@ verdicts:
 
   - type: can_message
     can_id: 0x200
-    field: steer_fault_status
+    field: Steering_Status_SteerFaultStatus
+    match: any
     expected: 1
     description: "SteerStatus (0x200) shows SteerFaultStatus = 1 (fault active)"
 

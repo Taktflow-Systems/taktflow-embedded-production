@@ -15,6 +15,10 @@
 /* PDU identifier type */
 typedef uint16 PduIdType;
 
+/* Upper-layer RX id that tells Dcm the addressing type of a request */
+#define DCM_RX_PDU_PHYSICAL     ((PduIdType)0u)
+#define DCM_RX_PDU_FUNCTIONAL   ((PduIdType)0xFFFEu)
+
 /* PDU length type (uint16 to support ISO-TP payloads >255 bytes) */
 typedef uint16 PduLengthType;
 

@@ -1,0 +1,59 @@
+# All seven ECU programs on a virtual CAN bus, on wall-clock time. Linux:
+#   ip link add dev vcan0 type vcan && ip link set vcan0 up
+# Programs come from XIL_ECUS or build/xil. A build with -no-pie is read over XCP, others from /proc.
+schema: xil.world/1
+name: sil-realtime
+profile: zonal_vehicle
+engine:
+  kind: realtime
+  options:
+    interface: socketcan
+    # what the judges forgive the host, per message; docs/platform/reports/fidelity-sil-realtime.md
+    late_intervals: {count: 2, share: 0.005, max_ms: 100}
+    # Real-time scheduling (needs root or CAP_SYS_NICE): a time-shared host starves the ECUs for periods at a time.
+    priority: 20
+    buses:
+      can0: {channel: vcan0}
+    senders: ../../../../gateway/taktflow_vehicle.dbc
+plant: {kind: vehicle}
+nodes:
+  cvc:
+    binding: software
+    buses: {vcan0: can0}
+    options:
+      program: "{ecus}/cvc"
+      env: {SPI_PEDAL_UDP_PORT: "9100"}
+      udp: [9100]
+      xcp: {request: 0x550, response: 0x551}
+  fzc:
+    binding: software
+    buses: {vcan0: can0}
+    options:
+      program: "{ecus}/fzc"
+      xcp: {request: 0x552, response: 0x553}
+  rzc:
+    binding: software
+    buses: {vcan0: can0}
+    options:
+      program: "{ecus}/rzc"
+      xcp: {request: 0x554, response: 0x555}
+  sc:
+    binding: software
+    buses: {vcan0: can0}
+    options:
+      program: "{ecus}/sc"
+  bcm:
+    binding: software
+    buses: {vcan0: can0}
+    options:
+      program: "{ecus}/bcm"
+  icu:
+    binding: software
+    buses: {vcan0: can0}
+    options:
+      program: "{ecus}/icu"
+  tcu:
+    binding: software
+    buses: {vcan0: can0}
+    options:
+      program: "{ecus}/tcu"

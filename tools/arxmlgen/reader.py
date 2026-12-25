@@ -729,6 +729,7 @@ class ArxmlReader:
                     e2e_data_id=pdu.e2e_data_id,
                     e2e_counter_bit=pdu.e2e_counter_bit,
                     e2e_crc_bit=pdu.e2e_crc_bit,
+                    asil=pdu.asil,
                 )
                 ecus[tx_ecu_lower].tx_pdus.append(tx_pdu)
 
@@ -773,6 +774,7 @@ class ArxmlReader:
                     e2e_data_id=pdu.e2e_data_id,
                     e2e_counter_bit=pdu.e2e_counter_bit,
                     e2e_crc_bit=pdu.e2e_crc_bit,
+                    asil=pdu.asil,
                 )
                 ecus[ecu_lower].tx_pdus.append(tx_pdu)
 
@@ -1079,6 +1081,12 @@ class ArxmlReader:
 
         sidecar_ecus = sidecar.get("ecus", {})
 
+        safe_values = sidecar.get("com_e2e_safe_values", {}) or {}
+        for ecu in ecus.values():
+            for pdu in ecu.rx_pdus:
+                for sig in pdu.signals:
+                    sig.e2e_safe_value = int(safe_values.get(sig.name, 0))
+
         # Collect all pdu_e2e_map entries into a global map first,
         # so broadcast CAN RX PDUs on other ECUs also get their data IDs.
         global_pdu_e2e_map: dict[str, int] = {}
@@ -1101,6 +1109,8 @@ class ArxmlReader:
                 ecu.uds_rx_pdu_name = ecu_data["uds_rx_pdu_name"]
             if "uds_tx_pdu_name" in ecu_data:
                 ecu.uds_tx_pdu_name = ecu_data["uds_tx_pdu_name"]
+            if "uds_func_pdu_name" in ecu_data:
+                ecu.uds_func_pdu_name = ecu_data["uds_func_pdu_name"]
 
             # RTE/Com MainFunction period (from *_RTE_PERIOD_MS in thresholds or constants)
             for section in ("thresholds", "constants"):
@@ -1381,8 +1391,9 @@ class ArxmlReader:
             - Allows for one full TX cycle of jitter before E2E rejects
             - margin=2 covers CAN arbitration delay + scheduler jitter
 
-        timeout_ms = tx_cycle_ms * 3
+        timeout_ms = max(tx_cycle_ms * 3, 2 * receiver main function period)
             - Standard AUTOSAR: 3× the TX period before declaring timeout
+            - Below two receiver periods it would expire between two good frames
             - Sufficient for bus-off recovery (1 retry cycle)
 
         This makes E2E params independent of the OS — changing the scheduler
@@ -1402,6 +1413,9 @@ class ArxmlReader:
                 # RX PDUs have cycle_ms=0 (receiver side) — look up TX cycle from DBC
                 tx_cycle_ms = self._dbc_cycle_map.get(pdu.name, pdu.cycle_ms)
                 if tx_cycle_ms <= 0:
+                    # Event message: no cycle to derive from, but a window of 0 drops every second good frame.
+                    pdu.e2e_sm_window_valid = pdu.e2e_sm_window_valid or 3
+                    pdu.e2e_sm_window_invalid = pdu.e2e_sm_window_invalid or 3
                     continue
 
                 # MaxDeltaCounter: how many RX polls fit in one TX cycle + margin
@@ -1410,7 +1424,7 @@ class ArxmlReader:
                 computed_delta = min(computed_delta, 14)
 
                 # RX timeout: 3× the TX period (AUTOSAR default)
-                computed_timeout = tx_cycle_ms * 3
+                computed_timeout = max(tx_cycle_ms * 3, 2 * ecu.rte_period_ms)
 
                 # E2E SM window params: derived from FTTI / cycle_time
                 # WindowSizeValid: consecutive OKs to recover from INVALID

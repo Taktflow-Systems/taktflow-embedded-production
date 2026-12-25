@@ -100,6 +100,8 @@ void CanTp_RxIndication(PduIdType RxPduId, const PduInfoType* PduInfoPtr)
 
 static PduR_ConfigType pdur_cfg;
 
+Std_ReturnType CanIf_CancelTransmit(PduIdType TxPduId) { (void)TxPduId; return E_NOT_OK; }
+
 void setUp(void)
 {
     mock_canif_tx_count = 0u;

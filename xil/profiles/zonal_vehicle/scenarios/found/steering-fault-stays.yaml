@@ -1,0 +1,10 @@
+schema: xil.scenario/1
+name: found-steering-fault-stays
+notes: >-
+  Campaign 001, 78acbf31b88ccb0b. The servo stays off after a steering fault until a restart; the CVC went back to
+  RUN because the fault status had cleared (drive-chain.md R30).
+verifies: [TSR-013, SSR-CVC-016]
+duration_ms: 16000
+steps:
+  - {at_ms: 6000, do: plant.steer_stuck, with: {deg: -45}, for_ms: 550}
+expect: []

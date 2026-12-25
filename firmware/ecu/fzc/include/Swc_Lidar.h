@@ -7,7 +7,7 @@
  * @traces_to  SSR-FZC-013 to SSR-FZC-016, TSR-030, TSR-031
  *
  * @details  Reads TFMini-S 9-byte UART frames, validates checksum and
- *           plausibility, classifies distance into graduated response zones
+ *           plausibility, classifies distance into confirmed response zones
  *           (clear/warning/braking/emergency), detects stuck/timeout faults,
  *           and requests degradation after persistent failures.
  *

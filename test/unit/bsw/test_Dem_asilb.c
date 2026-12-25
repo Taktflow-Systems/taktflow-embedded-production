@@ -7,6 +7,7 @@
  *
  * Tests DTC reporting, debouncing, storage, status bits, and clear.
  */
+#include <string.h>
 #include "unity.h"
 #include "Dem.h"
 #include "NvM.h"
@@ -34,19 +35,22 @@ Std_ReturnType PduR_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr)
 /* NvM mock stubs */
 static uint8 mock_nvm_write_called;
 static uint8 mock_nvm_read_called;
+static uint32 mock_nvm_write_total;
+static uint8  mock_nvm_block[NVM_BLOCK_SIZE];  /* what the storage holds */
 
 Std_ReturnType NvM_WriteBlock(NvM_BlockIdType BlockId, const void* NvM_SrcPtr)
 {
     (void)BlockId;
-    (void)NvM_SrcPtr;
+    (void)memcpy(mock_nvm_block, NvM_SrcPtr, sizeof(mock_nvm_block));
     mock_nvm_write_called++;
+    mock_nvm_write_total++;
     return E_OK;
 }
 
 Std_ReturnType NvM_ReadBlock(NvM_BlockIdType BlockId, void* NvM_DstPtr)
 {
     (void)BlockId;
-    (void)NvM_DstPtr;
+    (void)memcpy(NvM_DstPtr, mock_nvm_block, sizeof(mock_nvm_block));
     mock_nvm_read_called++;
     return E_OK;
 }
@@ -57,6 +61,8 @@ void setUp(void)
     mock_pdur_last_id = 0u;
     mock_nvm_write_called = 0u;
     mock_nvm_read_called = 0u;
+    mock_nvm_write_total = 0u;
+    (void)memset(mock_nvm_block, 0, sizeof(mock_nvm_block));
     uint8 i;
     for (i = 0u; i < 8u; i++) {
         mock_pdur_last_data[i] = 0u;
@@ -422,9 +428,9 @@ void test_Dem_MainFunction_broadcasts_confirmed_dtc(void)
 
     TEST_ASSERT_TRUE(mock_pdur_called > 0u);
     TEST_ASSERT_EQUAL_HEX16(0x500u, mock_pdur_last_id);
-    /* DTC code 0xC00100 packed in bytes 0-2 */
-    TEST_ASSERT_EQUAL_HEX8(0xC0u, mock_pdur_last_data[0]);
-    TEST_ASSERT_EQUAL_HEX8(0x01u, mock_pdur_last_data[1]);
+    /* DBC: DTC_Broadcast_Number is the low 16 bit of the code, high byte first, in bytes 0-1 */
+    TEST_ASSERT_EQUAL_HEX8(0x01u, mock_pdur_last_data[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x00u, mock_pdur_last_data[1]);
     TEST_ASSERT_EQUAL_HEX8(0x00u, mock_pdur_last_data[2]);
 }
 
@@ -484,6 +490,130 @@ void test_Dem_SetDtcCode_invalid_id(void)
 }
 
 /* ==================================================================
+ * Occurrences count transitions to failed, not failed reports
+ * ================================================================== */
+
+static void report(Dem_EventStatusType status, uint16 times)
+{
+    uint16 i;
+    for (i = 0u; i < times; i++) {
+        Dem_ReportErrorStatus(0u, status);
+    }
+}
+
+static uint32 occurrences(void)
+{
+    uint32 count = 0u;
+    (void)Dem_GetOccurrenceCounter(0u, &count);
+    return count;
+}
+
+/* A power cycle: RAM starts again, NvM keeps what was written */
+static void restart(void)
+{
+    Dem_Init(NULL_PTR);
+    Dem_SetBroadcastPduId(0x500u);
+}
+
+/** @verifies SWR-BSW-018 : a fault reported every 10 ms is one occurrence, broadcast and stored once */
+void test_lasting_fault_is_broadcast_and_stored_once(void)
+{
+    uint16 i;
+    for (i = 0u; i < 1000u; i++) {
+        report(DEM_EVENT_STATUS_FAILED, 1u);
+        if ((i % 10u) == 9u) {
+            Dem_MainFunction();
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(1u, occurrences());
+    TEST_ASSERT_EQUAL_UINT8(1u, mock_pdur_called);
+    TEST_ASSERT_EQUAL_UINT8(1u, mock_nvm_write_called);
+}
+
+/** @verifies SWR-BSW-018 : a healed fault that fails again is a new occurrence */
+void test_fault_after_healing_is_a_new_occurrence(void)
+{
+    report(DEM_EVENT_STATUS_FAILED, 10u);
+    Dem_MainFunction();
+    report(DEM_EVENT_STATUS_PASSED, 10u);
+    report(DEM_EVENT_STATUS_FAILED, 10u);
+    Dem_MainFunction();
+    TEST_ASSERT_EQUAL_UINT32(2u, occurrences());
+    TEST_ASSERT_EQUAL_UINT8(2u, mock_pdur_called);
+    TEST_ASSERT_EQUAL_UINT8(2u, mock_pdur_last_data[5]);
+    TEST_ASSERT_EQUAL_UINT8(2u, mock_nvm_write_called);
+}
+
+/** @verifies SWR-BSW-018 : passes that do not clear testFailed do not end the occurrence */
+void test_partial_healing_is_not_a_new_occurrence(void)
+{
+    report(DEM_EVENT_STATUS_FAILED, 3u);
+    report(DEM_EVENT_STATUS_PASSED, 2u);
+    report(DEM_EVENT_STATUS_FAILED, 5u);
+    TEST_ASSERT_EQUAL_UINT32(1u, occurrences());
+}
+
+/** @verifies SWR-BSW-018 : after a restart the stored count goes on, one broadcast per confirmation */
+void test_restart_keeps_the_count_and_broadcasts_once(void)
+{
+    report(DEM_EVENT_STATUS_FAILED, 10u);
+    Dem_MainFunction();
+    restart();
+    Dem_MainFunction();
+    TEST_ASSERT_EQUAL_UINT8(1u, mock_pdur_called);
+    report(DEM_EVENT_STATUS_FAILED, 10u);
+    Dem_MainFunction();
+    Dem_MainFunction();
+    TEST_ASSERT_EQUAL_UINT32(2u, occurrences());
+    TEST_ASSERT_EQUAL_UINT8(2u, mock_pdur_called);
+    TEST_ASSERT_EQUAL_UINT8(2u, mock_nvm_write_called);
+}
+
+/** @verifies SWR-BSW-018 : a fault still present after ClearDTC is confirmed and broadcast again */
+void test_fault_present_after_clear_is_broadcast_again(void)
+{
+    report(DEM_EVENT_STATUS_FAILED, 10u);
+    Dem_MainFunction();
+    (void)Dem_ClearAllDTCs();
+    report(DEM_EVENT_STATUS_FAILED, 10u);
+    Dem_MainFunction();
+    Dem_MainFunction();
+    TEST_ASSERT_EQUAL_UINT32(1u, occurrences());
+    TEST_ASSERT_EQUAL_UINT8(2u, mock_pdur_called);
+}
+
+/** @verifies SWR-BSW-018 : the counter saturates at 255 (8 bit), which also ends the writes of a flickering fault */
+void test_flickering_fault_stops_writing_at_255(void)
+{
+    uint16 i;
+    for (i = 0u; i < 2000u; i++) {
+        report(DEM_EVENT_STATUS_PASSED, 6u);
+        report(DEM_EVENT_STATUS_FAILED, 6u);
+        Dem_MainFunction();
+    }
+    TEST_ASSERT_EQUAL_UINT32(255u, occurrences());
+    TEST_ASSERT_EQUAL_UINT32(255u, mock_nvm_write_total);
+}
+
+/** @verifies SWR-BSW-018 : a saturated count restored after a restart is still announced once */
+void test_saturated_count_is_broadcast_once_after_restart(void)
+{
+    uint16 i;
+    for (i = 0u; i < 300u; i++) {
+        report(DEM_EVENT_STATUS_PASSED, 6u);
+        report(DEM_EVENT_STATUS_FAILED, 6u);
+    }
+    Dem_MainFunction();
+    restart();
+    mock_nvm_write_total = 0u;
+    report(DEM_EVENT_STATUS_FAILED, 10u);
+    Dem_MainFunction();
+    Dem_MainFunction();
+    TEST_ASSERT_EQUAL_UINT32(255u, occurrences());
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_nvm_write_total);
+}
+
+/* ==================================================================
  * Test runner
  * ================================================================== */
 
@@ -522,6 +652,14 @@ int main(void)
     RUN_TEST(test_Dem_MainFunction_no_duplicate_broadcast);
     RUN_TEST(test_Dem_MainFunction_no_broadcast_without_pdu_config);
     RUN_TEST(test_Dem_SetDtcCode_invalid_id);
+
+    RUN_TEST(test_lasting_fault_is_broadcast_and_stored_once);
+    RUN_TEST(test_fault_after_healing_is_a_new_occurrence);
+    RUN_TEST(test_partial_healing_is_not_a_new_occurrence);
+    RUN_TEST(test_restart_keeps_the_count_and_broadcasts_once);
+    RUN_TEST(test_fault_present_after_clear_is_broadcast_again);
+    RUN_TEST(test_flickering_fault_stops_writing_at_255);
+    RUN_TEST(test_saturated_count_is_broadcast_once_after_restart);
 
     return UNITY_END();
 }

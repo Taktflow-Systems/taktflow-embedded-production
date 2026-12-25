@@ -1,0 +1,11 @@
+schema: xil.scenario/1
+name: found-sensors-silent-after-a-freeze
+notes: >-
+  Campaign 001, a24c7a66f073c3b3. After a freeze during a flood the FZC sent nothing but its heartbeat: the send
+  confirmations were lost with the overflow of its socket (drive-chain.md R29).
+verifies: [FSR-014]
+duration_ms: 13000
+steps:
+  - {at_ms: 6600, do: bus.flood, with: {id: 0x014}, for_ms: 3500}
+  - {at_ms: 9190, do: node.freeze, with: {node: fzc}, for_ms: 1300}
+expect: []

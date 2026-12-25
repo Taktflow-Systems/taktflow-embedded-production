@@ -55,13 +55,13 @@ Requirement: `T_detect ≤ FTTI`
 |--------|---------|-------|------|----------|-------------|------|--------|
 | 0x012 | RZC_Heartbeat | 50ms | 3 | 50×4+10=210ms | SG-008 | 100ms | **FAIL** |
 | 0x300 | Motor_Status | 100ms | 3 | 100×4+10=410ms | SG-005 | 200ms | **FAIL** |
-| 0x301 | Motor_Current | 100ms | 3 | 100×4+10=410ms | SG-005 | 200ms | **FAIL** |
+| 0x301 | Motor_Current | 10ms | 3 | 10×4+10=50ms | SG-005 | 200ms | 150ms ✓ |
 | 0x302 | Motor_Temperature | 100ms | 3 | 100×4+10=410ms | SG-005 | 200ms | **FAIL** |
 | 0x303 | Battery_Status | 1000ms | 3 | 1000×4+10=4010ms | SG-006 | 1000ms | **FAIL** |
 
 ## 3. FTTI Violations Summary
 
-**12 out of 20 E2E messages violate FTTI** with MaxDeltaCounter=3.
+**10 out of 20 E2E messages violate FTTI** with MaxDeltaCounter=3.
 
 ### 3.1 Root Cause
 
@@ -122,7 +122,7 @@ meets FTTI. E2E on feedback is backup path. Documented in MISRA deviation regist
 | 0x201 | Brake_Status | 3 | 0 | 60ms | Deviation accepted (backup) |
 | 0x211 | Motor_Cutoff_Req | 3 | 1 | 110ms | Meets SG-005 (200ms) |
 | 0x300 | Motor_Status | 3 | 0 | 110ms | Meets SG-005 (200ms) |
-| 0x301 | Motor_Current | 3 | 0 | 110ms | Meets SG-005 (200ms) |
+| 0x301 | Motor_Current | 3 | 3 | 50ms | Already meets SG-005 (200ms), cycle 10ms since 2026-12-25 (SWR-RZC-007) |
 | 0x302 | Motor_Temperature | 3 | 0 | 110ms | Meets SG-005 (200ms) |
 | 0x303 | Battery_Status | 3 | 0 | 1010ms | Deviation: 10ms over, thermal margin |
 

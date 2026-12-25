@@ -22,17 +22,7 @@ static uint8 e2e_last_alive[SC_MB_COUNT];
 /** Per-message E2E state: first message flag (no alive check on first) */
 static boolean e2e_first_rx[SC_MB_COUNT];
 
-/** Boot grace counter — skip E2E enforcement for first N ticks after init.
- *  On real hardware (10ms tick), 5 ticks = 50ms is plenty.
- *  On POSIX SIL (Docker), containers take 1-2s to stabilize E2E alive
- *  counters — extend grace to avoid false E2E_FAIL relay kill at boot. */
-#ifdef PLATFORM_POSIX
-#define SC_E2E_GRACE_TICKS  1000u  /* 10000ms — Docker/VPS boot margin */
-#elif defined(PLATFORM_HIL)
-#define SC_E2E_GRACE_TICKS  1000u  /* 10s — HIL: ECUs + Docker vECUs boot at different times */
-#else
-#define SC_E2E_GRACE_TICKS  5u     /* 50ms — production hardware (all ECUs power simultaneously) */
-#endif
+/** Boot grace counter: no E2E enforcement for the first SC_E2E_GRACE_TICKS after init */
 static uint16 e2e_grace_remaining;
 
 /** Per-message consecutive failure counter */
@@ -98,10 +88,9 @@ boolean SC_E2E_Check(const uint8* data, uint8 dlc, uint8 dataId,
     uint8 expected_crc;
     uint8 received_crc;
     uint8 alive;
-#ifndef PLATFORM_HIL
     uint8 expected_alive;
-#endif
     boolean valid = TRUE;
+    boolean intact;
     uint8 i;
     uint8 payload_len;
 
@@ -139,29 +128,27 @@ boolean SC_E2E_Check(const uint8* data, uint8 dlc, uint8 dataId,
         valid = FALSE;
     }
 
-    /* Verify alive counter (skip on first reception).
-     * HIL: Skip entirely — gs_usb bridge + Docker vECU timing jitter
-     * causes alive counter gaps that trigger false failures. CRC + DataID
-     * provide sufficient integrity for bench testing. */
-#ifndef PLATFORM_HIL
-    if ((valid == TRUE) && (e2e_first_rx[msgIndex] == FALSE)) {
+    /* An intact frame is the reference of the next one, also after a gap: one lost frame is one failure */
+    intact = valid;
+
+    /* Verify alive counter (skip on first reception) */
+    if ((SC_E2E_CHECK_ALIVE == TRUE) && (valid == TRUE) && (e2e_first_rx[msgIndex] == FALSE)) {
         expected_alive = (uint8)((e2e_last_alive[msgIndex] + 1u) & 0x0Fu);
         if (alive != expected_alive) {
             valid = FALSE;
         }
     }
-#endif
 
     /* Update state */
-    if (valid == TRUE) {
+    if (intact == TRUE) {
         e2e_last_alive[msgIndex] = alive;
         e2e_first_rx[msgIndex]   = FALSE;
+    }
+    if (valid == TRUE) {
         e2e_fail_count[msgIndex] = 0u;
-#ifdef PLATFORM_POSIX
-        /* SIL: clear latch on valid frame — Docker jitter causes
-         * transient E2E failures that should not be permanent. */
-        e2e_failed[msgIndex] = FALSE;
-#endif
+        if (SC_E2E_CLEAR_LATCH_ON_VALID == TRUE) {
+            e2e_failed[msgIndex] = FALSE;
+        }
     } else {
         e2e_fail_count[msgIndex]++;
         if (e2e_fail_count[msgIndex] >= SC_E2E_MAX_CONSEC_FAIL) {
@@ -182,14 +169,9 @@ boolean SC_E2E_IsMsgFailed(uint8 msgIndex)
 
 boolean SC_E2E_IsAnyCriticalFailed(void)
 {
-#ifdef PLATFORM_POSIX
-    /* SIL: disable E2E enforcement entirely.  Docker scheduling causes
-     * CRC mismatches and alive counter jumps that are not real failures.
-     * The SC relay stays energized unconditionally on POSIX.
-     * Production: full E2E enforcement below. */
-    (void)e2e_grace_remaining;
-    return FALSE;
-#endif
+    if (SC_E2E_REPORT_FAILURE == FALSE) {
+        return FALSE;
+    }
 
     /* Boot grace period — E2E alive counters need N valid frames to sync.
      * During grace, report OK to prevent relay kill from boot transient. */
@@ -223,7 +205,7 @@ boolean SC_E2E_IsAnyCriticalFailed(void)
 uint8 SC_E2E_ComputeCRC8(const uint8* data, uint8 len)
 {
     /* Standalone CRC-8 for SC_Status TX (SWR-SC-030). Poly 0x1D, init 0xFF, XOR-out 0xFF.
-     * Not guarded by PLATFORM_POSIX — SC_Status TX is active on both platforms. */
+     * SC_Status TX is active with every timing set. */
     uint8 crc = SC_CRC8_INIT;
     uint8 i;
     uint8 j;

@@ -1,0 +1,54 @@
+schema: xil.scenario/1
+name: legacy-sil-014-long-duration
+seed: 1
+duration_ms: 66250
+steps:
+- at_ms: 6000
+  do: driver.pedal
+  with:
+    pct: 50
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: state_kept
+  state: RUN
+  from_ms: 6000
+- check: frame_seen
+  message: Motor_Temperature
+  after_ms: 6000
+  within_ms: 1000
+- check: signal_range
+  signal: Motor_Temperature.WindingTemp1_C
+  max: 90
+  from_ms: 6000
+- check: frame_seen
+  message: Motor_Status
+  after_ms: 8000
+  within_ms: 1000
+- check: signal_range
+  signal: Motor_Status.MotorSpeed_RPM
+  min: 1
+  from_ms: 8000
+verifies:
+- SWR-BSW-001
+notes: 'Imported from test/sil/scenarios/sil_014_long_duration.yaml, old id SIL-014.
+
+  Lost: check 2 (alive_counter_wrap): number of alive counter wraps; only the standing
+  end-to-end rule judges the counters.
+
+  Lost: check 3 (can_timing_jitter): heartbeat jitter limit; only the standing rules
+  judge it: 10 percent for CVC, FZC and RZC, looser (20 percent and 2 ms) for the
+  others.
+
+  Lost: check 5 (battery_soc_monotonic): battery charge only falls; Battery_Status
+  carries no charge signal.
+
+  Lost: check 6 (no_stuck_signals): no more than 200 identical frames in a row.
+
+  Note: baseline battery_soc is not recorded; no check compares against it.
+
+  Note: baseline alive_counters is not recorded; no check compares against it.
+
+  Note: the single neutral steer and brake frames of normal_drive are not sent (the
+  CVC overwrites them).'

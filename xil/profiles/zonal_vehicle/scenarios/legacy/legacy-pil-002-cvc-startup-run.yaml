@@ -1,0 +1,24 @@
+schema: xil.scenario/1
+name: legacy-pil-002-cvc-startup-run
+seed: 1
+duration_ms: 15000
+steps: []
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 15000
+- check: frame_seen
+  message: Vehicle_State
+  after_ms: 6000
+  within_ms: 1000
+verifies:
+- SWR-CVC-002
+- SWR-CVC-003
+- TSR-031
+notes: 'Imported from test/pil/scenarios/pil_002_cvc_startup_run.yaml, old id PIL-002.
+
+  Lost: check 3 (e2e): checksum and alive counter of Vehicle_State; only the standing
+  end-to-end rule judges them.
+
+  Lost: check 4 (timing): period 10 ms within 25 percent; only the standing cycle
+  time rule judges it.'

@@ -1,0 +1,14 @@
+schema: xil.scenario/1
+name: fzc-heartbeat-loss
+notes: "The FZC heartbeat disappears from the bus while driving."
+verifies: [SG-008]
+duration_ms: 14000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 40}}
+  - {at_ms: 10000, do: bus.drop, with: {id: 17}}
+expect:
+  - {check: state_reached, state: RUN, after_ms: 0, within_ms: 7000}
+  - {check: signal_range, signal: truth.speed_mps, min: 0.5, from_ms: 9000, to_ms: 10000}
+  - {check: state_reached, state: [DEGRADED, LIMP, SAFE_STOP, SHUTDOWN], after_ms: 10000}
+  - {check: state_reached, state: [SAFE_STOP, SHUTDOWN], after_ms: 10000, within_ms: 500}
+  - {check: signal_range, signal: truth.drive_torque_nm, min: -0.01, max: 0.01, from_ms: 10600}

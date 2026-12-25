@@ -38,6 +38,13 @@ void SC_Heartbeat_NotifyRx(uint8 ecuIndex);
 void SC_Heartbeat_Monitor(void);
 
 /**
+ * @brief  Judge heartbeats from now on, without waiting for the rest of the start-up grace
+ * @return None
+ * @note   Called once when the relay closes: each ECU has sent by then, so a silent one is lost, not late.
+ */
+void SC_Heartbeat_EndStartupGrace(void);
+
+/**
  * @brief  Check if a specific ECU has timed out
  *
  * @param  ecuIndex  SC_ECU_CVC, SC_ECU_FZC, or SC_ECU_RZC
@@ -50,6 +57,13 @@ boolean SC_Heartbeat_IsTimedOut(uint8 ecuIndex);
  * @return TRUE if at least one ECU timeout is confirmed
  */
 boolean SC_Heartbeat_IsAnyConfirmed(void);
+
+/**
+ * @brief  Check that every monitored ECU sends a valid heartbeat now
+ * @return TRUE if each was received within the timeout and has no content fault
+ * @note   Cyclic context only; also counts during the start-up grace.
+ */
+boolean SC_Heartbeat_IsAllAlive(void);
 
 /**
  * @brief  Check if FZC brake fault flag is set

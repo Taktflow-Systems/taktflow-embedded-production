@@ -136,6 +136,18 @@ void tearDown(void) { }
  * SWR-BSW-014: Sensor Injection → Read Round-Trip
  * ================================================================== */
 
+/** @verifies SSR-CVC-005 — before any injection the pedals read released, not a rail value */
+void test_IoHwAb_Posix_pedal_default_is_released(void)
+{
+    uint16 a0 = 0u;
+    uint16 a1 = 0u;
+
+    TEST_ASSERT_EQUAL(E_OK, IoHwAb_ReadPedalAngle(0u, &a0));
+    TEST_ASSERT_EQUAL(E_OK, IoHwAb_ReadPedalAngle(1u, &a1));
+    TEST_ASSERT_EQUAL_UINT16(410u, a0);
+    TEST_ASSERT_EQUAL_UINT16(410u, a1);
+}
+
 /** @verifies SWR-BSW-014 — inject pedal angle, read it back */
 void test_IoHwAb_Posix_inject_pedal_angle_sensor0(void)
 {
@@ -435,6 +447,7 @@ int main(void)
     UNITY_BEGIN();
 
     /* Sensor injection round-trip */
+    RUN_TEST(test_IoHwAb_Posix_pedal_default_is_released);
     RUN_TEST(test_IoHwAb_Posix_inject_pedal_angle_sensor0);
     RUN_TEST(test_IoHwAb_Posix_inject_pedal_angle_sensor1);
     RUN_TEST(test_IoHwAb_Posix_inject_steering_angle);

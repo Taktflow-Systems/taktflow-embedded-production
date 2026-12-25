@@ -1,0 +1,18 @@
+schema: xil.scenario/1
+name: legacy-hil-007-vehicle-state-machine
+seed: 1
+duration_ms: 11000
+steps: []
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 10000
+- check: frame_seen
+  message: Vehicle_State
+  after_ms: 10000
+  within_ms: 1000
+verifies:
+- TSR-005
+- SSR-CVC-016
+notes: Imported from test/hil/scenarios/hil_007_vehicle_state_machine.yaml, old id
+  HIL-007.

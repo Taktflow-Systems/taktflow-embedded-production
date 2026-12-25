@@ -44,7 +44,8 @@ static const char * const diag_event_names[CVC_EVT_COUNT] = {
     "ESTOP", "SC_KILL",
     "FAULT_CLR", "CAN_RESTORED", "VEH_STOPPED",
     "MOTOR_CUTOFF", "BRAKE_FAULT", "STEER_FAULT",
-    "BATT_WARN", "BATT_CRIT", "CREEP"
+    "BATT_WARN", "BATT_CRIT", "CREEP",
+    "THERMAL_WARN", "THERMAL_LIMP", "THERMAL_STOP", "LIDAR_FAULT"
 };
 #else
 #define VSM_DIAG(fmt, ...) ((void)0)
@@ -95,7 +96,11 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_STEERING_FAULT     -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_WARN       -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_CRIT       -> (invalid)    */
-        CVC_STATE_INVALID      /* EVT_CREEP_FAULT        -> (invalid)    */
+        CVC_STATE_INVALID,     /* EVT_CREEP_FAULT        -> (invalid)    */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_STOP       */
+        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
     },
     /* CVC_STATE_RUN */
     {
@@ -115,7 +120,11 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_SAFE_STOP,   /* EVT_STEERING_FAULT     -> SAFE_STOP (ASIL D)   */
         CVC_STATE_DEGRADED,    /* EVT_BATTERY_WARN       -> DEGRADED (graceful degradation) */
         CVC_STATE_LIMP,        /* EVT_BATTERY_CRIT       -> LIMP (reduced torque + speed limit) */
-        CVC_STATE_SAFE_STOP    /* EVT_CREEP_FAULT        -> SAFE_STOP    */
+        CVC_STATE_SAFE_STOP,   /* EVT_CREEP_FAULT        -> SAFE_STOP    */
+        CVC_STATE_DEGRADED,    /* EVT_THERMAL_WARN       */
+        CVC_STATE_DEGRADED,    /* EVT_THERMAL_LIMP       */
+        CVC_STATE_SAFE_STOP,   /* EVT_THERMAL_STOP       */
+        CVC_STATE_DEGRADED     /* EVT_LIDAR_FAULT        */
     },
     /* CVC_STATE_DEGRADED */
     {
@@ -135,7 +144,11 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_SAFE_STOP,   /* EVT_STEERING_FAULT     -> SAFE_STOP    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_WARN       -> (already degraded) */
         CVC_STATE_LIMP,        /* EVT_BATTERY_CRIT       -> LIMP         */
-        CVC_STATE_SAFE_STOP    /* EVT_CREEP_FAULT        -> SAFE_STOP    */
+        CVC_STATE_SAFE_STOP,   /* EVT_CREEP_FAULT        -> SAFE_STOP    */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
+        CVC_STATE_LIMP,        /* EVT_THERMAL_LIMP       */
+        CVC_STATE_SAFE_STOP,   /* EVT_THERMAL_STOP       */
+        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
     },
     /* CVC_STATE_LIMP */
     {
@@ -155,7 +168,11 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_SAFE_STOP,   /* EVT_STEERING_FAULT     -> SAFE_STOP    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_WARN       -> (invalid)    */
         CVC_STATE_SAFE_STOP,   /* EVT_BATTERY_CRIT       -> SAFE_STOP    */
-        CVC_STATE_SAFE_STOP    /* EVT_CREEP_FAULT        -> SAFE_STOP    */
+        CVC_STATE_SAFE_STOP,   /* EVT_CREEP_FAULT        -> SAFE_STOP    */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
+        CVC_STATE_SAFE_STOP,   /* EVT_THERMAL_STOP       */
+        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
     },
     /* CVC_STATE_SAFE_STOP */
     {
@@ -175,7 +192,11 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_STEERING_FAULT     -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_WARN       -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_CRIT       -> (invalid)    */
-        CVC_STATE_INVALID      /* EVT_CREEP_FAULT        -> (invalid)    */
+        CVC_STATE_INVALID,     /* EVT_CREEP_FAULT        -> (invalid)    */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_STOP       */
+        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
     },
     /* CVC_STATE_SHUTDOWN */
     {
@@ -195,7 +216,11 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_STEERING_FAULT     -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_WARN       -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_CRIT       -> (invalid)    */
-        CVC_STATE_INVALID      /* EVT_CREEP_FAULT        -> (invalid)    */
+        CVC_STATE_INVALID,     /* EVT_CREEP_FAULT        -> (invalid)    */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_STOP       */
+        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
     }
 };
 
@@ -208,6 +233,9 @@ static uint8 current_state;
 
 /** @brief  Initialization flag — TRUE after Swc_VehicleState_Init() */
 static uint8 initialized;
+
+/** @brief  Derating of the last valid Motor_Temperature; 100 (nothing to judge) before the first */
+static uint32 last_derating;
 
 /** @brief  Pending self-test pass flag — held until heartbeats validated */
 static uint8 self_test_pass_pending;
@@ -266,12 +294,8 @@ static uint8 fault_confirm_count[4];
 #define CVC_FAULT_IDX_MOTOR_RZC      3u
 #define CVC_FAULT_CONFIRM_COUNT      4u
 
-/* Fresh-read confirmation source for brake fault.
- * In SIL, FZC only transmits 0x210 Brake_Fault when something actually goes
- * wrong (COM_TX_MODE_DIRECT); the steady-state fault indication lives on
- * 0x201 Brake_Status.BrakeFaultStatus (PERIODIC). If we confirm against the
- * 0x210 shadow it stays 0 forever and the fault never gets confirmed even
- * when the bridge has correctly written brake_fault=1 into RTE from 0x201. */
+/* Fresh-read sources for the brake fault: the periodic 0x201 status and, for it, the 0x210 event too.
+ * The FZC sends 0x210 only while there is a fault, so either one confirms it. */
 #define CVC_FAULT_COM_BRAKE         CVC_COM_SIG_BRAKE_STATUS_BRAKE_FAULT_STATUS
 #define CVC_FAULT_COM_MOTOR_CUTOFF  CVC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE /**< 109u */
 #define CVC_FAULT_COM_STEERING      0xFFu /**< Not bridged via Com             */
@@ -295,6 +319,7 @@ void Swc_VehicleState_Init(void)
     current_state          = CVC_STATE_INIT;
     initialized            = TRUE;
     self_test_pass_pending = FALSE;
+    last_derating          = 100u;
     init_hold_counter      = 0u;
     safe_stop_clear_count  = 0u;
 #ifdef SIL_DIAG
@@ -399,6 +424,7 @@ void Swc_VehicleState_OnEvent(uint8 event)
             case CVC_EVT_PEDAL_FAULT_DUAL:   latch_idx = CVC_LATCH_IDX_PEDAL_DUAL;   break;
             case CVC_EVT_CAN_TIMEOUT_DUAL:   latch_idx = CVC_LATCH_IDX_CAN_DUAL;     break;
             case CVC_EVT_BATTERY_CRIT:       latch_idx = CVC_LATCH_IDX_BATTERY_CRIT; break;
+            case CVC_EVT_THERMAL_STOP:       latch_idx = CVC_LATCH_IDX_THERMAL;      break;
             default: break;
         }
         if (latch_idx != 0xFFu)
@@ -446,6 +472,11 @@ static void Swc_VehicleState_ConfirmFault(
             {
                 uint8 fresh_val = 0u;
                 (void)Com_ReceiveSignal(comSignalId, &fresh_val);
+                /* 0x210 comes at once; waiting for 0x201 misses SG-004. One valid event is enough: fail-safe */
+                if ((fresh_val == 0u) && (faultIdx == CVC_FAULT_IDX_BRAKE))
+                {
+                    (void)Com_ReceiveSignal(CVC_COM_SIG_BRAKE_FAULT_FAULT_TYPE, &fresh_val);
+                }
                 if (fresh_val == 0u)
                 {
                     confirmed = FALSE;
@@ -509,6 +540,9 @@ void Swc_VehicleState_MainFunction(void)
     uint32 motor_speed     = 0u;
     uint32 torque_request  = 0u;
     uint32 pedal_position  = 0u;
+    uint32 derating        = 100u;
+    uint32 lidar_status    = 0u;
+    uint8  lidar_lost      = FALSE;
 
     if (initialized != TRUE)
     {
@@ -529,6 +563,23 @@ void Swc_VehicleState_MainFunction(void)
     (void)Rte_Read(CVC_SIG_MOTOR_SPEED,    &motor_speed);
     (void)Rte_Read(CVC_SIG_TORQUE_REQUEST, &torque_request);
     (void)Rte_Read(CVC_SIG_PEDAL_POSITION, &pedal_position);
+    (void)Rte_Read(CVC_SIG_MOTOR_TEMPERATURE_DERATING_PERCENT, &derating);
+
+    (void)Rte_Read(CVC_SIG_LIDAR_DISTANCE_SENSOR_STATUS, &lidar_status);
+
+    /* TSR-021: the FZC asks for DEGRADED after 2 s of lidar fault; a 0x220 that is lost or failed its check
+     * three times leaves the CVC as blind */
+    if ((lidar_status == CVC_LIDAR_STATUS_DEGRADE) ||
+        (Com_GetRxPduQuality(CVC_COM_RX_LIDAR_DISTANCE) != COM_SIGNAL_QUALITY_FRESH)) {
+        lidar_lost = TRUE;
+    }
+
+    /* Without a valid frame Com holds no report: keep the last one, a lost message must not improve the state */
+    if (Com_GetRxPduQuality(CVC_COM_RX_MOTOR_TEMPERATURE) == COM_SIGNAL_QUALITY_FRESH) {
+        last_derating = derating;
+    } else {
+        derating = last_derating;
+    }
 
     /* If Motor_Status PDU timed out, Com zeroed motor_fault_rzc to 0.
      * Treat timed-out signal as fault (1) — not "OK" (0). Prevents false
@@ -748,6 +799,37 @@ void Swc_VehicleState_MainFunction(void)
     }
 #endif
 
+    /* Motor derating of the RZC decides the vehicle state (TSR-009) */
+#ifndef PLATFORM_HIL
+    if ((current_state != CVC_STATE_INIT) && (post_init_grace_counter == 0u))
+    {
+        if (derating == 0u)
+        {
+            Swc_VehicleState_OnEvent(CVC_EVT_THERMAL_STOP);
+        }
+        else if (derating == 50u)
+        {
+            /* From RUN this gives DEGRADED first, then LIMP: one step at a time (FSR-019) */
+            Swc_VehicleState_OnEvent(CVC_EVT_THERMAL_LIMP);
+        }
+        else if (derating == 75u)
+        {
+            Swc_VehicleState_OnEvent(CVC_EVT_THERMAL_WARN);
+        }
+        else
+        {
+            /* Full power: nothing to report; LIMP has no way back (FSR-019) */
+        }
+    }
+#endif
+
+#ifndef PLATFORM_HIL
+    if ((current_state == CVC_STATE_RUN) && (post_init_grace_counter == 0u) && (lidar_lost == TRUE))
+    {
+        Swc_VehicleState_OnEvent(CVC_EVT_LIDAR_FAULT);
+    }
+#endif
+
     /* Creep guard (SG-012 / HE-017 ASIL D) — detect torque at standstill
      * without driver intent.  Uses latching detection: once torque appears
      * while motor is at standstill, keep counting even as motor spins up
@@ -803,6 +885,8 @@ void Swc_VehicleState_MainFunction(void)
      *   - pedal_fault    (EVT_PEDAL_FAULT_SINGLE -> DEGRADED)
      *   - motor_cutoff   (EVT_MOTOR_CUTOFF -> DEGRADED)
      *   - battery_status (EVT_BATTERY_WARN -> DEGRADED) — must be NORMAL(2)
+     *   - derating       (EVT_THERMAL_WARN -> DEGRADED)
+     *   - lidar_lost     (EVT_LIDAR_FAULT -> DEGRADED)
      * Also check brake_fault for robustness: if brake_fault is non-zero
      * but not yet confirmed, premature clear would bounce RUN->SAFE_STOP
      * instead of the correct DEGRADED->SAFE_STOP path. */
@@ -811,7 +895,9 @@ void Swc_VehicleState_MainFunction(void)
         (motor_cutoff == 0u) &&
         (motor_fault_rzc == 0u) &&
         (brake_fault == 0u) &&
-        (battery_status == 2u))
+        (battery_status == 2u) &&
+        (derating != 75u) && (derating != 50u) && (derating != 0u) &&
+        (lidar_lost == FALSE))
     {
         Swc_VehicleState_OnEvent(CVC_EVT_FAULT_CLEARED);
     }
@@ -900,7 +986,9 @@ void Swc_VehicleState_MainFunction(void)
             steering_fault, /* CVC_LATCH_IDX_STEERING     */
             pedal_fault,    /* CVC_LATCH_IDX_PEDAL_DUAL   */
             ((fzc_comm == CVC_COMM_TIMEOUT) && (rzc_comm == CVC_COMM_TIMEOUT)) ? 1u : 0u,  /* CVC_LATCH_IDX_CAN_DUAL */
-            (battery_status != 2u) ? 1u : 0u  /* CVC_LATCH_IDX_BATTERY_CRIT — clear when NORMAL(2) */
+            (battery_status != 2u) ? 1u : 0u,  /* CVC_LATCH_IDX_BATTERY_CRIT — clear when NORMAL(2) */
+            0u,                                /* CVC_LATCH_IDX_CREEP        */
+            (derating == 0u) ? 1u : 0u         /* CVC_LATCH_IDX_THERMAL      */
         };
 
         uint8 all_latches_clear = TRUE;

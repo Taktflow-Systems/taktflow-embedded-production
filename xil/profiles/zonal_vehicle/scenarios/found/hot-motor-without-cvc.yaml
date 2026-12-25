@@ -1,0 +1,10 @@
+schema: xil.scenario/1
+name: found-hot-motor-without-cvc
+notes: >-
+  Campaign 001, 8a8465eacb03419d. The CVC is gone and the relay open: a motor without power needs no derating.
+verifies: [TSR-009]
+duration_ms: 7500
+steps:
+  - {at_ms: 6000, do: node.kill, with: {node: cvc}}
+  - {at_ms: 6000, do: plant.motor_temp, with: {temp_c: 75}}
+expect: []

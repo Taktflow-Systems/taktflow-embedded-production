@@ -1,0 +1,29 @@
+schema: xil.scenario/1
+name: legacy-hil-024-tcu-uds-session
+seed: 1
+duration_ms: 8000
+steps:
+- at_ms: 6000
+  do: bus.inject
+  with:
+    id: 2015
+    data: '0210010000000000'
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: TCU_Heartbeat
+  after_ms: 6000
+  within_ms: 2000
+- check: frame_seen
+  message: UDS_Resp_TCU
+  after_ms: 6000
+  within_ms: 2000
+verifies:
+- SWR-TCU-002
+- SWR-TCU-004
+notes: 'Imported from test/hil/scenarios/hil_024_tcu_uds_session.yaml, old id HIL-024.
+
+  Note: the old check waived the TCU response the description demands; it is checked
+  here.'

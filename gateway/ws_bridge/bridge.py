@@ -86,7 +86,7 @@ class TelemetryState:
         self.battery_status = 2  # normal
 
         self.lidar_distance_cm = 500
-        self.lidar_zone = 3  # clear
+        self.lidar_zone = 0  # clear
         self.lidar_signal_strength = 8000
         self.lidar_sensor_status = 0
 
@@ -514,9 +514,7 @@ def _update_signal(msg_name: str, sig_name: str, payload: str):
             if val > 0:
                 state.lidar_distance_cm = val
         elif sig_name in ("ObstacleZone", "Zone"):
-            val = _parse_int(payload)
-            if val > 0:
-                state.lidar_zone = val
+            state.lidar_zone = _parse_int(payload)
         elif sig_name in ("SignalStrength",):
             val = _parse_int(payload)
             if val > 0:

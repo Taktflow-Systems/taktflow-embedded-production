@@ -1,0 +1,24 @@
+schema: xil.scenario/1
+name: legacy-hil-053-rzc-uds-motor-did
+seed: 1
+duration_ms: 9000
+steps:
+- at_ms: 6000
+  do: bus.inject
+  with:
+    id: 2018
+    data: 0322f03000000000
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: UDS_Resp_RZC
+  after_ms: 6000
+  within_ms: 3000
+verifies:
+- SWR-RZC-DCM-001
+notes: 'Imported from test/hil/scenarios/hil_053_rzc_uds_motor_did.yaml, old id HIL-053.
+
+  Lost: the response bytes and the current value (only the presence of the response
+  is checked).'

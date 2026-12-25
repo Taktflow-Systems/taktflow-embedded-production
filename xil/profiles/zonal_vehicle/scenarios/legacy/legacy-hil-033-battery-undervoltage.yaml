@@ -1,0 +1,28 @@
+schema: xil.scenario/1
+name: legacy-hil-033-battery-undervoltage
+seed: 1
+duration_ms: 14000
+steps:
+- at_ms: 6000
+  do: plant.battery
+  with:
+    mv: 9000
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: state_reached
+  state:
+  - DEGRADED
+  - LIMP
+  - SAFE_STOP
+  - SHUTDOWN
+  within_ms: 8000
+  after_ms: 6000
+verifies:
+- TSR-046
+- SSR-RZC-001
+notes: 'Imported from test/hil/scenarios/hil_033_battery_undervoltage.yaml, old id
+  HIL-033.
+
+  Lost: the state of charge forced along with the voltage (plant.battery has none).'

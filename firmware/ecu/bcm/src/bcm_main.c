@@ -16,6 +16,7 @@
  * @standard AUTOSAR, ISO 26262 Part 6 (QM)
  * @copyright Taktflow Systems 2026
  */
+#include "Main_Tick.h"
 #include "Std_Types.h"
 #include "Sil_Time.h"
 #include "Bcm_Cfg.h"
@@ -129,7 +130,7 @@ static const CanIf_TxPduConfigType canif_tx_config[] = {
     { 0x016u, BCM_COM_TX_BCM_HEARTBEAT,       4u, 0u },  /* PDU 0: BCM heartbeat   */
     { 0x400u, BCM_COM_TX_LIGHT_STATUS,        8u, 0u },  /* PDU 1: Light status     */
     { 0x401u, BCM_COM_TX_INDICATOR_STATE,     8u, 0u },  /* PDU 2: Indicator state  */
-    { 0x402u, BCM_COM_TX_DOOR_LOCK_STATUS,    8u, 0u },  /* PDU 3: Door lock state  */
+    { 0x402u, BCM_COM_TX_DOOR_LOCK_STATUS,    8u, CAN_HTH_QUEUED },  /* PDU 3: event, every frame */
 };
 
 /** CanIf RX PDU routing: CAN ID -> Com RX PDU */
@@ -180,6 +181,9 @@ static void Bcm_Heartbeat_500ms(void)
     uint8 ecu_id = 0x06u;  /* BCM = ECU 6 */
     (void)Com_SendSignal(BCM_COM_SIG_BCM_HEARTBEAT_ALIVE_COUNTER, &alive);
     (void)Com_SendSignal(BCM_COM_SIG_BCM_HEARTBEAT_ECU_ID, &ecu_id);
+    /* Com reloads TX signals from their RTE slots before it sends */
+    (void)Rte_Write(BCM_SIG_BCM_HEARTBEAT_ALIVE_COUNTER, (uint32)alive);
+    (void)Rte_Write(BCM_SIG_BCM_HEARTBEAT_ECU_ID, (uint32)ecu_id);
     bcm_hb_alive_counter++;
 }
 
@@ -230,9 +234,17 @@ int main(void)
     bcm_hb_alive_counter = 0u;
     {
     uint8 hb_tick = 0u;
+    uint32 next_us = Sil_Time_GetTickUs();
     while (shutdown_requested == 0u) {
         /* Sleep 10ms (10000 microseconds) */
-        Sil_Time_Sleep((uint32)BCM_RTE_PERIOD_MS * 1000u); /* tick from codegen */
+        /* Sleep to the next absolute tick so late wake-ups do not add up */
+        next_us += (uint32)BCM_RTE_PERIOD_MS * 1000u;
+        if ((sint32)(Sil_Time_GetTickUs() - next_us) > (sint32)(MAIN_TICK_MAX_BACKLOG * (uint32)BCM_RTE_PERIOD_MS * 1000u)) {
+            next_us = Sil_Time_GetTickUs();
+        }
+        if ((sint32)(next_us - Sil_Time_GetTickUs()) > 0) {
+            Sil_Time_Sleep(next_us - Sil_Time_GetTickUs());
+        }
 
         /* BSW CAN processing: receive frames from bus */
         Can_MainFunction_Read();
@@ -242,7 +254,7 @@ int main(void)
         Bcm_ComBridge_10ms();
 
         /* RTE scheduler dispatches all configured runnables */
-        Rte_MainFunction();
+        Main_TickRunMs(Rte_MainFunction, BCM_RTE_PERIOD_MS);
 
         /* Bridge again after RTE: push SWC outputs to Com */
         Bcm_ComBridge_10ms();

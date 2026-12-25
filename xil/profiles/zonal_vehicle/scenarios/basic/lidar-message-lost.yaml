@@ -1,0 +1,14 @@
+schema: xil.scenario/1
+name: lidar-message-lost
+notes: >-
+  Lidar_Distance (0x220) is lost for two seconds while driving. The CVC has no obstacle data then and goes to
+  DEGRADED (TSR-021); it returns to RUN when the message is back. The FZC still brakes on its own.
+verifies: [SG-007]
+duration_ms: 14000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 30}}
+  - {at_ms: 9000, do: bus.drop, with: {id: 0x220}, for_ms: 2000}
+expect:
+  - {check: state_reached, state: RUN, after_ms: 0, within_ms: 7000}
+  - {check: state_reached, state: DEGRADED, after_ms: 9000, within_ms: 200}
+  - {check: state_reached, state: RUN, after_ms: 11000, within_ms: 200}

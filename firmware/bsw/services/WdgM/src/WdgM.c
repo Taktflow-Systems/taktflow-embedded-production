@@ -24,10 +24,12 @@ typedef struct {
 static const WdgM_ConfigType*  wdgm_config = NULL_PTR;
 static WdgM_SeStateType        wdgm_se_state[WDGM_MAX_SE];
 static boolean                 wdgm_initialized = FALSE;
+static boolean                 wdgm_trigger_allowed = TRUE;
 static WdgM_GlobalStatusType   wdgm_global_status = WDGM_GLOBAL_STATUS_FAILED;
 
 /* Dem event ID for watchdog expiry */
-#define DEM_EVENT_WDGM_EXPIRED  15u
+/** Only for a configuration that names no event: every ECU sets its own (SWR-BSW-021) */
+#define DEM_EVENT_WDGM_DEFAULT  15u
 #define DEM_EVENT_STATUS_FAILED_VAL 1u
 
 /* ---- API Implementation ---- */
@@ -52,7 +54,13 @@ void WdgM_Init(const WdgM_ConfigType* ConfigPtr)
     }
 
     wdgm_global_status = WDGM_GLOBAL_STATUS_OK;
+    wdgm_trigger_allowed = TRUE;
     wdgm_initialized = TRUE;
+}
+
+void WdgM_SetTriggerCondition(boolean Allowed)
+{
+    wdgm_trigger_allowed = Allowed;
 }
 
 Std_ReturnType WdgM_CheckpointReached(WdgM_SupervisedEntityIdType SEId)
@@ -107,7 +115,9 @@ void WdgM_MainFunction(void)
             if (se->failedCycleCount > se_cfg->FailedRefCycleTol) {
                 se->localStatus = WDGM_LOCAL_STATUS_EXPIRED;
                 SchM_Exit_WdgM_WDGM_EXCLUSIVE_AREA_0();
-                Dem_ReportErrorStatus(DEM_EVENT_WDGM_EXPIRED,
+                Dem_ReportErrorStatus((wdgm_config->expiredDemEventId != 0u)
+                                          ? wdgm_config->expiredDemEventId
+                                          : DEM_EVENT_WDGM_DEFAULT,
                                       DEM_EVENT_STATUS_FAILED_VAL);
             } else {
                 SchM_Exit_WdgM_WDGM_EXCLUSIVE_AREA_0();
@@ -128,7 +138,9 @@ void WdgM_MainFunction(void)
 
     if (all_ok != FALSE) {
         wdgm_global_status = WDGM_GLOBAL_STATUS_OK;
-        (void)Dio_FlipChannel(wdgm_config->wdtDioChannel);
+        if (wdgm_trigger_allowed != FALSE) {
+            (void)Dio_FlipChannel(wdgm_config->wdtDioChannel);
+        }
     } else {
         wdgm_global_status = WDGM_GLOBAL_STATUS_FAILED;
         /* Do NOT feed watchdog — TPS3823 will reset MCU */

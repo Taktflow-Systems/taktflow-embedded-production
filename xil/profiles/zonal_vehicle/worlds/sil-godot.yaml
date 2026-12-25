@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# Like sil.yaml, with the car moved by Godot (docs/platform/godot.md). Needs XIL_GODOT, the console program.
+# In WSL a Windows program (.exe) may be named; it is started headless with Windows paths.
+schema: xil.world/1
+name: sil-godot
+profile: zonal_vehicle
+notes: all seven ECU programs in simulated time, with the car as a rigid body in a headless Godot
+engine: {kind: lockstep}
+plant:
+  kind: godot
+  options:
+    model: xil.profiles.zonal_vehicle.godot:GodotVehicle
+    project: ../../../../../taktflow-vehicle-sim/godot   # or XIL_GODOT_PROJECT
+    # start: false and port: 7400 wait for a simulator started by hand
+nodes:
+  cvc:
+    binding: software
+    buses: {vcan0: can0}
+    options: {program: "{ecus}/cvc", env: {CAN_INTERFACE: vcan0, SPI_PEDAL_UDP_PORT: "9100"}, udp: [9100]}
+  fzc:
+    binding: software
+    buses: {vcan0: can0}
+    options: {program: "{ecus}/fzc", env: {CAN_INTERFACE: vcan0}}
+  rzc:
+    binding: software
+    buses: {vcan0: can0}
+    options: {program: "{ecus}/rzc", env: {CAN_INTERFACE: vcan0}}
+  sc:
+    binding: software
+    buses: {vcan0: can0}
+    options: {program: "{ecus}/sc", env: {CAN_INTERFACE: vcan0}, restart_env: {watchdog: {SC_RESET_CAUSE: watchdog}}}
+  bcm:
+    binding: software
+    buses: {vcan0: can0}
+    options: {program: "{ecus}/bcm", env: {CAN_INTERFACE: vcan0}}
+  icu:
+    binding: software
+    buses: {vcan0: can0}
+    options: {program: "{ecus}/icu", env: {CAN_INTERFACE: vcan0}}
+  tcu:
+    binding: software
+    buses: {vcan0: can0}
+    options: {program: "{ecus}/tcu", env: {CAN_INTERFACE: vcan0}}

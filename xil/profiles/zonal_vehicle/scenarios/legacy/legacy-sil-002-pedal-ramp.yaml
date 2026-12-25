@@ -1,0 +1,41 @@
+schema: xil.scenario/1
+name: legacy-sil-002-pedal-ramp
+seed: 1
+duration_ms: 57250
+steps:
+- at_ms: 6000
+  do: driver.pedal
+  with:
+    pct: 50
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: state_kept
+  state: RUN
+  from_ms: 6000
+- check: frame_seen
+  message: Vehicle_State
+  after_ms: 55250
+  within_ms: 1000
+- check: frame_seen
+  message: Torque_Request
+  after_ms: 55250
+  within_ms: 1000
+- check: frame_seen
+  message: Motor_Status
+  after_ms: 55250
+  within_ms: 1000
+- check: signal_range
+  signal: Motor_Status.MotorSpeed_RPM
+  min: 1
+  from_ms: 56250
+verifies:
+- SWR-CVC-001
+- SWR-RZC-001
+notes: 'Imported from test/sil/scenarios/sil_002_pedal_ramp.yaml, old id SIL-002.
+
+  Note: the single neutral steer and brake frames of normal_drive are not sent (the
+  CVC overwrites them).
+
+  Note: the description demands a turning motor, which the old file did not check.'

@@ -46,13 +46,13 @@ void Os_Task_Tcu_1ms(void)
 }
 
 /**
- * @brief   10 ms period-group task (0 runnables)
- * @note    Activated by schedule table OS_TABLE_TCU_10MS at every
- *          counter tick with tick % 10 == 0.
+ * @brief   50 ms period-group task (0 runnables)
+ * @note    Activated by schedule table OS_TABLE_TCU_50MS at every
+ *          counter tick with tick % 50 == 0.
  */
-void Os_Task_Tcu_10ms(void)
+void Os_Task_Tcu_50ms(void)
 {
-    Os_TaskMap_RunMappedFunctions(OS_TASK_TCU_10MS);
+    Os_TaskMap_RunMappedFunctions(OS_TASK_TCU_50MS);
 
     (void)TerminateTask();
 }

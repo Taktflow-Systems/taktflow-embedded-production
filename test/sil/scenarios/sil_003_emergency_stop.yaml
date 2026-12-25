@@ -126,7 +126,7 @@ verdicts:
   # --- VERDICT 2: E-Stop broadcast on CAN (SWR-CVC-019, SYS-028) ---
   - type: can_message
     can_id: 0x001
-    field: estop_active
+    field: EStop_Broadcast_Active
     expected: 1
     within_ms: 5000
     description: >
@@ -148,7 +148,7 @@ verdicts:
   # --- VERDICT 4: Torque command zeroed (SWR-CVC-011) ---
   - type: can_message
     can_id: 0x101
-    field: torque_request
+    field: Torque_Request_Command_pct
     expected: 0
     description: >
       [SWR-CVC-011] Torque_Request (0x101) must show 0% torque.
@@ -158,7 +158,7 @@ verdicts:
   # --- VERDICT 5: Steering centered (SWR-CVC-011) ---
   - type: can_message
     can_id: 0x102
-    field: steer_angle
+    field: Steer_Command_SteerAngleCmd
     expected: 0
     description: >
       [SWR-CVC-011] Steer_Command (0x102) must show 0° (center).

@@ -27,7 +27,6 @@ import argparse
 import json
 import logging
 import os
-import struct
 import sys
 import threading
 import time
@@ -37,7 +36,6 @@ from pathlib import Path
 from typing import Any, Optional
 
 import can
-import yaml
 
 try:
     from junit_xml import TestCase, TestSuite
@@ -49,6 +47,8 @@ try:
 except ImportError:
     paho_mqtt = None  # type: ignore[assignment]
 
+import hil_schema
+import scenario_checks
 from can_helpers import (
     check_e2e,
     check_heartbeat,
@@ -311,8 +311,9 @@ class CANBusMonitor:
                     self._message_history[arb_id] = []
                 hist = self._message_history[arb_id]
                 hist.append((ts, msg))
-                if len(hist) > 1000:
-                    hist[:] = hist[-500:]
+                # Capped only against runaway: time windows are judged from this history
+                if len(hist) > 100_000:
+                    hist[:] = hist[-50_000:]
 
                 # Track vehicle state from 0x100 byte[2] low nibble
                 if arb_id == CAN_VEHICLE_STATE and len(msg.data) >= 3:
@@ -439,6 +440,9 @@ class ScenarioExecutor:
         self._mqtt_host = mqtt_host
         self._mqtt_port = mqtt_port
         self._inject_bus: Optional[can.Bus] = None
+        self._deadline = scenario_checks.Deadline()
+        self._stimulus: Optional[scenario_checks.Stimulus] = None
+        self._observation_start = 0.0
 
     def set_inject_bus(self, bus: can.Bus) -> None:
         """Set a CAN bus instance for frame injection."""
@@ -446,8 +450,15 @@ class ScenarioExecutor:
 
     def execute_scenario(self, scenario_path: Path) -> ScenarioResult:
         """Execute a single scenario YAML file."""
-        with open(scenario_path, "r", encoding="utf-8") as fh:
-            scenario = yaml.safe_load(fh)
+        try:
+            scenario = hil_schema.load_scenario(scenario_path)
+        except hil_schema.ScenarioError as exc:
+            log.error("Scenario refused: %s", exc)
+            return ScenarioResult(
+                scenario_id=scenario_path.stem, scenario_name=scenario_path.stem,
+                description="", verifies=[], asil="QM", aspice="SWE.6",
+                passed=False, duration_sec=0, error=str(exc),
+            )
 
         sid = scenario.get("id", scenario_path.stem)
         name = scenario.get("name", scenario_path.stem)
@@ -474,64 +485,64 @@ class ScenarioExecutor:
             )
 
         start_time = time.monotonic()
+        self._deadline = scenario_checks.Deadline(timeout_sec)
+        self._stimulus = None
         self._can.reset()
         self._mqtt.reset()
 
-        # --- Setup ---
+        verdict_results: list[VerdictEvidence] = []
+        error: Optional[str] = None
+        phase = "Setup failed"
         try:
             for step in scenario.get("setup", []):
-                self._execute_step(step, timeout_sec)
-        except Exception as exc:
-            return ScenarioResult(
-                scenario_id=sid, scenario_name=name, description=desc,
-                verifies=verifies, asil=asil, aspice=aspice,
-                passed=False, duration_sec=time.monotonic() - start_time,
-                error=f"Setup failed: {exc}",
-            )
+                self._run_step(step)
 
-        # Reset monitors after setup for clean observation window
-        self._can.reset()
-        self._mqtt.reset()
+            # Reset monitors after setup for clean observation window
+            self._can.reset()
+            self._mqtt.reset()
+            self._stimulus = None
 
-        # Re-sync vehicle state from live CAN
-        self._can.wait_for_can_message(CAN_VEHICLE_STATE, timeout_sec=3.0)
+            # Re-sync vehicle state from live CAN
+            self._can.wait_for_can_message(
+                CAN_VEHICLE_STATE, timeout_sec=self._deadline.bound(3.0))
 
-        observation_start = time.monotonic()
+            observation_start = time.monotonic()
 
-        # --- Execute steps ---
-        try:
+            phase = "Step failed"
             for step in scenario.get("steps", []):
-                self._execute_step(step, timeout_sec)
+                self._run_step(step)
+
+            phase = "Verdict evaluation failed"
+            for vdef in scenario.get("verdicts", []):
+                evidence = self._evaluate_verdict(vdef, observation_start)
+                verdict_results.append(evidence)
+                status = f"{ANSI_GREEN}PASS{ANSI_NC}" if evidence.passed \
+                    else f"{ANSI_RED}FAIL{ANSI_NC}"
+                log.info("  [%s] %s", status, evidence.description)
+                if not evidence.passed:
+                    log.info("    Expected: %s | Observed: %s",
+                             evidence.expected, evidence.observed)
+                self._deadline.check()
+        except scenario_checks.ScenarioTimeout as exc:
+            error = str(exc)
         except Exception as exc:
-            return ScenarioResult(
-                scenario_id=sid, scenario_name=name, description=desc,
-                verifies=verifies, asil=asil, aspice=aspice,
-                passed=False, duration_sec=time.monotonic() - start_time,
-                error=f"Step failed: {exc}",
-            )
+            error = f"{phase}: {exc}"
+            if self._deadline.expired:
+                error = f"{self._deadline.message} ({error})"
+        finally:
+            # Teardown restores the bench, so the deadline does not apply to it
+            self._deadline = scenario_checks.Deadline()
+            for step in scenario.get("teardown", []):
+                try:
+                    self._execute_step(step)
+                except Exception as exc:
+                    log.warning("  Teardown step failed: %s", exc)
 
-        # --- Evaluate verdicts ---
-        verdict_defs = scenario.get("verdicts", [])
-        verdict_results: list[VerdictEvidence] = []
+        if error:
+            log.error("  %s", error)
 
-        for vdef in verdict_defs:
-            evidence = self._evaluate_verdict(vdef, observation_start)
-            verdict_results.append(evidence)
-            status = f"{ANSI_GREEN}PASS{ANSI_NC}" if evidence.passed \
-                else f"{ANSI_RED}FAIL{ANSI_NC}"
-            log.info("  [%s] %s", status, evidence.description)
-            if not evidence.passed:
-                log.info("    Expected: %s | Observed: %s",
-                         evidence.expected, evidence.observed)
-
-        # --- Teardown ---
-        for step in scenario.get("teardown", []):
-            try:
-                self._execute_step(step, 10)
-            except Exception as exc:
-                log.warning("  Teardown step failed: %s", exc)
-
-        all_passed = all(v.passed for v in verdict_results)
+        all_passed = (error is None and bool(verdict_results)
+                      and all(v.passed for v in verdict_results))
         duration = time.monotonic() - start_time
 
         result_text = f"{ANSI_GREEN}PASS{ANSI_NC}" if all_passed \
@@ -543,18 +554,27 @@ class ScenarioExecutor:
             verifies=verifies, asil=asil, aspice=aspice,
             passed=all_passed, duration_sec=duration,
             verdicts=verdict_results,
+            error=error,
         )
 
     # --- Step execution ---
 
-    def _execute_step(self, step: dict, timeout_sec: int) -> None:
+    def _run_step(self, step: dict) -> None:
+        """One setup or scenario step under the deadline; remembers the last stimulus."""
+        began = time.monotonic()
+        self._execute_step(step)
+        stimulus = scenario_checks.stimulus_of(step.get("action", ""), began)
+        self._stimulus = stimulus or self._stimulus
+        self._deadline.check()
+
+    def _execute_step(self, step: dict) -> None:
         action = step.get("action", "")
         desc = step.get("description", "")
 
         if action == "wait":
             seconds = step.get("seconds", 1)
             log.info("  Step: wait %ds — %s", seconds, desc)
-            time.sleep(seconds)
+            time.sleep(self._deadline.bound(seconds))
 
         elif action == "wait_state":
             state_name = step.get("state", "RUN")
@@ -562,7 +582,7 @@ class ScenarioExecutor:
             wait_timeout = step.get("timeout", 20)
             log.info("  Step: wait_state %s (%ds) — %s",
                      state_name, wait_timeout, desc)
-            if not self._can.wait_for_state(state_val, wait_timeout):
+            if not self._can.wait_for_state(state_val, self._deadline.bound(wait_timeout)):
                 raise TimeoutError(
                     f"Timed out waiting for state {state_name} "
                     f"(current: {_state_name(self._can.vehicle_state)})"
@@ -581,7 +601,8 @@ class ScenarioExecutor:
             topic = step.get("topic", "taktflow/command/plant_inject")
             payload = step.get("payload", {})
             log.info("  Step: inject_mqtt %s — %s", topic, desc)
-            inject_mqtt_fault(self._mqtt_host, topic, payload, self._mqtt_port)
+            if not inject_mqtt_fault(self._mqtt_host, topic, payload, self._mqtt_port):
+                raise RuntimeError(f"fault injection on {topic} was not published")
 
         elif action == "reset_faults":
             log.info("  Step: reset_faults — %s", desc)
@@ -600,7 +621,7 @@ class ScenarioExecutor:
                          [0] * 8)
 
         else:
-            log.warning("  Unknown step action: %s", action)
+            raise ValueError(f"Unknown step action: {action}")
 
     # --- Verdict evaluation ---
 
@@ -608,6 +629,7 @@ class ScenarioExecutor:
                           observation_start: float) -> VerdictEvidence:
         vtype = vdef.get("type", "")
         desc = vdef.get("description", "")
+        self._observation_start = observation_start
 
         if vtype == "vehicle_state":
             return self._verdict_vehicle_state(vdef, desc)
@@ -633,9 +655,22 @@ class ScenarioExecutor:
                 observed=f"unknown: {vtype}", passed=False,
             )
 
+    def _window(
+        self, limit_sec: Optional[float], default_sec: float, state: bool = False,
+    ) -> tuple[float, float]:
+        """Time span whose evidence counts; a limit is counted from the last stimulus."""
+        start = self._observation_start
+        if limit_sec is None:
+            opens, closes = start, time.monotonic() + default_sec
+        else:
+            base = self._stimulus or scenario_checks.Stimulus(start, start, False)
+            opens = base.began if state else base.frames_from
+            closes = base.ended + limit_sec
+        return opens, min(closes, self._deadline.end)
+
     def _verdict_vehicle_state(self, vdef: dict, desc: str) -> VerdictEvidence:
         expected_name = vdef.get("expected", "RUN")
-        within_ms = vdef.get("within_ms", 10000)
+        limit = vdef["within_ms"] / 1000.0 if "within_ms" in vdef else None
 
         # Support list of acceptable states
         if isinstance(expected_name, list):
@@ -645,69 +680,55 @@ class ScenarioExecutor:
             expected_vals = [VEHICLE_STATE_NAMES.get(expected_name, -1)]
             expected_str = expected_name
 
-        deadline = time.monotonic() + within_ms / 1000.0
-        while time.monotonic() < deadline:
-            if self._can.vehicle_state in expected_vals:
-                return VerdictEvidence(
-                    description=desc, expected=expected_str,
-                    observed=_state_name(self._can.vehicle_state),
-                    passed=True, timestamp=time.monotonic(),
-                )
-            # Check transition history
-            for ts, s in self._can.state_transitions:
-                if s in expected_vals:
-                    return VerdictEvidence(
-                        description=desc, expected=expected_str,
-                        observed=_state_name(s), passed=True, timestamp=ts,
-                    )
-            time.sleep(0.01)
+        opens, closes = self._window(limit, 10.0, state=True)
+
+        def states() -> list[int]:
+            return scenario_checks.vehicle_states(
+                self._can.get_message_history(CAN_VEHICLE_STATE), opens, closes)
+
+        found = scenario_checks.until(
+            closes, lambda: next((s for s in states() if s in expected_vals), None))
+        seen = states()
+        if found is not None:
+            observed = _state_name(found)
+        elif seen:
+            observed = _state_name(seen[-1])
+        else:
+            observed = "No Vehicle_State (0x100) received"
 
         return VerdictEvidence(
-            description=desc, expected=expected_str,
-            observed=_state_name(self._can.vehicle_state),
-            passed=False,
+            description=desc, expected=expected_str, observed=observed,
+            passed=found is not None, timestamp=time.monotonic(),
         )
 
     def _verdict_can_message(self, vdef: dict, desc: str) -> VerdictEvidence:
         can_id = vdef.get("can_id", 0)
-        timeout = vdef.get("timeout_sec", 5.0)
 
-        msg = self._can.wait_for_can_message(can_id, timeout)
+        if "timeout_sec" in vdef:
+            opens, closes = self._window(vdef["timeout_sec"], 5.0)
+
+            def newest() -> Optional[can.Message]:
+                frames = scenario_checks.between(
+                    self._can.get_message_history(can_id), opens, closes)
+                return frames[-1][1] if frames else None
+
+            msg = scenario_checks.until(closes, newest)
+        else:
+            msg = self._can.wait_for_can_message(can_id, self._deadline.bound(5.0))
+            if msg is None:
+                # Check if already seen
+                latest = self._can.get_latest_message(can_id)
+                msg = latest[1] if latest else None
         if msg is None:
-            # Check if already seen
-            if self._can.has_seen_can_id(can_id):
-                return VerdictEvidence(
-                    description=desc,
-                    expected=f"0x{can_id:03X} present",
-                    observed="seen in history",
-                    passed=True,
-                )
             return VerdictEvidence(
                 description=desc,
                 expected=f"0x{can_id:03X} present",
-                observed="not received",
+                observed="not received in time",
                 passed=False,
             )
 
-        # Optional value checks
-        min_val = vdef.get("min_value")
-        max_val = vdef.get("max_value")
-        byte_offset = vdef.get("byte_offset", 0)
-
-        if min_val is not None or max_val is not None:
-            value = struct.unpack_from("<H", msg.data, byte_offset)[0] \
-                if len(msg.data) >= byte_offset + 2 else 0
-            in_range = True
-            if min_val is not None and value < min_val:
-                in_range = False
-            if max_val is not None and value > max_val:
-                in_range = False
-            return VerdictEvidence(
-                description=desc,
-                expected=f"0x{can_id:03X} value in [{min_val}, {max_val}]",
-                observed=f"value={value}",
-                passed=in_range,
-            )
+        if "field" in vdef:
+            return self._judge_signal(vdef, desc, msg)
 
         return VerdictEvidence(
             description=desc,
@@ -716,10 +737,20 @@ class ScenarioExecutor:
             passed=True,
         )
 
+    @staticmethod
+    def _judge_signal(vdef: dict, desc: str, msg: can.Message) -> VerdictEvidence:
+        passed, observed = hil_schema.value_in_range(vdef, bytes(msg.data))
+        return VerdictEvidence(
+            description=desc,
+            expected=f"{vdef['field']} in [{vdef.get('min', '-')}, {vdef.get('max', '-')}]",
+            observed=observed,
+            passed=passed,
+        )
+
     def _verdict_can_absence(self, vdef: dict, desc: str) -> VerdictEvidence:
         can_id = vdef.get("can_id", 0)
         window_sec = vdef.get("window_sec", 2.0)
-        time.sleep(window_sec)
+        time.sleep(self._deadline.bound(window_sec))
         recent = self._can.get_message_history(can_id)
         now = time.monotonic()
         recent_in_window = [t for t, _ in recent if now - t < window_sec]
@@ -743,7 +774,8 @@ class ScenarioExecutor:
                 channel=self._can.channel,
                 interface=self._can.interface,
             )
-            result = check_heartbeat(bus, can_id, period_ms, tolerance, duration)
+            result = check_heartbeat(
+                bus, can_id, period_ms, tolerance, self._deadline.bound(duration))
             bus.shutdown()
         except Exception as exc:
             return VerdictEvidence(
@@ -762,7 +794,7 @@ class ScenarioExecutor:
 
     def _verdict_e2e(self, vdef: dict, desc: str) -> VerdictEvidence:
         can_id = vdef.get("can_id", 0)
-        msg = self._can.wait_for_can_message(can_id, timeout_sec=3.0)
+        msg = self._can.wait_for_can_message(can_id, timeout_sec=self._deadline.bound(3.0))
         if msg is None:
             return VerdictEvidence(
                 description=desc, expected=f"E2E valid on 0x{can_id:03X}",
@@ -780,69 +812,61 @@ class ScenarioExecutor:
 
     def _verdict_signal_range(self, vdef: dict, desc: str) -> VerdictEvidence:
         can_id = vdef.get("can_id", 0)
-        byte_offset = vdef.get("byte_offset", 0)
-        min_val = vdef.get("min_value", 0)
-        max_val = vdef.get("max_value", 65535)
-
-        msg = self._can.wait_for_can_message(can_id, timeout_sec=5.0)
+        msg = self._can.wait_for_can_message(can_id, timeout_sec=self._deadline.bound(5.0))
         if msg is None:
             return VerdictEvidence(
                 description=desc,
-                expected=f"signal in [{min_val}, {max_val}]",
+                expected=f"0x{can_id:03X} {vdef.get('field')}",
                 observed="no message", passed=False,
             )
-        value = struct.unpack_from("<H", msg.data, byte_offset)[0] \
-            if len(msg.data) >= byte_offset + 2 else 0
-        passed = min_val <= value <= max_val
-        return VerdictEvidence(
-            description=desc,
-            expected=f"signal in [{min_val}, {max_val}]",
-            observed=f"value={value}",
-            passed=passed,
-        )
+        return self._judge_signal(vdef, desc, msg)
 
     def _verdict_motor_shutdown(self, vdef: dict, desc: str) -> VerdictEvidence:
-        within_ms = vdef.get("within_ms", 5000)
-        deadline = time.monotonic() + within_ms / 1000.0
-        while time.monotonic() < deadline:
-            if self._can.motor_rpm == 0:
-                return VerdictEvidence(
-                    description=desc, expected="RPM=0",
-                    observed="RPM=0", passed=True,
-                )
-            time.sleep(0.05)
+        limit = vdef["within_ms"] / 1000.0 if "within_ms" in vdef else None
+        opens, closes = self._window(limit, 5.0)
+
+        def rpm() -> Optional[int]:
+            frames = scenario_checks.between(
+                self._can.get_message_history(CAN_MOTOR_STATUS), opens, closes)
+            if not frames:
+                return None
+            return int(scenario_checks.signal_value(
+                CAN_MOTOR_STATUS, bytes(frames[-1][1].data), "Motor_Status_MotorSpeed_RPM"))
+
+        passed = scenario_checks.until(closes, lambda: True if rpm() == 0 else None) is not None
+        last = rpm()
         return VerdictEvidence(
             description=desc, expected="RPM=0",
-            observed=f"RPM={self._can.motor_rpm}", passed=False,
+            observed=f"RPM={last}" if last is not None else "No Motor_Status received in time",
+            passed=passed,
         )
 
     def _verdict_dtc_broadcast(self, vdef: dict, desc: str) -> VerdictEvidence:
         dtc_code = vdef.get("dtc_code", 0)
-        within_ms = vdef.get("within_ms", 5000)
+        limit = vdef["within_ms"] / 1000.0 if "within_ms" in vdef else None
         ecu_source = vdef.get("ecu_source")
+        opens, closes = self._window(limit, 5.0, state=True)
 
-        deadline = time.monotonic() + within_ms / 1000.0
-        while time.monotonic() < deadline:
-            history = self._can.get_message_history(CAN_DTC_BROADCAST)
-            for _, msg in history:
-                if len(msg.data) >= 4:
-                    code = msg.data[0] | (msg.data[1] << 8)
-                    source = msg.data[2]
-                    if code == dtc_code:
-                        if ecu_source is None or source == ecu_source:
-                            return VerdictEvidence(
-                                description=desc,
-                                expected=f"DTC 0x{dtc_code:04X}",
-                                observed=f"DTC 0x{code:04X} src={source}",
-                                passed=True,
-                            )
-            time.sleep(0.1)
+        def wanted() -> Optional[int]:
+            frames = scenario_checks.between(
+                self._can.get_message_history(CAN_DTC_BROADCAST), opens, closes)
+            for _, msg in frames:
+                if len(msg.data) >= 6:
+                    decoded = hil_schema.DBC.decode_message(
+                        CAN_DTC_BROADCAST, bytes(msg.data), decode_choices=False)
+                    source = decoded["DTC_Broadcast_ECU_Source"]
+                    if (decoded["DTC_Broadcast_Number"] == dtc_code
+                            and ecu_source in (None, source)):
+                        return source
+            return None
 
+        source = scenario_checks.until(closes, wanted)
         return VerdictEvidence(
             description=desc,
             expected=f"DTC 0x{dtc_code:04X}",
-            observed="not received",
-            passed=False,
+            observed=(f"DTC 0x{dtc_code:04X} src={source}" if source is not None
+                      else "not received in time"),
+            passed=source is not None,
         )
 
     def _verdict_timing(self, vdef: dict, desc: str) -> VerdictEvidence:
@@ -855,7 +879,8 @@ class ScenarioExecutor:
                 channel=self._can.channel,
                 interface=self._can.interface,
             )
-            result = measure_period(bus, can_id, sample_count=20, timeout_sec=5.0)
+            result = measure_period(
+                bus, can_id, sample_count=20, timeout_sec=self._deadline.bound(5.0))
             bus.shutdown()
         except Exception as exc:
             return VerdictEvidence(

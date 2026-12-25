@@ -123,7 +123,6 @@ misra-c2012-8.6:*/*_hw_posix.c
 misra-c2012-8.6:*/*_hw_stm32.c
 misra-c2012-8.6:*/*_hw_tms570.c
 misra-c2012-8.6:*/cfg/*.c
-misra-c2012-8.6:*/generated_unused/*.c
 misra-c2012-8.6:*/cvc/src/main.c
 # 10.2 STM32 HAL register bit-field operations use platform-specific hex constants
 misra-c2012-10.2:*/*_hw_stm32.c

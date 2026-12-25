@@ -1,0 +1,25 @@
+schema: xil.scenario/1
+name: legacy-hil-021-bcm-indicators
+seed: 1
+duration_ms: 8000
+steps:
+- at_ms: 6000
+  do: bus.inject
+  with:
+    id: 848
+    data: '0100000000000000'
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: Indicator_State
+  after_ms: 7000
+  within_ms: 1000
+verifies:
+- SWR-BCM-006
+- SWR-BCM-007
+notes: 'Imported from test/hil/scenarios/hil_021_bcm_indicators.yaml, old id HIL-021.
+
+  Lost: that the indicator follows the command (only the presence of Indicator_State
+  is checked).'

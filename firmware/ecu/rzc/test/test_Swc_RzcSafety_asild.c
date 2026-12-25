@@ -47,6 +47,26 @@ typedef uint8           boolean;
 #define WDGM_H
 #define IOHWAB_H
 #define CAN_H
+#define COM_H
+
+/* Reception status (from Com.h and Rzc_Cfg.h) */
+typedef enum {
+    COM_SIGNAL_QUALITY_FRESH     = 0u,
+    COM_SIGNAL_QUALITY_E2E_FAIL  = 1u,
+    COM_SIGNAL_QUALITY_TIMED_OUT = 2u
+} Com_SignalQualityType;
+#define RZC_COM_RX_CVC_HEARTBEAT     1u
+#define RZC_COM_RX_FZC_HEARTBEAT     2u
+#define RZC_COM_RX_VEHICLE_STATE     7u
+#define RZC_COM_RX_TORQUE_REQUEST    8u
+
+/* One PDU that is still received within its deadline, or none */
+static uint8 mock_fresh_pdu;
+
+Com_SignalQualityType Com_GetRxPduQuality(uint8 RxPduId)
+{
+    return (RxPduId == mock_fresh_pdu) ? COM_SIGNAL_QUALITY_FRESH : COM_SIGNAL_QUALITY_TIMED_OUT;
+}
 
 /* ==================================================================
  * Signal IDs (from Rzc_Cfg.h -- redefined locally for test isolation)
@@ -55,6 +75,7 @@ typedef uint8           boolean;
 #define RZC_SIG_OVERCURRENT        23u
 #define RZC_SIG_TEMP_FAULT         27u
 #define RZC_SIG_ENCODER_DIR        31u
+#define RZC_SIG_ENCODER_DIR_FAULT  30u
 #define RZC_SIG_ENCODER_STALL      32u
 #define RZC_SIG_VEHICLE_STATE      33u
 #define RZC_SIG_ESTOP_ACTIVE       34u
@@ -91,6 +112,7 @@ typedef uint8           boolean;
 #define RZC_FAULT_WATCHDOG       0x10u
 #define RZC_FAULT_SELF_TEST      0x20u
 #define RZC_FAULT_BATTERY        0x40u
+#define RZC_BATT_STATUS_NORMAL      2u
 #define RZC_FAULT_STALL          0x80u
 
 /* Safety WDI pin */
@@ -235,6 +257,12 @@ Std_ReturnType Can_GetControllerErrorState(uint8 ControllerId,
  * Include source under test (unity include-source pattern)
  * ================================================================== */
 
+/* WdgM gate: each permitted cycle counts as one feed of the watchdog */
+void WdgM_SetTriggerCondition(boolean allowed)
+{
+    if (allowed != FALSE) { mock_dio_wdi_toggle_count++; }
+}
+
 #include "../src/Swc_RzcSafety.c"
 
 /* ==================================================================
@@ -257,8 +285,9 @@ void setUp(void)
     mock_rte_signals[RZC_SIG_OVERCURRENT]      = 0u;
     mock_rte_signals[RZC_SIG_TEMP_FAULT]       = 0u;
     mock_rte_signals[RZC_SIG_ENCODER_DIR]      = 0u;
+    mock_rte_signals[RZC_SIG_ENCODER_DIR_FAULT] = 0u;
     mock_rte_signals[RZC_SIG_ENCODER_STALL]    = 0u;
-    mock_rte_signals[RZC_SIG_BATTERY_STATUS]   = 0u;
+    mock_rte_signals[RZC_SIG_BATTERY_STATUS]   = 2u;  /* NORMAL */
     mock_rte_signals[RZC_SIG_ESTOP_ACTIVE]     = 0u;
 
     /* Reset DIO mock */
@@ -281,6 +310,7 @@ void setUp(void)
     /* Reset CAN mock */
     mock_can_bus_off    = CAN_ERRORSTATE_ACTIVE;
     mock_can_silence_ms = 0u;
+    mock_fresh_pdu      = 0xFFu;
 
     Swc_RzcSafety_Init();
 }
@@ -297,6 +327,14 @@ static void run_cycles(uint16 count)
     for (i = 0u; i < count; i++) {
         Swc_RzcSafety_MainFunction();
     }
+}
+
+/* One frame arrives, then the bus goes silent: this arms the silence check */
+static void hear_one_frame(void)
+{
+    mock_fresh_pdu = RZC_COM_RX_CVC_HEARTBEAT;
+    Swc_RzcSafety_MainFunction();
+    mock_fresh_pdu = 0xFFu;
 }
 
 /* ==================================================================
@@ -408,6 +446,7 @@ void test_CAN_bus_off_disables_motor(void)
 /** @verifies SWR-RZC-024 -- 200ms CAN silence disables motor */
 void test_CAN_silence_disables_motor(void)
 {
+    hear_one_frame();
     /* Simulate CAN silence by setting the silence counter via repeated
      * cycles with no RX activity. The MainFunction increments the silence
      * counter each 10ms cycle. 200ms / 10ms = 20 cycles. */
@@ -422,6 +461,21 @@ void test_CAN_silence_disables_motor(void)
                             mock_dio_states[RZC_MOTOR_R_EN_CHANNEL]);
     TEST_ASSERT_EQUAL_UINT8(DIO_LEVEL_LOW,
                             mock_dio_states[RZC_MOTOR_L_EN_CHANNEL]);
+}
+
+/** @verifies SWR-RZC-024 -- any one message received in time means the bus is not silent */
+void test_Reception_keeps_CAN_loss_away(void)
+{
+    const uint8 pdus[] = { RZC_COM_RX_CVC_HEARTBEAT, RZC_COM_RX_FZC_HEARTBEAT,
+                           RZC_COM_RX_VEHICLE_STATE, RZC_COM_RX_TORQUE_REQUEST };
+    uint8 i;
+
+    for (i = 0u; i < (uint8)sizeof(pdus); i++) {
+        Swc_RzcSafety_Init();
+        mock_fresh_pdu = pdus[i];
+        run_cycles(100u);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK]);
+    }
 }
 
 /** @verifies SWR-RZC-024 -- After CAN loss, motor stays disabled (latch) */
@@ -481,7 +535,7 @@ void test_All_faults_simultaneously(void)
 {
     mock_rte_signals[RZC_SIG_OVERCURRENT]      = 1u;
     mock_rte_signals[RZC_SIG_TEMP_FAULT]       = 1u;
-    mock_rte_signals[RZC_SIG_ENCODER_DIR]      = 1u;
+    mock_rte_signals[RZC_SIG_ENCODER_DIR_FAULT]      = 1u;
     mock_rte_signals[RZC_SIG_ENCODER_STALL]    = 1u;
     mock_rte_signals[RZC_SIG_ESTOP_ACTIVE]     = 1u;
     mock_rte_signals[RZC_SIG_SELF_TEST_RESULT] = (uint32)RZC_SELF_TEST_FAIL;
@@ -598,6 +652,7 @@ void test_CAN_silence_reset_on_notify_rx(void)
 /** @verifies SWR-RZC-024 -- Without NotifyCanRx, silence still latches at 200ms */
 void test_CAN_silence_latches_without_notify_rx(void)
 {
+    hear_one_frame();
     mock_can_bus_off = CAN_ERRORSTATE_ACTIVE;
 
     /* Run 21 cycles (210ms) without any NotifyCanRx call */
@@ -608,9 +663,63 @@ void test_CAN_silence_latches_without_notify_rx(void)
     TEST_ASSERT_TRUE((mask & (uint32)RZC_FAULT_CAN) != 0u);
 }
 
+/** @verifies SWR-RZC-024 -- peers send nothing for about 500 ms after power-up: no latch */
+void test_No_CAN_loss_while_the_peers_start(void)
+{
+    run_cycles(99u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK]);
+    mock_fresh_pdu = RZC_COM_RX_VEHICLE_STATE;
+    run_cycles(100u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK]);
+}
+
+/** @verifies SWR-RZC-024 -- a bus never heard is lost after the start-up time of 1 s */
+void test_CAN_loss_when_never_heard(void)
+{
+    run_cycles(120u);
+    TEST_ASSERT_TRUE((mock_rte_signals[RZC_SIG_FAULT_MASK] & (uint32)RZC_FAULT_CAN) != 0u);
+}
+
+/** @verifies SWR-RZC-024 -- after the first frame 200 ms of silence disable, also during start-up */
+void test_CAN_loss_200ms_after_the_first_frame(void)
+{
+    hear_one_frame();
+    run_cycles(18u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK]);
+    run_cycles(1u);
+    TEST_ASSERT_TRUE((mock_rte_signals[RZC_SIG_FAULT_MASK] & (uint32)RZC_FAULT_CAN) != 0u);
+}
+
 /* ==================================================================
  * Test runner
  * ================================================================== */
+
+/** @verifies SWR-RZC-024 -- driving in reverse is a direction, not a direction fault */
+void test_Reverse_is_not_a_fault(void)
+{
+    mock_rte_signals[RZC_SIG_ENCODER_DIR] = 1u;
+    run_cycles(10u);
+
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK] & RZC_FAULT_DIRECTION);
+}
+
+/** @verifies SWR-RZC-018 -- the status enum: only NORMAL (2) is no battery fault */
+void test_Battery_status_enum(void)
+{
+    static const uint32 faulty[4] = {0u, 1u, 3u, 4u};
+    uint8 i;
+
+    Swc_RzcSafety_MainFunction();
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK] & RZC_FAULT_BATTERY);
+    TEST_ASSERT_EQUAL_UINT32((uint32)SAFETY_STATUS_OK, mock_rte_signals[RZC_SIG_SAFETY_STATUS]);
+
+    for (i = 0u; i < 4u; i++) {
+        mock_rte_signals[RZC_SIG_BATTERY_STATUS] = faulty[i];
+        Swc_RzcSafety_MainFunction();
+        TEST_ASSERT_TRUE((mock_rte_signals[RZC_SIG_FAULT_MASK] & RZC_FAULT_BATTERY) != 0u);
+        TEST_ASSERT_EQUAL_UINT32((uint32)SAFETY_STATUS_DEGRADED, mock_rte_signals[RZC_SIG_SAFETY_STATUS]);
+    }
+}
 
 int main(void)
 {
@@ -641,6 +750,7 @@ int main(void)
     RUN_TEST(test_CAN_silence_latches_without_notify_rx);
 
     /* Hardened tests — boundary values, fault injection */
+    RUN_TEST(test_Reception_keeps_CAN_loss_away);
     RUN_TEST(test_All_faults_simultaneously);
     RUN_TEST(test_No_faults_zero_mask);
     RUN_TEST(test_CAN_silence_exactly_19_no_disable);
@@ -648,5 +758,11 @@ int main(void)
     RUN_TEST(test_Watchdog_multi_fault_cycle);
     RUN_TEST(test_Estop_escalates_to_fault);
 
+    RUN_TEST(test_No_CAN_loss_while_the_peers_start);
+    RUN_TEST(test_CAN_loss_when_never_heard);
+    RUN_TEST(test_CAN_loss_200ms_after_the_first_frame);
+
+    RUN_TEST(test_Reverse_is_not_a_fault);
+    RUN_TEST(test_Battery_status_enum);
     return UNITY_END();
 }

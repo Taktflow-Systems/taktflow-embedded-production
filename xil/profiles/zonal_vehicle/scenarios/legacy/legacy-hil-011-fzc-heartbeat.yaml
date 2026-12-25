@@ -1,0 +1,20 @@
+schema: xil.scenario/1
+name: legacy-hil-011-fzc-heartbeat
+seed: 1
+duration_ms: 11000
+steps: []
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: FZC_Heartbeat
+  after_ms: 10000
+  within_ms: 1000
+verifies:
+- TSR-026
+- SSR-FZC-018
+notes: 'Imported from test/hil/scenarios/hil_011_fzc_heartbeat.yaml, old id HIL-011.
+
+  Lost: check 1 (heartbeat): period 50 ms within 15 percent; only the standing cycle
+  time rule judges it.'

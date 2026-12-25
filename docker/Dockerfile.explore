@@ -1,0 +1,30 @@
+# Exploration campaign in simulated time: the lockstep engine and the seven ECU programs in one image.
+FROM ubuntu:24.04
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc make libc6-dev libncurses-dev libsocketcan-dev python3 python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/platform
+COPY xil/requirements.txt xil/requirements.txt
+RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir -r xil/requirements.txt
+
+COPY firmware/ firmware/
+COPY gateway/ gateway/
+COPY xil/ xil/
+RUN make -f xil/engine/lockstep/Makefile ecus
+
+RUN useradd -r -s /usr/sbin/nologin explorer && mkdir /state /opt/cache && chown explorer /state /opt/cache
+USER explorer
+# The user has no home folder: the engine library is built here, so a start needs no compiler.
+ENV XDG_CACHE_HOME=/opt/cache
+RUN /opt/venv/bin/python -c "from xil.engine.lockstep.native import build; build()"
+VOLUME ["/state"]
+
+# The image holds no git repository: the commit under test is given at build time.
+ARG COMMIT=""
+ENV XIL_COMMIT=${COMMIT} PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PATH=/opt/venv/bin:$PATH
+
+ENTRYPOINT ["python", "-m", "xil", "explore", \
+            "--world", "xil/profiles/zonal_vehicle/worlds/sil.yaml", "--state", "/state", "--settle-ms", "6000"]
+CMD ["--forever"]

@@ -44,6 +44,8 @@
  * ================================================================== */
 
 #include "Can.h"
+#include "Com.h"
+#include "WdgM.h"
 
 /* ==================================================================
  * Constants
@@ -83,12 +85,34 @@
  * ================================================================== */
 
 static uint8   Safety_Initialized;
-static uint8   Safety_WdiToggle;          /* Alternates 0/1 for WDI pin */
 static uint8   Safety_Status;
 static uint8   Safety_CanLossLatched;     /* Once set, stays set until power cycle */
 static uint8   Safety_CanSilenceCounter;  /* Incremented each cycle, reset by NotifyCanRx */
 static uint16  Safety_CanErrWarnCounter;  /* Incremented while in error warning state */
 static uint8   Safety_WdgFailLatched;     /* Edge-report RZC_DTC_WATCHDOG_FAIL once per entry */
+static boolean Safety_SilenceArmed;       /* TRUE after the first frame or the start-up time */
+static uint16  Safety_StartupCycles;      /* 10 ms cycles without a frame since Init */
+
+/** Silence is not judged before the first frame or 1 s: the peers start sending after 500 ms */
+#define CAN_STARTUP_CYCLES     100u
+
+/* ---- Private Helper: reception ---- */
+
+/** TRUE while one periodic message of another ECU is inside its receive deadline */
+static boolean Safety_IsBusAlive(void)
+{
+    static const uint8 periodic[] = { RZC_COM_RX_CVC_HEARTBEAT, RZC_COM_RX_FZC_HEARTBEAT,
+                                      RZC_COM_RX_VEHICLE_STATE, RZC_COM_RX_TORQUE_REQUEST };
+    boolean alive = FALSE;
+    uint8 i;
+
+    for (i = 0u; i < (uint8)sizeof(periodic); i++) {
+        if (Com_GetRxPduQuality(periodic[i]) == COM_SIGNAL_QUALITY_FRESH) {
+            alive = TRUE;
+        }
+    }
+    return alive;
+}
 
 /* ==================================================================
  * API: Swc_RzcSafety_Init
@@ -96,12 +120,13 @@ static uint8   Safety_WdgFailLatched;     /* Edge-report RZC_DTC_WATCHDOG_FAIL o
 
 void Swc_RzcSafety_Init(void)
 {
-    Safety_WdiToggle         = 0u;
     Safety_WdgFailLatched    = FALSE;
     Safety_Status            = SAFETY_STATUS_OK;
     Safety_CanLossLatched    = FALSE;
     Safety_CanSilenceCounter = 0u;
     Safety_CanErrWarnCounter = 0u;
+    Safety_SilenceArmed      = FALSE;
+    Safety_StartupCycles     = 0u;
     Safety_Initialized       = TRUE;
 }
 
@@ -115,7 +140,7 @@ void Swc_RzcSafety_MainFunction(void)
     uint32 overtemp;
     uint32 direction_fault;
     uint32 stall_fault;
-    uint32 battery_fault;
+    uint32 battery_fault;  /* RZC_BATT_STATUS_* */
     uint32 self_test_result;
     uint32 estop_active;
     uint32 vehicle_state;
@@ -135,14 +160,14 @@ void Swc_RzcSafety_MainFunction(void)
     overtemp        = 0u;
     direction_fault = 0u;
     stall_fault     = 0u;
-    battery_fault   = 0u;
+    battery_fault   = RZC_BATT_STATUS_NORMAL;
     self_test_result = RZC_SELF_TEST_PASS;
     estop_active    = 0u;
     vehicle_state   = RZC_STATE_INIT;
 
     (void)Rte_Read(RZC_SIG_OVERCURRENT, &overcurrent);
     (void)Rte_Read(RZC_SIG_TEMP_FAULT, &overtemp);
-    (void)Rte_Read(RZC_SIG_ENCODER_DIR, &direction_fault);
+    (void)Rte_Read(RZC_SIG_ENCODER_DIR_FAULT, &direction_fault);
     (void)Rte_Read(RZC_SIG_ENCODER_STALL, &stall_fault);
     (void)Rte_Read(RZC_SIG_BATTERY_STATUS, &battery_fault);
     (void)Rte_Read(RZC_SIG_SELF_TEST_RESULT, &self_test_result);
@@ -170,7 +195,8 @@ void Swc_RzcSafety_MainFunction(void)
         fault_mask |= RZC_FAULT_STALL;
     }
 
-    if (battery_fault != 0u) {
+    /* SWR-RZC-018: the value is a status, every level but NORMAL is reported */
+    if (battery_fault != RZC_BATT_STATUS_NORMAL) {
         fault_mask |= RZC_FAULT_BATTERY;
     }
 
@@ -192,7 +218,18 @@ void Swc_RzcSafety_MainFunction(void)
     }
 
     /* 3b. CAN silence detection (no new RX for 200ms) */
-    Safety_CanSilenceCounter++;
+    if (Safety_IsBusAlive() == TRUE) {
+        Safety_CanSilenceCounter = 0u;
+        Safety_SilenceArmed      = TRUE;
+    } else if (Safety_SilenceArmed == FALSE) {
+        Safety_StartupCycles++;
+        Safety_SilenceArmed = (Safety_StartupCycles >= CAN_STARTUP_CYCLES) ? TRUE : FALSE;
+    } else {
+        /* Armed and silent: the counter below runs */
+    }
+    if (Safety_SilenceArmed == TRUE) {
+        Safety_CanSilenceCounter++;
+    }
     if (Safety_CanSilenceCounter >= CAN_SILENCE_CYCLES) {
         can_fault = TRUE;
         Safety_CanLossLatched = TRUE;
@@ -247,9 +284,10 @@ void Swc_RzcSafety_MainFunction(void)
      * ---------------------------------------------------------- */
     wdg_feed_ok = TRUE;
 
-    /* Condition 1: No critical fault */
+    /* Condition 1: No critical fault. CAN silence is not a feed condition (SWR-RZC-023):
+     * a reset would clear the power-cycle latch of SWR-RZC-024 */
     if ((fault_mask & (RZC_FAULT_OVERCURRENT | RZC_FAULT_OVERTEMP |
-                       RZC_FAULT_DIRECTION | RZC_FAULT_CAN)) != 0u) {
+                       RZC_FAULT_DIRECTION)) != 0u) {
         wdg_feed_ok = FALSE;
     }
 
@@ -268,10 +306,10 @@ void Swc_RzcSafety_MainFunction(void)
         wdg_feed_ok = FALSE;
     }
 
+    /* WdgM owns the WDI pin (SWR-BSW-021); this is its safety input */
+    WdgM_SetTriggerCondition((boolean)wdg_feed_ok);
+
     if (wdg_feed_ok == TRUE) {
-        /* Toggle WDI pin */
-        Safety_WdiToggle = (uint8)(Safety_WdiToggle ^ 1u);
-        Dio_WriteChannel(RZC_SAFETY_WDI_CHANNEL, Safety_WdiToggle);
         Safety_WdgFailLatched = FALSE;
     } else {
         /* Do not feed watchdog -- will trigger HW reset.

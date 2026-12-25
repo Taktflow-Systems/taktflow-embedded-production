@@ -1,0 +1,25 @@
+# Endless exploration campaign. State (corpus, findings, run store) stays in the volume and is continued.
+# Usage: docker compose -f docker/docker-compose.explore.yml up -d --build
+#        docker compose -f docker/docker-compose.explore.yml logs -f
+# Web console on the same state: python -m xil console --state <copy of the volume>
+
+services:
+  explore:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.explore
+      args:
+        COMMIT: ${COMMIT:-}
+    volumes:
+      - explore-state:/state
+    # Old runs leave the run store above this size; one full trace per finding stays.
+    command: ["--forever", "--max-state-mb", "4096"]
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    # The campaign finishes the runs in flight and writes its state before it ends.
+    stop_grace_period: 60s
+
+volumes:
+  explore-state:

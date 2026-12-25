@@ -301,8 +301,8 @@ void test_IoHwAb_Hil_clear_all_overrides(void)
     IoHwAb_ReadMotorCurrent(&current_mA);
 
     TEST_ASSERT_EQUAL_UINT16(2000u, angle);
-    /* MCAL ADC: (1000 * 3300) / 4095 = ~805 */
-    TEST_ASSERT_EQUAL_UINT16(805u, current_mA);
+    /* MCAL ADC: 1048 counts under mid rail at 100 mV/A = 8443 mA */
+    TEST_ASSERT_EQUAL_UINT16(8443u, current_mA);
 }
 
 /* ==================================================================

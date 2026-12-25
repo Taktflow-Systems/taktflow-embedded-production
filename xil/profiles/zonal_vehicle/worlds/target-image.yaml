@@ -1,0 +1,45 @@
+# CVC, FZC and RZC are the real STM32G474 images in Renode; SC, BCM, ICU and TCU have no image here.
+# Stand-ins: their frames, E2E fields included, are replayed by time from a recorded run of world "sil"
+# (XIL_STANDIN_RUN). They never react, so a verdict that needs them or a constant is not_applicable; not reproducible.
+# Environment: XIL_RENODE (emulator), XIL_IMAGES (cvc.elf, fzc.elf, rzc.elf), XIL_STANDIN_RUN. See engine/renode.
+# Differences to "sil": no sensors (the STM32 ADC, SPI and PWM drivers are stubs, and the images are not built
+# with HIL=1, so 0x600 and 0x601 are ignored); no Pwm or Dio registers; no bus or node faults; no kept worlds;
+# a frame reaches an image up to one grant (grant_us) after it was complete on the bus.
+schema: xil.world/1
+name: target-image
+profile: zonal_vehicle
+engine:
+  kind: renode
+  options: {grant_us: 1000}
+plant: {kind: vehicle}
+nodes:
+  cvc:
+    binding: emulated
+    buses: {vcan0: can0}
+    options: {image: "{env:XIL_IMAGES}/cvc.elf"}
+  fzc:
+    binding: emulated
+    buses: {vcan0: can0}
+    # pwm_duty is not in the image (stub driver, removed by the linker); it is not read while pwm_num_channels is 0
+    options: {image: "{env:XIL_IMAGES}/fzc.elf", constants: {pwm_duty: 0}}
+  rzc:
+    binding: emulated
+    buses: {vcan0: can0}
+    options: {image: "{env:XIL_IMAGES}/rzc.elf", constants: {pwm_duty: 0, dio_channel_state: 0}}
+  sc:
+    binding: model
+    buses: {vcan0: can0}
+    # the relay is stated closed: there is no SC program that drives a pin
+    options: {stand_in: replay, constants: {gio_pin_state: 1}}
+  bcm:
+    binding: model
+    buses: {vcan0: can0}
+    options: {stand_in: replay}
+  icu:
+    binding: model
+    buses: {vcan0: can0}
+    options: {stand_in: replay}
+  tcu:
+    binding: model
+    buses: {vcan0: can0}
+    options: {stand_in: replay}

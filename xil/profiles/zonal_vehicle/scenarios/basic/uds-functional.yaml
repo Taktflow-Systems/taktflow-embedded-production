@@ -1,0 +1,19 @@
+schema: xil.scenario/1
+name: uds-functional
+notes: >-
+  One tester request on the functional address 0x7DF. CVC, FZC, RZC and TCU answer it, each on its own identifier; a
+  service nobody has gets no negative answer (SWR-CVC-033, SWR-FZC-030, SWR-TCU-012, SWR-TCU-013).
+verifies: [SWR-CVC-033, SWR-FZC-030, SWR-TCU-012]
+duration_ms: 9000
+steps:
+  - {at_ms: 6000, do: bus.inject, with: {id: 0x7DF, data: '023E000000000000'}}
+  - {at_ms: 7000, do: bus.inject, with: {id: 0x7DF, data: '0287010000000000'}}
+expect:
+  - {check: frame_seen, message: UDS_Resp_CVC, after_ms: 6000, within_ms: 200}
+  - {check: frame_seen, message: UDS_Resp_FZC, after_ms: 6000, within_ms: 200}
+  - {check: frame_seen, message: UDS_Resp_RZC, after_ms: 6000, within_ms: 200}
+  - {check: frame_seen, message: UDS_Resp_TCU, after_ms: 6000, within_ms: 200}
+  - {check: frame_absent, message: UDS_Resp_CVC, from_ms: 7000}
+  - {check: frame_absent, message: UDS_Resp_FZC, from_ms: 7000}
+  - {check: frame_absent, message: UDS_Resp_RZC, from_ms: 7000}
+  - {check: frame_absent, message: UDS_Resp_TCU, from_ms: 7000}

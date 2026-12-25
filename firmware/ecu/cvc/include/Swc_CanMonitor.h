@@ -49,6 +49,7 @@
  * @brief  Initialize the CAN monitor SWC
  */
 void Swc_CanMonitor_Init(void);
+void Swc_CanMonitor_MainFunction(void);
 
 /**
  * @brief  Periodic CAN bus health check (call every 10ms)

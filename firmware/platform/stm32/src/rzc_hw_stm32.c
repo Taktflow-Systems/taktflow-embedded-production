@@ -441,18 +441,3 @@ void Main_Hw_DebugPrintStatus(uint32 tick_us)
     Dbg_Uart_Print("\r\n");
 }
 
-/**
- * @brief  Init-time CAN TX diagnostic test — sends test frame and dumps diag
- */
-void Main_Hw_CanTxDiagTest(void)
-{
-    uint8 test_data[8] = {0xDE, 0xAD, 0xBE, 0xEF, 0x03, 0x00, 0x00, 0x00};
-    Can_PduType test_pdu;
-    test_pdu.id     = 0x012u;
-    test_pdu.length = 8u;
-    test_pdu.sdu    = test_data;
-    Can_ReturnType tx_result = Can_Write(0u, &test_pdu);
-    Dbg_Uart_Print("CAN TX test: ");
-    Dbg_Uart_Print((tx_result == CAN_OK) ? "OK\r\n" : "FAIL\r\n");
-    Main_Hw_DumpCanDiag();
-}

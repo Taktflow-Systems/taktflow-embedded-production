@@ -1,0 +1,16 @@
+schema: xil.scenario/1
+name: emergency-zone
+notes: >-
+  Something appears 15 cm in front of the moving car for two seconds. The FZC brakes fully and asks for motor cutoff
+  (0x211, reason lidar_emergency); the CVC takes the torque away and goes to SAFE_STOP (FSR-011, TSR-019). It is
+  too late to avoid the contact; the check is the reaction, not the distance.
+verifies: [SG-007]
+duration_ms: 16000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 30}}
+  - {at_ms: 9000, do: env.obstacle, with: {distance_m: 0.15}, for_ms: 2000}
+expect:
+  - {check: state_reached, state: RUN, after_ms: 0, within_ms: 7000}
+  - {check: signal_seen, signal: Motor_Cutoff_Req.RequestType, min: 1, max: 1, after_ms: 9000, within_ms: 60}
+  - {check: state_reached, state: SAFE_STOP, after_ms: 9000, within_ms: 200}
+  - {check: signal_range, signal: Torque_Request.Command_pct, max: 0, from_ms: 9200}

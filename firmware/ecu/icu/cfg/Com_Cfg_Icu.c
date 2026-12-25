@@ -193,6 +193,7 @@ static uint32_t  sig_rx_xcp_resp_sc_data;
 static uint16_t  sig_rx_fzc_virtual_sensors_steerangle_raw;
 static uint16_t  sig_rx_fzc_virtual_sensors_brakepos_adc;
 static uint16_t  sig_rx_fzc_virtual_sensors_brakecurrent_ma;
+static uint16_t  sig_rx_fzc_virtual_sensors_lidardistance_cm;
 static uint16_t  sig_rx_rzc_virtual_sensors_motorcurrent_ma;
 static uint16_t  sig_rx_rzc_virtual_sensors_motortemp_dc;
 static uint16_t  sig_rx_rzc_virtual_sensors_battvoltage_mv;
@@ -397,22 +398,28 @@ static const Com_SignalConfigType icu_rx_signal_config[] = {
     { 161u,    0u,    16u, COM_UINT16, ICU_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_steerangle_raw, ICU_SIG_FZC_VIRTUAL_SENSORS_STEER_ANGLE_RAW, COM_NO_UPDATE_BIT },
     { 162u,   16u,    16u, COM_UINT16, ICU_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_brakepos_adc, ICU_SIG_FZC_VIRTUAL_SENSORS_BRAKE_POS_ADC, COM_NO_UPDATE_BIT },
     { 163u,   32u,    16u, COM_UINT16, ICU_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_brakecurrent_ma, ICU_SIG_FZC_VIRTUAL_SENSORS_BRAKE_CURRENT_M_A, COM_NO_UPDATE_BIT },
-    { 164u,    0u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorcurrent_ma, ICU_SIG_RZC_VIRTUAL_SENSORS_MOTOR_CURRENT_M_A, COM_NO_UPDATE_BIT },
-    { 165u,   16u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motortemp_dc, ICU_SIG_RZC_VIRTUAL_SENSORS_MOTOR_TEMP_D_C, COM_NO_UPDATE_BIT },
-    { 166u,   32u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_battvoltage_mv, ICU_SIG_RZC_VIRTUAL_SENSORS_BATT_VOLTAGE_M_V, COM_NO_UPDATE_BIT },
-    { 167u,   48u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorspeed_rpm, ICU_SIG_RZC_VIRTUAL_SENSORS_MOTOR_SPEED_RPM, COM_NO_UPDATE_BIT },
-    { 168u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_TCU, &sig_rx_uds_resp_tcu_uds_data, ICU_SIG_UDS_RESP_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 169u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_FUNC_REQUEST, &sig_rx_uds_func_request_uds_data, ICU_SIG_UDS_FUNC_REQUEST_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 170u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_CVC, &sig_rx_uds_phys_req_cvc_uds_data, ICU_SIG_UDS_PHYS_REQ_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 171u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_FZC, &sig_rx_uds_phys_req_fzc_uds_data, ICU_SIG_UDS_PHYS_REQ_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 172u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_RZC, &sig_rx_uds_phys_req_rzc_uds_data, ICU_SIG_UDS_PHYS_REQ_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 173u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_TCU, &sig_rx_uds_phys_req_tcu_uds_data, ICU_SIG_UDS_PHYS_REQ_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 174u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_CVC, &sig_rx_uds_resp_cvc_uds_data, ICU_SIG_UDS_RESP_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 175u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_FZC, &sig_rx_uds_resp_fzc_uds_data, ICU_SIG_UDS_RESP_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 176u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_RZC, &sig_rx_uds_resp_rzc_uds_data, ICU_SIG_UDS_RESP_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 164u,   48u,    16u, COM_UINT16, ICU_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_lidardistance_cm, ICU_SIG_FZC_VIRTUAL_SENSORS_LIDAR_DISTANCE_CM, COM_NO_UPDATE_BIT },
+    { 165u,    0u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorcurrent_ma, ICU_SIG_RZC_VIRTUAL_SENSORS_MOTOR_CURRENT_M_A, COM_NO_UPDATE_BIT },
+    { 166u,   16u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motortemp_dc, ICU_SIG_RZC_VIRTUAL_SENSORS_MOTOR_TEMP_D_C, COM_NO_UPDATE_BIT },
+    { 167u,   32u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_battvoltage_mv, ICU_SIG_RZC_VIRTUAL_SENSORS_BATT_VOLTAGE_M_V, COM_NO_UPDATE_BIT },
+    { 168u,   48u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorspeed_rpm, ICU_SIG_RZC_VIRTUAL_SENSORS_MOTOR_SPEED_RPM, COM_NO_UPDATE_BIT },
+    { 169u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_TCU, &sig_rx_uds_resp_tcu_uds_data, ICU_SIG_UDS_RESP_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 170u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_FUNC_REQUEST, &sig_rx_uds_func_request_uds_data, ICU_SIG_UDS_FUNC_REQUEST_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 171u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_CVC, &sig_rx_uds_phys_req_cvc_uds_data, ICU_SIG_UDS_PHYS_REQ_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 172u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_FZC, &sig_rx_uds_phys_req_fzc_uds_data, ICU_SIG_UDS_PHYS_REQ_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 173u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_RZC, &sig_rx_uds_phys_req_rzc_uds_data, ICU_SIG_UDS_PHYS_REQ_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 174u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_TCU, &sig_rx_uds_phys_req_tcu_uds_data, ICU_SIG_UDS_PHYS_REQ_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 175u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_CVC, &sig_rx_uds_resp_cvc_uds_data, ICU_SIG_UDS_RESP_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 176u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_FZC, &sig_rx_uds_resp_fzc_uds_data, ICU_SIG_UDS_RESP_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 177u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_RZC, &sig_rx_uds_resp_rzc_uds_data, ICU_SIG_UDS_RESP_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
 };
 
 #define ICU_COM_RX_SIGNAL_COUNT  (sizeof(icu_rx_signal_config) / sizeof(icu_rx_signal_config[0]))
+
+/* RX values while the PDU fails E2E; every signal not listed takes 0 */
+static const Com_RxSafeValueType icu_rx_safe_values[] = {
+    { ICU_SIG_ESTOP_BROADCAST_ACTIVE, 1u },
+};
 
 /* Legacy combined table — used by Com_SendSignal / Com_ReceiveSignal.
  * TX signals first (indexed by FZC_COM_SIG_* TX defines), then RX signals.
@@ -593,19 +600,20 @@ static const Com_SignalConfigType icu_signal_config[] = {
     { 172u,    0u,    16u, COM_UINT16, ICU_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_steerangle_raw, ICU_SIG_FZC_VIRTUAL_SENSORS_STEER_ANGLE_RAW, COM_NO_UPDATE_BIT },
     { 173u,   16u,    16u, COM_UINT16, ICU_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_brakepos_adc, ICU_SIG_FZC_VIRTUAL_SENSORS_BRAKE_POS_ADC, COM_NO_UPDATE_BIT },
     { 174u,   32u,    16u, COM_UINT16, ICU_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_brakecurrent_ma, ICU_SIG_FZC_VIRTUAL_SENSORS_BRAKE_CURRENT_M_A, COM_NO_UPDATE_BIT },
-    { 175u,    0u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorcurrent_ma, ICU_SIG_RZC_VIRTUAL_SENSORS_MOTOR_CURRENT_M_A, COM_NO_UPDATE_BIT },
-    { 176u,   16u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motortemp_dc, ICU_SIG_RZC_VIRTUAL_SENSORS_MOTOR_TEMP_D_C, COM_NO_UPDATE_BIT },
-    { 177u,   32u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_battvoltage_mv, ICU_SIG_RZC_VIRTUAL_SENSORS_BATT_VOLTAGE_M_V, COM_NO_UPDATE_BIT },
-    { 178u,   48u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorspeed_rpm, ICU_SIG_RZC_VIRTUAL_SENSORS_MOTOR_SPEED_RPM, COM_NO_UPDATE_BIT },
-    { 179u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_TCU, &sig_rx_uds_resp_tcu_uds_data, ICU_SIG_UDS_RESP_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 180u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_FUNC_REQUEST, &sig_rx_uds_func_request_uds_data, ICU_SIG_UDS_FUNC_REQUEST_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 181u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_CVC, &sig_rx_uds_phys_req_cvc_uds_data, ICU_SIG_UDS_PHYS_REQ_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 182u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_FZC, &sig_rx_uds_phys_req_fzc_uds_data, ICU_SIG_UDS_PHYS_REQ_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 183u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_RZC, &sig_rx_uds_phys_req_rzc_uds_data, ICU_SIG_UDS_PHYS_REQ_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 184u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_TCU, &sig_rx_uds_phys_req_tcu_uds_data, ICU_SIG_UDS_PHYS_REQ_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 185u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_CVC, &sig_rx_uds_resp_cvc_uds_data, ICU_SIG_UDS_RESP_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 186u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_FZC, &sig_rx_uds_resp_fzc_uds_data, ICU_SIG_UDS_RESP_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 187u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_RZC, &sig_rx_uds_resp_rzc_uds_data, ICU_SIG_UDS_RESP_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 175u,   48u,    16u, COM_UINT16, ICU_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_lidardistance_cm, ICU_SIG_FZC_VIRTUAL_SENSORS_LIDAR_DISTANCE_CM, COM_NO_UPDATE_BIT },
+    { 176u,    0u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorcurrent_ma, ICU_SIG_RZC_VIRTUAL_SENSORS_MOTOR_CURRENT_M_A, COM_NO_UPDATE_BIT },
+    { 177u,   16u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motortemp_dc, ICU_SIG_RZC_VIRTUAL_SENSORS_MOTOR_TEMP_D_C, COM_NO_UPDATE_BIT },
+    { 178u,   32u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_battvoltage_mv, ICU_SIG_RZC_VIRTUAL_SENSORS_BATT_VOLTAGE_M_V, COM_NO_UPDATE_BIT },
+    { 179u,   48u,    16u, COM_UINT16, ICU_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorspeed_rpm, ICU_SIG_RZC_VIRTUAL_SENSORS_MOTOR_SPEED_RPM, COM_NO_UPDATE_BIT },
+    { 180u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_TCU, &sig_rx_uds_resp_tcu_uds_data, ICU_SIG_UDS_RESP_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 181u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_FUNC_REQUEST, &sig_rx_uds_func_request_uds_data, ICU_SIG_UDS_FUNC_REQUEST_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 182u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_CVC, &sig_rx_uds_phys_req_cvc_uds_data, ICU_SIG_UDS_PHYS_REQ_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 183u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_FZC, &sig_rx_uds_phys_req_fzc_uds_data, ICU_SIG_UDS_PHYS_REQ_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 184u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_RZC, &sig_rx_uds_phys_req_rzc_uds_data, ICU_SIG_UDS_PHYS_REQ_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 185u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_PHYS_REQ_TCU, &sig_rx_uds_phys_req_tcu_uds_data, ICU_SIG_UDS_PHYS_REQ_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 186u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_CVC, &sig_rx_uds_resp_cvc_uds_data, ICU_SIG_UDS_RESP_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 187u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_FZC, &sig_rx_uds_resp_fzc_uds_data, ICU_SIG_UDS_RESP_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 188u,    0u,    64u, COM_UINT32, ICU_COM_RX_UDS_RESP_RZC, &sig_rx_uds_resp_rzc_uds_data, ICU_SIG_UDS_RESP_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
 };
 
 #define ICU_COM_SIGNAL_COUNT  (sizeof(icu_signal_config) / sizeof(icu_signal_config[0]))
@@ -630,24 +638,24 @@ static const Com_TxPduConfigType icu_tx_pdu_config[] = {
 
 static const Com_RxPduConfigType icu_rx_pdu_config[] = {
     /* pduId,                     dlc, timeoutMs, e2eProt, dataId, maxDelta, demEvt, smValid, smInvalid, commStatusSigId */
-    { ICU_COM_RX_ESTOP_BROADCAST,     4u,    30u, TRUE ,  1u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x001 @satisfies SG-008 */
+    { ICU_COM_RX_ESTOP_BROADCAST,     4u,   100u, TRUE ,  1u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x001 @satisfies SG-008 */
     { ICU_COM_RX_CVC_HEARTBEAT,     4u,   150u, TRUE ,  2u,  7u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x010 @satisfies SG-008 */
     { ICU_COM_RX_FZC_HEARTBEAT,     4u,   150u, TRUE ,  3u,  7u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x011 @satisfies SG-008 */
     { ICU_COM_RX_RZC_HEARTBEAT,     4u,   150u, TRUE ,  4u,  7u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x012 @satisfies SG-008 */
     { ICU_COM_RX_SC_STATUS,     4u,     0u, FALSE,  0u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x013 @satisfies SG-008 */
     { ICU_COM_RX_TCU_HEARTBEAT,     4u,  1500u, TRUE ,  0u, 14u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x015 */
     { ICU_COM_RX_BCM_HEARTBEAT,     4u,  1500u, TRUE ,  0u, 14u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x016 */
-    { ICU_COM_RX_VEHICLE_STATE,     6u,    30u, TRUE ,  5u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x100 @satisfies SG-001,SG-008 */
-    { ICU_COM_RX_TORQUE_REQUEST,     8u,    30u, TRUE ,  6u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x101 @satisfies SG-001 */
-    { ICU_COM_RX_STEER_COMMAND,     8u,    30u, TRUE ,  7u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x102 @satisfies SG-003 */
-    { ICU_COM_RX_BRAKE_COMMAND,     8u,    30u, TRUE ,  8u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x103 @satisfies SG-004 */
+    { ICU_COM_RX_VEHICLE_STATE,     6u,   100u, TRUE ,  5u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x100 @satisfies SG-001,SG-008 */
+    { ICU_COM_RX_TORQUE_REQUEST,     8u,   100u, TRUE ,  6u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x101 @satisfies SG-001 */
+    { ICU_COM_RX_STEER_COMMAND,     8u,   100u, TRUE ,  7u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x102 @satisfies SG-003 */
+    { ICU_COM_RX_BRAKE_COMMAND,     8u,   100u, TRUE ,  8u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x103 @satisfies SG-004 */
     { ICU_COM_RX_STEERING_STATUS,     8u,   150u, TRUE ,  9u,  7u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x200 @satisfies SG-003 */
     { ICU_COM_RX_BRAKE_STATUS,     8u,   150u, TRUE , 10u,  7u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x201 @satisfies SG-004 */
-    { ICU_COM_RX_BRAKE_FAULT,     4u,     0u, TRUE , 11u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x210 @satisfies SG-004,SG-008 */
+    { ICU_COM_RX_BRAKE_FAULT,     4u,     0u, TRUE , 11u,  2u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x210 @satisfies SG-004,SG-008 */
     { ICU_COM_RX_MOTOR_CUTOFF_REQ,     4u,   150u, TRUE , 12u,  7u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x211 @satisfies SG-008 */
-    { ICU_COM_RX_LIDAR_DISTANCE,     8u,    30u, TRUE , 13u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x220 @satisfies SG-007 */
+    { ICU_COM_RX_LIDAR_DISTANCE,     8u,   100u, TRUE , 13u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x220 @satisfies SG-007 */
     { ICU_COM_RX_MOTOR_STATUS,     8u,   300u, TRUE , 14u, 12u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x300 @satisfies SG-002,SG-006 */
-    { ICU_COM_RX_MOTOR_CURRENT,     8u,   300u, TRUE , 15u, 12u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x301 @satisfies SG-006 */
+    { ICU_COM_RX_MOTOR_CURRENT,     8u,   100u, TRUE , 15u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x301 @satisfies SG-006 */
     { ICU_COM_RX_MOTOR_TEMPERATURE,     8u,   300u, TRUE ,  0u, 12u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x302 @satisfies SG-006 */
     { ICU_COM_RX_BATTERY_STATUS,     6u,  3000u, TRUE ,  0u, 14u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x303 */
     { ICU_COM_RX_BODY_CONTROL_CMD,     4u,     0u, FALSE,  0u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x350 */
@@ -691,6 +699,8 @@ const Com_ConfigType icu_com_config = {
     .rxSignalCount   = ICU_COM_RX_SIGNAL_COUNT,
     .txPduConfig     = icu_tx_pdu_config,
     .txPduCount      = (uint8)ICU_COM_TX_PDU_COUNT,
+    .rxSafeValues    = icu_rx_safe_values,
+    .rxSafeValueCount = (uint8)(sizeof(icu_rx_safe_values) / sizeof(icu_rx_safe_values[0])),
     .rxPduConfig     = icu_rx_pdu_config,
     .rxPduCount      = (uint8)ICU_COM_RX_PDU_COUNT,
     .mainFunctionPeriodMs = 50u,

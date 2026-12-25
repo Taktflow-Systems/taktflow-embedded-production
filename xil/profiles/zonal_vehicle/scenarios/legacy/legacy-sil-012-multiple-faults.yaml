@@ -1,0 +1,56 @@
+schema: xil.scenario/1
+name: legacy-sil-012-multiple-faults
+seed: 1
+duration_ms: 14000
+steps:
+- at_ms: 6000
+  do: driver.pedal
+  with:
+    pct: 95
+- at_ms: 6500
+  do: plant.overcurrent
+  with:
+    current_ma: 28000
+- at_ms: 8000
+  do: plant.steer_stuck
+  with:
+    deg: 45
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: dtc_seen
+  number: 58113
+  within_ms: 13500
+- check: dtc_seen
+  number: 53249
+  within_ms: 13500
+- check: state_reached
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
+  within_ms: 3000
+  after_ms: 6000
+- check: state_kept
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
+  from_ms: 13000
+- check: frame_seen
+  message: Motor_Status
+  after_ms: 13000
+  within_ms: 1000
+- check: signal_range
+  signal: Motor_Status.MotorSpeed_RPM
+  max: 0
+  from_ms: 13000
+verifies:
+- SWR-SC-002
+notes: 'Imported from test/sil/scenarios/sil_012_multiple_faults.yaml, old id SIL-012.
+
+  Lost: check 1 (dtc_broadcast): the sending ECU (source 3) is not checked.
+
+  Lost: check 2 (dtc_broadcast): the sending ECU (source 2) is not checked.
+
+  Lost: check 6 (fault_priority): neither fault masks the other; only the two separate
+  DTC checks remain.'

@@ -1,0 +1,71 @@
+schema: xil.scenario/1
+name: legacy-sil-010-overtemp-motor
+seed: 1
+duration_ms: 26000
+steps:
+- at_ms: 6000
+  do: plant.motor_temp
+  with:
+    temp_c: 25.0
+- at_ms: 6500
+  do: plant.motor_temp
+  with:
+    temp_c: 40.0
+- at_ms: 7000
+  do: plant.motor_temp
+  with:
+    temp_c: 55.0
+- at_ms: 7500
+  do: plant.motor_temp
+  with:
+    temp_c: 70.0
+- at_ms: 8000
+  do: plant.motor_temp
+  with:
+    temp_c: 85.0
+- at_ms: 8500
+  do: plant.motor_temp
+  with:
+    temp_c: 91.2
+- at_ms: 9000
+  do: plant.motor_temp
+  with:
+    temp_c: 97.5
+- at_ms: 9500
+  do: plant.motor_temp
+  with:
+    temp_c: 103.8
+- at_ms: 10000
+  do: plant.motor_temp
+  with:
+    temp_c: 110.0
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: signal_seen
+  signal: Motor_Temperature.WindingTemp1_C
+  min: 80.1
+  after_ms: 10000
+  within_ms: 1000
+- check: frame_seen
+  message: Motor_Status
+  after_ms: 25000
+  within_ms: 1000
+- check: signal_range
+  signal: Motor_Status.MotorSpeed_RPM
+  max: 0
+  from_ms: 25000
+- check: state_reached
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
+  within_ms: 15000
+  after_ms: 10000
+verifies:
+- SWR-RZC-003
+notes: 'Imported from test/sil/scenarios/sil_010_overtemp_motor.yaml, old id SIL-010.
+
+  Lost: power derating above 80 degC (in the description, never checked).
+
+  Note: the temperature ramp is sampled every 500 ms.'

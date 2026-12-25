@@ -42,6 +42,11 @@ typedef uint8 Std_ReturnType;
 #define CVC_SIG_SC_RELAY_KILL     31u
 #define CVC_SIG_BATTERY_STATUS    32u
 #define CVC_SIG_MOTOR_FAULT_RZC   33u
+#define CVC_SIG_MOTOR_TEMPERATURE_DERATING_PERCENT  34u
+#define CVC_COM_RX_MOTOR_TEMPERATURE  13u   /* CAN 0x302 */
+#define CVC_SIG_LIDAR_DISTANCE_SENSOR_STATUS  35u
+#define CVC_COM_RX_LIDAR_DISTANCE     10u   /* CAN 0x220 */
+#define CVC_LIDAR_STATUS_DEGRADE      2u
 #define CVC_SIG_PEDAL_POSITION    18u
 #define CVC_SIG_MOTOR_SPEED       25u
 /* Heartbeat OperatingMode mirror written each cycle (from Cvc_Cfg.h) */
@@ -77,7 +82,11 @@ typedef uint8 Std_ReturnType;
 #define CVC_EVT_BATTERY_WARN      14u
 #define CVC_EVT_BATTERY_CRIT      15u
 #define CVC_EVT_CREEP_FAULT       16u
-#define CVC_EVT_COUNT             17u
+#define CVC_EVT_THERMAL_WARN      17u
+#define CVC_EVT_THERMAL_LIMP      18u
+#define CVC_EVT_THERMAL_STOP      19u
+#define CVC_EVT_LIDAR_FAULT       20u
+#define CVC_EVT_COUNT             21u
 
 #define CVC_COMM_OK                 0u
 #define CVC_COMM_TIMEOUT            1u
@@ -102,7 +111,8 @@ typedef uint8 Std_ReturnType;
 #define CVC_LATCH_IDX_CAN_DUAL          6u
 #define CVC_LATCH_IDX_BATTERY_CRIT      7u
 #define CVC_LATCH_IDX_CREEP             8u
-#define CVC_LATCH_COUNT                 9u
+#define CVC_LATCH_IDX_THERMAL           9u
+#define CVC_LATCH_COUNT                10u
 
 /* ECU IDs (from Cvc_Cfg.h) */
 #define CVC_ECU_ID_CVC              0x01u
@@ -306,6 +316,7 @@ void setUp(void)
     /* Battery status 0 = DISABLE_LOW (critical).  Default to NORMAL(2)
      * so battery-fault logic does not interfere with unrelated tests. */
     mock_rte_signals[CVC_SIG_BATTERY_STATUS] = 2u;
+    mock_rte_signals[CVC_SIG_MOTOR_TEMPERATURE_DERATING_PERCENT] = 100u;
     /* SC relay: 1=energized (OK), 0=killed.  Default to OK so relay-kill
      * logic does not interfere with unrelated tests. */
     mock_rte_signals[CVC_SIG_SC_RELAY_KILL] = 1u;
@@ -371,6 +382,148 @@ static void get_to_run(void)
     {
         Swc_VehicleState_MainFunction();
     }
+}
+
+/* ------------------------------------------------------------------
+ * TSR-009: vehicle state follows the motor derating reported by the RZC
+ * ------------------------------------------------------------------ */
+
+static void run_derating(uint32 percent, uint16 cycles)
+{
+    uint16 i;
+    mock_rte_signals[CVC_SIG_MOTOR_TEMPERATURE_DERATING_PERCENT] = percent;
+    for (i = 0u; i < cycles; i++) {
+        Swc_VehicleState_MainFunction();
+    }
+}
+
+/** @verifies TSR-009 — 75 % (60..79 degC) is DEGRADED and stays DEGRADED */
+void test_Derating_75_is_degraded(void)
+{
+    get_to_run();
+    run_derating(75u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    run_derating(75u, 50u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    run_derating(100u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-009, FSR-019 — 50 % (80..99 degC) is LIMP, one step at a time, with no way back */
+void test_Derating_50_is_limp(void)
+{
+    get_to_run();
+    run_derating(50u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    run_derating(50u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
+    run_derating(100u, 20u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-009 — 0 % (100 degC or sensor fault) is SAFE_STOP */
+void test_Derating_0_is_safe_stop(void)
+{
+    get_to_run();
+    run_derating(0u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+    run_derating(0u, 500u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-009 — a value of a timed out message is not judged */
+void test_Derating_ignored_when_message_timed_out(void)
+{
+    get_to_run();
+    mock_com_rx_pdu_quality[CVC_COM_RX_MOTOR_TEMPERATURE] = COM_SIGNAL_QUALITY_TIMED_OUT;
+    run_derating(0u, 20u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-009 — a lost Motor_Temperature keeps the last derating, the state does not improve */
+void test_Derating_held_when_message_lost(void)
+{
+    get_to_run();
+    run_derating(75u, 1u);
+    mock_com_rx_pdu_quality[CVC_COM_RX_MOTOR_TEMPERATURE] = COM_SIGNAL_QUALITY_TIMED_OUT;
+    run_derating(0u, 100u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    mock_com_rx_pdu_quality[CVC_COM_RX_MOTOR_TEMPERATURE] = COM_SIGNAL_QUALITY_FRESH;
+    run_derating(100u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-009 — a discarded Motor_Temperature frame is no report either */
+void test_Derating_held_when_frame_discarded(void)
+{
+    get_to_run();
+    run_derating(75u, 1u);
+    mock_com_rx_pdu_quality[CVC_COM_RX_MOTOR_TEMPERATURE] = COM_SIGNAL_QUALITY_E2E_FAIL;
+    run_derating(100u, 100u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-009 — cooling does not end a DEGRADED state that another fault holds */
+void test_Derating_cleared_keeps_other_fault(void)
+{
+    get_to_run();
+    run_derating(75u, 1u);
+    mock_rte_signals[CVC_SIG_BATTERY_STATUS] = 1u;
+    run_derating(100u, 5u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+}
+
+static void run_vsm(uint16 cycles)
+{
+    uint16 i;
+    for (i = 0u; i < cycles; i++) {
+        Swc_VehicleState_MainFunction();
+    }
+}
+
+/** @verifies TSR-021, SSR-FZC-014 — the request of the FZC gives DEGRADED, its end gives RUN again */
+void test_Lidar_degrade_request_is_degraded(void)
+{
+    get_to_run();
+    mock_rte_signals[CVC_SIG_LIDAR_DISTANCE_SENSOR_STATUS] = 1u;
+    run_vsm(10u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+    mock_rte_signals[CVC_SIG_LIDAR_DISTANCE_SENSOR_STATUS] = 2u;
+    run_vsm(200u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    mock_rte_signals[CVC_SIG_LIDAR_DISTANCE_SENSOR_STATUS] = 0u;
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-021, SG-007 — a lost Lidar_Distance message leaves the CVC without obstacle data */
+void test_Lidar_message_lost_is_degraded(void)
+{
+    get_to_run();
+    mock_com_rx_pdu_quality[CVC_COM_RX_LIDAR_DISTANCE] = COM_SIGNAL_QUALITY_TIMED_OUT;
+    run_vsm(50u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-024, TSR-021 — Com reports E2E_FAIL after three failed checks and keeps it when the frames stop */
+void test_Lidar_message_corrupted_is_degraded(void)
+{
+    get_to_run();
+    mock_com_rx_pdu_quality[CVC_COM_RX_LIDAR_DISTANCE] = COM_SIGNAL_QUALITY_E2E_FAIL;
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-019, SG-007 — the cutoff request of the emergency zone leads over DEGRADED to SAFE_STOP */
+void test_Cutoff_request_held_is_safe_stop(void)
+{
+    get_to_run();
+    mock_rte_signals[CVC_SIG_MOTOR_CUTOFF] = 1u;
+    mock_com_rx_values[CVC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE] = 1u;
+    run_vsm(3u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    run_vsm(3u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
 }
 
 /* ==================================================================
@@ -1223,27 +1376,14 @@ void test_brake_fault_com_disagrees_no_transition(void)
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
 }
 
-/** @verifies SWR-CVC-010 — Brake fault confirms against the 0x201
- *  Brake_Status.BrakeFaultStatus shadow, NOT the 0x210 Brake_Fault event
- *  shadow (which stays 0 in SIL — DIRECT frame is never periodic) */
-void test_brake_fault_confirms_against_0x201_shadow(void)
+/** @verifies SWR-CVC-010 — The 0x210 event confirms the fault before the 50 ms status 0x201 shows it (SG-004) */
+void test_brake_fault_confirms_against_0x210_event(void)
 {
-    /* Get to RUN */
     get_to_run();
 
-    /* RTE=1 and the 0x210 FaultType shadow=1, but the 0x201 status
-     * shadow=0 — confirmation must FAIL (source reads the 0x201 shadow) */
     mock_rte_signals[CVC_SIG_BRAKE_FAULT] = 1u;
     mock_com_rx_values[CVC_COM_SIG_BRAKE_FAULT_FAULT_TYPE] = 1u;
     mock_com_rx_values[CVC_COM_SIG_BRAKE_STATUS_BRAKE_FAULT_STATUS] = 0u;
-    Swc_VehicleState_MainFunction();
-    Swc_VehicleState_MainFunction();
-    Swc_VehicleState_MainFunction();
-
-    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
-
-    /* Now the 0x201 shadow agrees -> confirmed after 3 cycles -> SAFE_STOP */
-    mock_com_rx_values[CVC_COM_SIG_BRAKE_STATUS_BRAKE_FAULT_STATUS] = 1u;
     Swc_VehicleState_MainFunction();
     Swc_VehicleState_MainFunction();
     Swc_VehicleState_MainFunction();
@@ -1578,7 +1718,7 @@ int main(void)
     RUN_TEST(test_brake_fault_confirmed_after_threshold);
     RUN_TEST(test_brake_fault_clears_before_threshold);
     RUN_TEST(test_brake_fault_com_disagrees_no_transition);
-    RUN_TEST(test_brake_fault_confirms_against_0x201_shadow);
+    RUN_TEST(test_brake_fault_confirms_against_0x210_event);
     RUN_TEST(test_motor_status_timeout_blocks_fault_clear);
     RUN_TEST(test_motor_cutoff_confirmed_after_threshold);
     RUN_TEST(test_motor_cutoff_com_disagrees_no_transition);
@@ -1589,6 +1729,21 @@ int main(void)
     RUN_TEST(test_ConfirmFault_suppressed_during_INIT);
     RUN_TEST(test_INIT_to_RUN_resets_fault_counters);
     RUN_TEST(test_real_fault_after_RUN_fresh_confirmation);
+
+    /* TSR-009: motor derating */
+    RUN_TEST(test_Derating_75_is_degraded);
+    RUN_TEST(test_Derating_50_is_limp);
+    RUN_TEST(test_Derating_0_is_safe_stop);
+    RUN_TEST(test_Derating_ignored_when_message_timed_out);
+    RUN_TEST(test_Derating_held_when_message_lost);
+    RUN_TEST(test_Derating_held_when_frame_discarded);
+    RUN_TEST(test_Derating_cleared_keeps_other_fault);
+
+    /* SG-007: obstacle and lidar fault */
+    RUN_TEST(test_Lidar_degrade_request_is_degraded);
+    RUN_TEST(test_Lidar_message_lost_is_degraded);
+    RUN_TEST(test_Lidar_message_corrupted_is_degraded);
+    RUN_TEST(test_Cutoff_request_held_is_safe_stop);
 
     return UNITY_END();
 }

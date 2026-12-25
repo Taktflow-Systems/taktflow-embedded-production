@@ -52,6 +52,15 @@ typedef uint8           Com_SignalIdType;
 #define DEM_H
 #define WDGM_H
 
+/* Reception status of Torque_Request (from Com.h and Rzc_Cfg.h) */
+typedef enum {
+    COM_SIGNAL_QUALITY_FRESH     = 0u,
+    COM_SIGNAL_QUALITY_E2E_FAIL  = 1u,
+    COM_SIGNAL_QUALITY_TIMED_OUT = 2u
+} Com_SignalQualityType;
+#define RZC_COM_RX_TORQUE_REQUEST                     8u
+#define RZC_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER   41u
+
 /* ==================================================================
  * RZC signal IDs (from Rzc_Cfg.h -- redefined locally for test isolation)
  * ================================================================== */
@@ -62,6 +71,9 @@ typedef uint8           Com_SignalIdType;
 #define RZC_SIG_MOTOR_DIR          19u
 #define RZC_SIG_MOTOR_ENABLE       20u
 #define RZC_SIG_MOTOR_FAULT        21u
+#define RZC_SIG_MOTOR_STATUS_TORQUE_ECHO        150u
+#define RZC_SIG_MOTOR_CURRENT_DIR_IS_REVERSE    151u
+#define RZC_SIG_MOTOR_CURRENT_MOTOR_ENABLE      152u
 #define RZC_SIG_DERATING_PCT       26u
 #define RZC_SIG_VEHICLE_STATE      33u
 #define RZC_SIG_ESTOP_ACTIVE       34u
@@ -69,6 +81,8 @@ typedef uint8           Com_SignalIdType;
 #define RZC_SIG_CMD_TIMEOUT        39u
 #define RZC_SIG_OVERCURRENT        40u
 #define RZC_SIG_TEMP_FAULT         41u
+#define RZC_SIG_BATTERY_STATUS     42u
+#define RZC_FAULT_CAN            0x08u
 
 /* ==================================================================
  * Motor constants (from Rzc_Cfg.h)
@@ -89,6 +103,10 @@ typedef uint8           Com_SignalIdType;
 /* ==================================================================
  * Vehicle states (from Rzc_Cfg.h)
  * ================================================================== */
+
+#define RZC_BATT_STATUS_DISABLE_LOW   0u
+#define RZC_BATT_STATUS_NORMAL        2u
+#define RZC_BATT_STATUS_DISABLE_HIGH  4u
 
 #define RZC_STATE_INIT              0u
 #define RZC_STATE_RUN               1u
@@ -268,6 +286,17 @@ Std_ReturnType Com_SendSignal(Com_SignalIdType SignalId, const void* SignalDataP
     return E_OK;
 }
 
+/* ---- Mock: reception of Torque_Request (10 ms message, 30 ms deadline in Com) ---- */
+
+static Com_SignalQualityType mock_rx_quality;
+static uint8                 mock_frames_arrive;
+
+Com_SignalQualityType Com_GetRxPduQuality(uint8 RxPduId)
+{
+    return (RxPduId == RZC_COM_RX_TORQUE_REQUEST) ? mock_rx_quality
+                                                  : COM_SIGNAL_QUALITY_TIMED_OUT;
+}
+
 /* ==================================================================
  * Test Configuration
  * ================================================================== */
@@ -308,6 +337,10 @@ void setUp(void)
         mock_dem_event_status[i]   = 0xFFu;
     }
 
+    mock_rx_quality    = COM_SIGNAL_QUALITY_FRESH;
+    mock_frames_arrive = 1u;
+    mock_rte_signals[RZC_SIG_BATTERY_STATUS] = RZC_BATT_STATUS_NORMAL;
+
     Swc_Motor_Init();
 }
 
@@ -321,6 +354,10 @@ static void run_cycles(uint16 count)
 {
     uint16 i;
     for (i = 0u; i < count; i++) {
+        if (mock_frames_arrive != 0u) {
+            uint32 alive = mock_rte_signals[RZC_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER];
+            mock_rte_signals[RZC_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER] = (alive + 1u) & 0x0Fu;
+        }
         Swc_Motor_MainFunction();
     }
 }
@@ -588,39 +625,79 @@ void test_Shoot_through_latches(void)
     TEST_ASSERT_TRUE(mock_dem_event_reported[RZC_DTC_SHOOT_THROUGH] == 0u);
 }
 
-/* ==================================================================
- * SWR-RZC-016: Command Timeout
- * ================================================================== */
+/* SWR-RZC-016: Command Timeout. Com reports TIMED_OUT 30 ms after the last valid message,
+ * so the limit of 100 ms since that message is seven further cycles. */
 
-/** @verifies SWR-RZC-016 -- No new command for 100ms disables motor */
-void test_Cmd_timeout_after_100ms(void)
+static void drive_at_50(void)
 {
-    /* Send a valid torque command */
     mock_torque_cmd    = (uint32)50u;
     mock_vehicle_state = RZC_STATE_RUN;
     mock_derating_pct  = 100u;
     run_cycles(1u);
+}
 
-    /* Motor should be running */
+static void lose_messages(void)
+{
+    mock_frames_arrive = 0u;
+    mock_rx_quality    = COM_SIGNAL_QUALITY_TIMED_OUT;
+}
+
+static void messages_return(void)
+{
+    mock_frames_arrive = 1u;
+    mock_rx_quality    = COM_SIGNAL_QUALITY_FRESH;
+}
+
+/** @verifies SWR-RZC-016 -- a steady pedal is not a lost command */
+void test_Steady_torque_with_valid_messages_keeps_driving(void)
+{
+    drive_at_50();
+    run_cycles(500u);
+
+    TEST_ASSERT_TRUE(mock_motor_pwm_last_duty > 0u);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[RZC_DTC_CMD_TIMEOUT]);
+}
+
+/** @verifies SWR-RZC-016 -- no valid message for 100 ms disables the motor, not earlier */
+void test_Cmd_timeout_after_100ms(void)
+{
+    drive_at_50();
+    lose_messages();
+
+    run_cycles(6u);
     TEST_ASSERT_TRUE(mock_motor_pwm_last_duty > 0u);
 
-    /* Now keep the SAME command for 10 more cycles (100ms at 10ms period)
-     * without changing it -- triggers timeout */
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_motor_pwm_last_duty);
+}
+
+/** @verifies SWR-RZC-016 -- messages that fail the E2E check are not valid messages */
+void test_Cmd_timeout_on_e2e_failure(void)
+{
+    drive_at_50();
+    mock_rx_quality = COM_SIGNAL_QUALITY_E2E_FAIL;
     run_cycles(10u);
 
-    /* After timeout, motor should be disabled */
     TEST_ASSERT_EQUAL_UINT16(0u, mock_motor_pwm_last_duty);
+}
+
+/** @verifies SWR-RZC-016 -- start-up before the first message is not a loss */
+void test_No_timeout_before_first_message(void)
+{
+    lose_messages();
+    run_cycles(50u);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[RZC_DTC_CMD_TIMEOUT]);
+
+    messages_return();
+    drive_at_50();
+    TEST_ASSERT_TRUE(mock_motor_pwm_last_duty > 0u);
 }
 
 /** @verifies SWR-RZC-016 -- Command timeout reports DTC */
 void test_Cmd_timeout_reports_DTC(void)
 {
-    mock_torque_cmd    = (uint32)50u;
-    mock_vehicle_state = RZC_STATE_RUN;
-    mock_derating_pct  = 100u;
-    run_cycles(1u);
-
-    /* Trigger timeout: same command for 10+ cycles */
+    drive_at_50();
+    lose_messages();
     run_cycles(10u);
 
     TEST_ASSERT_EQUAL_UINT8(1u, mock_dem_event_reported[RZC_DTC_CMD_TIMEOUT]);
@@ -631,52 +708,31 @@ void test_Cmd_timeout_reports_DTC(void)
 /** @verifies SWR-RZC-016 -- 5 valid messages after timeout re-enables motor */
 void test_Recovery_after_5_valid(void)
 {
-    /* Trigger timeout */
-    mock_torque_cmd    = (uint32)50u;
-    mock_vehicle_state = RZC_STATE_RUN;
-    mock_derating_pct  = 100u;
-    run_cycles(11u);
-
-    /* Motor should be timed out / disabled */
+    drive_at_50();
+    lose_messages();
+    run_cycles(10u);
     TEST_ASSERT_EQUAL_UINT16(0u, mock_motor_pwm_last_duty);
 
-    /* Send 5 different (changed) torque commands to recover */
-    mock_torque_cmd = (uint32)51u;
-    run_cycles(1u);
-    mock_torque_cmd = (uint32)52u;
-    run_cycles(1u);
-    mock_torque_cmd = (uint32)53u;
-    run_cycles(1u);
-    mock_torque_cmd = (uint32)54u;
-    run_cycles(1u);
-    mock_torque_cmd = (uint32)55u;
-    run_cycles(1u);
+    messages_return();
+    run_cycles(5u);
 
-    /* After 5 valid changed commands, motor should re-enable */
     TEST_ASSERT_TRUE(mock_motor_pwm_last_duty > 0u);
 }
 
-/** @verifies SWR-RZC-016 -- Less than 5 valid messages stays disabled */
+/** @verifies SWR-RZC-016 -- Less than 5 consecutive valid messages stays disabled */
 void test_Recovery_before_5_stays_disabled(void)
 {
-    /* Trigger timeout */
-    mock_torque_cmd    = (uint32)50u;
-    mock_vehicle_state = RZC_STATE_RUN;
-    mock_derating_pct  = 100u;
-    run_cycles(11u);
+    drive_at_50();
+    lose_messages();
+    run_cycles(10u);
 
-    /* Motor should be disabled */
-    TEST_ASSERT_EQUAL_UINT16(0u, mock_motor_pwm_last_duty);
+    messages_return();
+    run_cycles(4u);
+    lose_messages();
+    run_cycles(1u);
+    messages_return();
+    run_cycles(4u);
 
-    /* Send only 3 different commands (less than recovery threshold of 5) */
-    mock_torque_cmd = (uint32)51u;
-    run_cycles(1u);
-    mock_torque_cmd = (uint32)52u;
-    run_cycles(1u);
-    mock_torque_cmd = (uint32)53u;
-    run_cycles(1u);
-
-    /* Motor should still be disabled (only 3 < 5 recovery threshold) */
     TEST_ASSERT_EQUAL_UINT16(0u, mock_motor_pwm_last_duty);
 }
 
@@ -916,20 +972,15 @@ void test_Torque_max_negative_reverse(void)
  *  Equivalence class: Fault injection — exactly 4 recovery commands (below threshold) */
 void test_Recovery_exactly_4_stays_disabled(void)
 {
-    /* Trigger timeout */
-    mock_torque_cmd    = (uint32)50u;
-    mock_vehicle_state = RZC_STATE_RUN;
-    mock_derating_pct  = 100u;
-    run_cycles(11u);
+    drive_at_50();
+    lose_messages();
+    run_cycles(10u);
     TEST_ASSERT_EQUAL_UINT16(0u, mock_motor_pwm_last_duty);
 
-    /* Send exactly 4 different commands (threshold is 5) */
-    mock_torque_cmd = (uint32)51u; run_cycles(1u);
-    mock_torque_cmd = (uint32)52u; run_cycles(1u);
-    mock_torque_cmd = (uint32)53u; run_cycles(1u);
-    mock_torque_cmd = (uint32)54u; run_cycles(1u);
+    /* Exactly 4 valid messages (threshold is 5) */
+    messages_return();
+    run_cycles(4u);
 
-    /* Motor should still be disabled (4 < 5 recovery threshold) */
     TEST_ASSERT_EQUAL_UINT16(0u, mock_motor_pwm_last_duty);
 }
 
@@ -1020,6 +1071,28 @@ void test_Rapid_direction_reversal(void)
     TEST_ASSERT_EQUAL_UINT8(RZC_DIR_FORWARD, mock_motor_pwm_last_direction);
 }
 
+/** @verifies SWR-RZC-007 -- the signals Com sends carry direction, enable and torque echo */
+void test_Outputs_reach_the_signals_Com_sends(void)
+{
+    mock_torque_cmd    = (uint32)50u;
+    mock_vehicle_state = RZC_STATE_RUN;
+    mock_derating_pct  = 100u;
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT32(50u, mock_rte_signals[RZC_SIG_MOTOR_STATUS_TORQUE_ECHO]);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_MOTOR_CURRENT_MOTOR_ENABLE]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_MOTOR_CURRENT_DIR_IS_REVERSE]);
+
+    mock_torque_cmd = (uint32)(uint16)((sint16)-50);
+    run_cycles(3u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_MOTOR_CURRENT_DIR_IS_REVERSE]);
+
+    mock_torque_cmd = 0u;
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_MOTOR_STATUS_TORQUE_ECHO]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_MOTOR_CURRENT_MOTOR_ENABLE]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_MOTOR_CURRENT_DIR_IS_REVERSE]);
+}
+
 /* ==================================================================
  * Test runner
  * ================================================================== */
@@ -1059,6 +1132,76 @@ void test_Overcurrent_sets_MotorFault(void)
     TEST_ASSERT_EQUAL_UINT32(RZC_MOTOR_OVERCURRENT, mock_rte_signals[RZC_SIG_MOTOR_FAULT]);
 }
 
+/** @verifies SWR-RZC-016 -- frames with a counter that stands still do not count towards recovery */
+void test_Repeated_frames_do_not_recover(void)
+{
+    drive_at_50();
+    lose_messages();
+    run_cycles(20u);
+    messages_return();
+    mock_frames_arrive = 0u;
+    run_cycles(50u);
+
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_motor_pwm_last_duty);
+}
+
+/** @verifies TSR-024 -- an E2E failure status stops the motor in the same cycle */
+void test_E2E_fail_status_stops_at_once(void)
+{
+    drive_at_50();
+    mock_rx_quality = COM_SIGNAL_QUALITY_E2E_FAIL;
+    run_cycles(1u);
+
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_motor_pwm_last_duty);
+}
+
+/** @verifies SWR-RZC-018 -- critical under or overvoltage disables the motor, warnings do not */
+void test_Battery_critical_disables_motor(void)
+{
+    static const uint32 status[4] = {1u, 3u, RZC_BATT_STATUS_DISABLE_LOW, RZC_BATT_STATUS_DISABLE_HIGH};
+    uint8 i;
+
+    for (i = 0u; i < 4u; i++) {
+        mock_rte_signals[RZC_SIG_BATTERY_STATUS] = RZC_BATT_STATUS_NORMAL;
+        drive_at_50();
+        TEST_ASSERT_TRUE(mock_motor_pwm_last_duty > 0u);
+        mock_rte_signals[RZC_SIG_BATTERY_STATUS] = status[i];
+        run_cycles(1u);
+        TEST_ASSERT_EQUAL_INT((i < 2u) ? 1 : 0, (mock_motor_pwm_last_duty > 0u) ? 1 : 0);
+    }
+}
+
+/** @verifies SWR-RZC-016 -- a CVC that never sends a command gives a trouble code after 1 s */
+void test_Never_commanded_reports_DTC(void)
+{
+    mock_vehicle_state = RZC_STATE_INIT;
+    lose_messages();
+    run_cycles(99u);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[RZC_DTC_CMD_TIMEOUT]);
+    mock_dem_call_count = 0u;
+    run_cycles(4u);
+    TEST_ASSERT_EQUAL_UINT8(DEM_EVENT_STATUS_FAILED, mock_dem_event_status[RZC_DTC_CMD_TIMEOUT]);
+    TEST_ASSERT_TRUE(mock_dem_call_count >= 3u);  /* Dem confirms at the third report */
+}
+
+/** @verifies SWR-RZC-016 -- commands received while the vehicle is in INIT count as received */
+void test_Commands_during_init_are_seen(void)
+{
+    mock_vehicle_state = RZC_STATE_INIT;
+    run_cycles(150u);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[RZC_DTC_CMD_TIMEOUT]);
+}
+
+/** @verifies SWR-RZC-016 -- a lost command is reported until Dem confirms it */
+void test_Cmd_timeout_DTC_reaches_confirmation(void)
+{
+    drive_at_50();
+    lose_messages();
+    mock_dem_call_count = 0u;
+    run_cycles(12u);
+    TEST_ASSERT_TRUE(mock_dem_call_count >= 3u);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1069,6 +1212,7 @@ int main(void)
 
     /* SWR-RZC-002: Torque-to-PWM Conversion */
     RUN_TEST(test_Torque_100pct_maps_to_max_duty);
+    RUN_TEST(test_Battery_critical_disables_motor);
     RUN_TEST(test_Torque_0pct_maps_to_zero);
     RUN_TEST(test_Torque_50pct_maps_proportionally);
 
@@ -1093,8 +1237,14 @@ int main(void)
     RUN_TEST(test_Shoot_through_latches);
 
     /* SWR-RZC-016: Command Timeout */
+    RUN_TEST(test_Steady_torque_with_valid_messages_keeps_driving);
     RUN_TEST(test_Cmd_timeout_after_100ms);
+    RUN_TEST(test_Cmd_timeout_on_e2e_failure);
+    RUN_TEST(test_No_timeout_before_first_message);
     RUN_TEST(test_Cmd_timeout_reports_DTC);
+    RUN_TEST(test_Never_commanded_reports_DTC);
+    RUN_TEST(test_Commands_during_init_are_seen);
+    RUN_TEST(test_Cmd_timeout_DTC_reaches_confirmation);
     RUN_TEST(test_Recovery_after_5_valid);
     RUN_TEST(test_Recovery_before_5_stays_disabled);
 
@@ -1122,7 +1272,10 @@ int main(void)
     RUN_TEST(test_Derating_1pct_boundary);
     RUN_TEST(test_LIMP_to_SAFE_STOP_cuts_motor);
     RUN_TEST(test_Rapid_direction_reversal);
+    RUN_TEST(test_Outputs_reach_the_signals_Com_sends);
 
+    RUN_TEST(test_Repeated_frames_do_not_recover);
+    RUN_TEST(test_E2E_fail_status_stops_at_once);
     return UNITY_END();
 }
 

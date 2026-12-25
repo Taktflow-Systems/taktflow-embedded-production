@@ -38,6 +38,7 @@
 
 #include "IoHwAb.h"
 #include "Rte.h"
+#include "Com.h"
 #include "Dem.h"
 
 /* SIL diagnostic logging — compile with -DSIL_DIAG to enable */
@@ -64,8 +65,12 @@
 /** Internal scaling: degrees -> tenths of degrees */
 #define DEG_TO_TENTHS              10
 
-/** Timeout cycles: cmdTimeoutMs / 10ms period */
+/** SWR-FZC-028: 100 ms without a valid command; Com reports the loss 30 ms after the last frame */
 #define STEER_TIMEOUT_CYCLES       10u
+#define STEER_COM_DEADLINE_CYCLES   3u
+
+/** Consecutive valid commands with sequential alive counters that end a timeout */
+#define STEER_RECOVERY_CMDS         5u
 
 /* ==================================================================
  * Module State (all static file-scope — ASIL D: no dynamic memory)
@@ -91,6 +96,8 @@ static uint8    Steering_PlausDebounce;
 
 /** Command timeout counter (cycles since last new command) */
 static uint16   Steering_CmdTimeoutCounter;
+static uint8    Steering_RecoveryCount;
+static uint32   Steering_CmdAlive;
 
 /** Flag: command timeout currently active (RTC mode) */
 static uint8    Steering_CmdTimedOut;
@@ -109,6 +116,9 @@ static uint8    Steering_PlausArmed;
 
 /** PWM disable level (0=none, 1=neutral, 2=Dio, 3=double-Dio) */
 static uint8    Steering_PwmDisableLevel;
+
+/** The fault that disabled the servo; reported as long as the servo is off */
+static uint8    Steering_DisablingFault;
 
 /** Number of distinct fault episodes (for escalation) */
 static uint8    Steering_FaultEpisodeCount;
@@ -259,12 +269,15 @@ void Swc_Steering_Init(const Swc_Steering_ConfigType* ConfigPtr)
     Steering_Fault              = FZC_STEER_NO_FAULT;
     Steering_PlausDebounce      = 0u;
     Steering_CmdTimeoutCounter  = 0u;
+    Steering_RecoveryCount      = 0u;
+    Steering_CmdAlive           = 0u;
     Steering_CmdTimedOut        = FALSE;
     Steering_FaultLatched       = FALSE;
     Steering_LatchCounter       = 0u;
     Steering_PrevAngle10        = 0;
     Steering_PlausArmed         = FALSE;
     Steering_PwmDisableLevel    = 0u;
+    Steering_DisablingFault     = FZC_STEER_NO_FAULT;
     Steering_FaultEpisodeCount  = 0u;
     Steering_FirstCmdReceived   = FALSE;
 #ifdef SIL_DIAG
@@ -290,6 +303,7 @@ void Swc_Steering_MainFunction(void)
     uint8           new_fault;
     uint16          plaus_diff;
     uint8           new_cmd_received;
+    uint32          can_loss;
 
     if (Steering_Initialized != TRUE) {
         return;
@@ -302,41 +316,66 @@ void Swc_Steering_MainFunction(void)
     new_fault = FZC_STEER_NO_FAULT;
 
     /* ----------------------------------------------------------
-     * Step 1: Read steering command from RTE
+     * Step 1: Read steering command. SWR-FZC-028: freshness is Com's reception
+     * status, because Rte_Read succeeds with the last value after a loss.
      * ---------------------------------------------------------- */
-    rte_cmd_raw = 0u;
+    rte_cmd_raw      = 0u;
+    new_cmd_received = FALSE;
     ret = Rte_Read(FZC_SIG_STEER_CMD, &rte_cmd_raw);
 
-    if (ret == E_OK) {
+    if ((ret == E_OK) &&
+        (Com_GetRxPduQuality(FZC_COM_RX_STEER_COMMAND) == COM_SIGNAL_QUALITY_FRESH)) {
+        uint32 alive = 0u;
+        uint32 step;
+
+        (void)Rte_Read(FZC_SIG_STEER_COMMAND_E_2_E_ALIVE_COUNTER, &alive);
+        step              = (alive - Steering_CmdAlive) & 0x0Fu;
+        Steering_CmdAlive = alive;
+
+        new_cmd_received           = TRUE;
+        Steering_FirstCmdReceived  = TRUE;
+        Steering_CmdTimeoutCounter = 0u;
+
+        if ((Steering_CmdTimedOut == TRUE) && (step != 0u)) {
+            Steering_RecoveryCount = ((step == 1u) || (Steering_RecoveryCount == 0u))
+                                         ? (uint8)(Steering_RecoveryCount + 1u) : 1u;
+            if (Steering_RecoveryCount >= STEER_RECOVERY_CMDS) {
+                Steering_CmdTimedOut   = FALSE;
+                Steering_RecoveryCount = 0u;
+            }
+        }
+    } else {
+        Steering_RecoveryCount = 0u;
+        /* TSR-024: three failed E2E checks ask for the safe default now */
+        if ((Steering_FirstCmdReceived == TRUE) &&
+            (Com_GetRxPduQuality(FZC_COM_RX_STEER_COMMAND) == COM_SIGNAL_QUALITY_E2E_FAIL)) {
+            Steering_CmdTimeoutCounter = STEER_TIMEOUT_CYCLES;
+        }
+        if ((Steering_FirstCmdReceived == TRUE) && (Steering_CmdTimeoutCounter < 0xFFFFu)) {
+            Steering_CmdTimeoutCounter++;
+        }
+        if (Steering_CmdTimeoutCounter >= (STEER_TIMEOUT_CYCLES - STEER_COM_DEADLINE_CYCLES)) {
+            Steering_CmdTimedOut = TRUE;
+        }
+    }
+
+    /* Commands are ignored while timed out: keep the previous one */
+    if ((new_cmd_received == TRUE) && (Steering_CmdTimedOut == FALSE)) {
         /* Cast uint32 to sint16 via uint16 intermediate */
         cmd_angle = (sint16)((uint16)rte_cmd_raw);
     } else {
-        /* RTE read failure: keep previous command */
         cmd_angle = Steering_CommandAngle;
     }
 
-    /* ----------------------------------------------------------
-     * Step 2: Track command freshness for timeout detection
-     *         Fresh RTE read (E_OK) = reset counter
-     *         No data (E_NOT_OK) = increment toward timeout
-     * ---------------------------------------------------------- */
-    if (ret == E_OK) {
-        /* Fresh command received via RTE: reset timeout */
-        new_cmd_received = TRUE;
-        Steering_CmdTimeoutCounter = 0u;
-        Steering_CmdTimedOut = FALSE;
-        Steering_FirstCmdReceived = TRUE;
-    } else {
-        /* No fresh command data: increment timeout counter */
-        new_cmd_received = FALSE;
-        if (Steering_CmdTimeoutCounter < 0xFFFFu) {
-            Steering_CmdTimeoutCounter++;
-        }
+    /* SWR-FZC-024: CAN loss commands centre until power cycle */
+    can_loss = 0u;
+    (void)Rte_Read(FZC_SIG_CAN_LOSS, &can_loss);
+    if (can_loss != 0u) {
+        cmd_angle = 0;
     }
 
     Steering_PrevCommandAngle = cmd_angle;
     Steering_CommandAngle     = cmd_angle;
-    (void)new_cmd_received; /* TODO:POST-BETA — use for rate-of-change plausibility */
 
     /* ----------------------------------------------------------
      * Step 3: Read actual angle from IoHwAb (SPI)
@@ -407,14 +446,10 @@ void Swc_Steering_MainFunction(void)
     }
 
     /* ----------------------------------------------------------
-     * Step 6: Check command timeout
-     *         Timeout = cmdTimeoutMs / 10ms = 10 cycles
+     * Step 6: Command timeout fault (set in Step 1)
      * ---------------------------------------------------------- */
-    if ((Steering_FirstCmdReceived == TRUE) && (Steering_CmdTimeoutCounter >= STEER_TIMEOUT_CYCLES)) {
-        Steering_CmdTimedOut = TRUE;
-        if (new_fault == FZC_STEER_NO_FAULT) {
-            new_fault = FZC_STEER_CMD_TIMEOUT;
-        }
+    if ((Steering_CmdTimedOut == TRUE) && (new_fault == FZC_STEER_NO_FAULT)) {
+        new_fault = FZC_STEER_CMD_TIMEOUT;
     }
 
     /* ----------------------------------------------------------
@@ -463,6 +498,7 @@ void Swc_Steering_MainFunction(void)
             Steering_FaultEpisodeCount++;
         }
         Steering_FaultLatched = TRUE;
+        Steering_DisablingFault = new_fault;
         Steering_LatchCounter = 0u;
         output10 = 0;
     } else if (Steering_FaultLatched == TRUE) {
@@ -547,6 +583,11 @@ void Swc_Steering_MainFunction(void)
     /* ----------------------------------------------------------
      * Step 13: Write signals to RTE
      * ---------------------------------------------------------- */
+    /* TSR-013: the servo stays off until a restart. Without its fault the CVC would drive on without steering. */
+    if ((Steering_Fault == FZC_STEER_NO_FAULT) && (Steering_PwmDisableLevel > 0u)) {
+        Steering_Fault = Steering_DisablingFault;
+    }
+
     /* Write current angle (as sint16 cast to uint32) */
     (void)Rte_Write(FZC_SIG_STEER_ANGLE, (uint32)((uint16)((sint16)(Steering_CurrentAngle10 / (sint16)DEG_TO_TENTHS))));
     (void)Rte_Write(FZC_SIG_STEER_FAULT, (uint32)Steering_Fault);
@@ -558,37 +599,37 @@ void Swc_Steering_MainFunction(void)
     /* Plausibility DTC */
     if (new_fault == FZC_STEER_PLAUSIBILITY) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_PLAUSIBILITY, DEM_EVENT_STATUS_FAILED);
-    } else if (Steering_FaultLatched == FALSE) {
+    } else if (Steering_PwmDisableLevel == 0u) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_PLAUSIBILITY, DEM_EVENT_STATUS_PASSED);
     } else {
-        /* Latch active, no new plausibility fault — no change */
+        /* The servo is off: the fault that did it is present, not healed */
     }
 
     /* Range DTC */
     if (new_fault == FZC_STEER_OUT_OF_RANGE) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_RANGE, DEM_EVENT_STATUS_FAILED);
-    } else if (Steering_FaultLatched == FALSE) {
+    } else if (Steering_PwmDisableLevel == 0u) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_RANGE, DEM_EVENT_STATUS_PASSED);
     } else {
-        /* Latch active — no change */
+        /* The servo is off — no change */
     }
 
     /* Timeout DTC */
     if (new_fault == FZC_STEER_CMD_TIMEOUT) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_TIMEOUT, DEM_EVENT_STATUS_FAILED);
-    } else if (Steering_FaultLatched == FALSE) {
+    } else if (Steering_PwmDisableLevel == 0u) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_TIMEOUT, DEM_EVENT_STATUS_PASSED);
     } else {
-        /* Latch active — no change */
+        /* The servo is off — no change */
     }
 
     /* SPI fail DTC */
     if (new_fault == FZC_STEER_SPI_FAIL) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_SPI_FAIL, DEM_EVENT_STATUS_FAILED);
-    } else if (Steering_FaultLatched == FALSE) {
+    } else if (Steering_PwmDisableLevel == 0u) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_SPI_FAIL, DEM_EVENT_STATUS_PASSED);
     } else {
-        /* Latch active — no change */
+        /* The servo is off — no change */
     }
 }
 

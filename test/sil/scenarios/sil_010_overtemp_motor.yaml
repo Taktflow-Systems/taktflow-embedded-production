@@ -50,7 +50,8 @@ steps:
 verdicts:
   - type: can_message
     can_id: 0x302
-    field: motor_temp
+    field: Motor_Temperature_WindingTemp1_C
+    match: any
     expected_above: 80
     description: "MotorTemp (0x302) must show temperature above 80C (derating zone)"
 

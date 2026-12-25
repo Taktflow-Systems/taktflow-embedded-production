@@ -1,0 +1,28 @@
+schema: xil.scenario/1
+name: legacy-hil-031-steering-fault
+seed: 1
+duration_ms: 11000
+steps:
+- at_ms: 6000
+  do: plant.steer_stuck
+  with:
+    deg: 45
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: state_reached
+  state:
+  - SAFE_STOP
+  - SHUTDOWN
+  within_ms: 5000
+  after_ms: 6000
+- check: dtc_seen
+  number: 53249
+  within_ms: 11000
+verifies:
+- TSR-011
+- SSR-FZC-002
+notes: 'Imported from test/hil/scenarios/hil_031_steering_fault.yaml, old id HIL-031.
+
+  Note: the description demands SAFE_STOP and the DTC; RUN is not accepted.'

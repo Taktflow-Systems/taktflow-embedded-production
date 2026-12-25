@@ -48,8 +48,17 @@ typedef uint8           Std_ReturnType;
 #define FZC_SIG_BRAKE_FAULT        21u
 #define FZC_SIG_VEHICLE_STATE      26u
 #define FZC_SIG_ESTOP_ACTIVE       27u
+#define FZC_SIG_CAN_LOSS           60u
+#define FZC_SIG_LIDAR_ZONE         24u
+#define FZC_LIDAR_ZONE_CLEAR        0u
+#define FZC_LIDAR_ZONE_WARNING      1u
+#define FZC_LIDAR_ZONE_BRAKING      2u
+#define FZC_LIDAR_ZONE_EMERGENCY    3u
+#define FZC_LIDAR_ZONE_FAULT        4u
 #define FZC_SIG_MOTOR_CUTOFF       29u
 #define FZC_SIG_BRAKE_PWM_DISABLE  32u
+#define FZC_SIG_BRAKE_COMMAND_E_2_E_ALIVE_COUNTER  33u
+#define FZC_COM_RX_BRAKE_COMMAND   10u
 
 /* Vehicle states */
 #define FZC_STATE_INIT              0u
@@ -127,19 +136,10 @@ void Pwm_SetDutyCycle(uint8 Channel, uint16 DutyCycle)
 
 static uint32  mock_rte_signals[MOCK_RTE_MAX_SIGNALS];
 static uint8   mock_rte_read_count;
-/** When non-zero, Rte_Read for FZC_SIG_BRAKE_CMD returns E_NOT_OK
- *  (simulates CAN communication loss for timeout testing). */
-static uint8   mock_rte_brake_cmd_not_ok;
-
 Std_ReturnType Rte_Read(uint16 SignalId, uint32* DataPtr)
 {
     mock_rte_read_count++;
     if (DataPtr == NULL_PTR) {
-        return E_NOT_OK;
-    }
-    /* Simulate RTE freshness loss for brake command */
-    if ((SignalId == FZC_SIG_BRAKE_CMD) && (mock_rte_brake_cmd_not_ok != 0u)) {
-        *DataPtr = 0u;
         return E_NOT_OK;
     }
     if (SignalId < MOCK_RTE_MAX_SIGNALS) {
@@ -147,6 +147,30 @@ Std_ReturnType Rte_Read(uint16 SignalId, uint32* DataPtr)
         return E_OK;
     }
     return E_NOT_OK;
+}
+
+/* ---- Mock: reception of Brake_Command (10 ms message, 30 ms deadline in Com) ---- */
+
+typedef enum {
+    COM_SIGNAL_QUALITY_FRESH     = 0u,
+    COM_SIGNAL_QUALITY_E2E_FAIL  = 1u,
+    COM_SIGNAL_QUALITY_TIMED_OUT = 2u
+} Com_SignalQualityType;
+
+static Com_SignalQualityType mock_rx_quality;
+/** E2E alive step per cycle: 1 = one new frame, 0 = no new frame, 2 = a frame skipped */
+static uint8                 mock_alive_step;
+
+Com_SignalQualityType Com_GetRxPduQuality(uint8 RxPduId)
+{
+    if (RxPduId != FZC_COM_RX_BRAKE_COMMAND) {
+        return COM_SIGNAL_QUALITY_TIMED_OUT;
+    }
+    if (mock_rx_quality == COM_SIGNAL_QUALITY_FRESH) {
+        mock_rte_signals[FZC_SIG_BRAKE_COMMAND_E_2_E_ALIVE_COUNTER] =
+            (mock_rte_signals[FZC_SIG_BRAKE_COMMAND_E_2_E_ALIVE_COUNTER] + mock_alive_step) & 0x0Fu;
+    }
+    return mock_rx_quality;
 }
 
 /* ==================================================================
@@ -284,7 +308,8 @@ void setUp(void)
     mock_rte_write_count       = 0u;
     mock_rte_last_write_id     = 0u;
     mock_rte_cutoff_set_count  = 0u;
-    mock_rte_brake_cmd_not_ok  = 0u;
+    mock_rx_quality = COM_SIGNAL_QUALITY_FRESH;
+    mock_alive_step = 1u;
     for (i = 0u; i < MOCK_RTE_MAX_SIGNALS; i++) {
         mock_rte_signals[i] = 0u;
     }
@@ -496,11 +521,9 @@ void test_Auto_brake_on_timeout(void)
     /* Send a normal command first */
     run_cycles(30u, 3u);
 
-    /* Simulate CAN communication loss: Rte_Read returns E_NOT_OK.
-     * The SWC increments the timeout counter each cycle when no
-     * fresh RTE data arrives.  After BRAKE_TIMEOUT_CYCLES (9)
-     * consecutive E_NOT_OK reads, auto-brake activates. */
-    mock_rte_brake_cmd_not_ok = 1u;
+    /* CAN loss: Com reports no reception. 7 such cycles plus Com's 30 ms
+     * deadline make the 100 ms of SWR-FZC-011. */
+    mock_rx_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
     uint16 i;
     for (i = 0u; i < 10u; i++) {
         Swc_Brake_MainFunction();
@@ -516,10 +539,10 @@ void test_Auto_brake_latched(void)
 {
     /* Trigger timeout via communication loss */
     run_cycles(30u, 3u);
-    mock_rte_brake_cmd_not_ok = 1u;
+    mock_rx_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
     uint16 j;
     for (j = 0u; j < 12u; j++) { Swc_Brake_MainFunction(); }
-    mock_rte_brake_cmd_not_ok = 0u;
+    mock_rx_quality = COM_SIGNAL_QUALITY_FRESH;
 
     /* Verify auto-brake is active */
     uint32 pos1 = mock_rte_signals[FZC_SIG_BRAKE_POS];
@@ -536,7 +559,7 @@ void test_Auto_brake_latched(void)
 void test_Auto_brake_reports_DTC(void)
 {
     run_cycles(30u, 3u);
-    mock_rte_brake_cmd_not_ok = 1u;
+    mock_rx_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
     uint16 j;
     for (j = 0u; j < 12u; j++) { Swc_Brake_MainFunction(); }
 
@@ -545,11 +568,11 @@ void test_Auto_brake_reports_DTC(void)
                             mock_dem_event_status[FZC_DTC_BRAKE_TIMEOUT]);
 }
 
-/** @verifies SWR-FZC-011 -- Fresh RTE data prevents timeout */
+/** @verifies SWR-FZC-011 -- A steady command that keeps arriving is not lost */
 void test_No_timeout_with_commands(void)
 {
     /* Send constant command for 20 cycles — should NOT timeout
-     * because Rte_Read returns E_OK (fresh data each cycle). */
+     * because Com receives a frame each cycle. */
     run_cycles(30u, 20u);
 
     /* No timeout fault */
@@ -737,10 +760,10 @@ void test_Latch_clear_50_cycles(void)
      * 1 latch-counter tick.  Fresh cycles then start at latchCounter=1,
      * so 49 fresh + 1 = 50 = latchClearCycles → clears on the 49th. */
     run_cycles(30u, 3u);
-    mock_rte_brake_cmd_not_ok = 1u;
+    mock_rx_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
     uint16 j;
     for (j = 0u; j < 10u; j++) { Swc_Brake_MainFunction(); }
-    mock_rte_brake_cmd_not_ok = 0u;
+    mock_rx_quality = COM_SIGNAL_QUALITY_FRESH;
 
     uint32 fault = mock_rte_signals[FZC_SIG_BRAKE_FAULT];
     TEST_ASSERT_TRUE(fault != FZC_BRAKE_NO_FAULT);
@@ -771,10 +794,10 @@ void test_DTC_clears_after_latch(void)
     /* Force timeout fault via communication loss (10 E_NOT_OK cycles,
      * same reasoning as test_Latch_clear_50_cycles). */
     run_cycles(30u, 3u);
-    mock_rte_brake_cmd_not_ok = 1u;
+    mock_rx_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
     uint16 j;
     for (j = 0u; j < 10u; j++) { Swc_Brake_MainFunction(); }
-    mock_rte_brake_cmd_not_ok = 0u;
+    mock_rx_quality = COM_SIGNAL_QUALITY_FRESH;
 
     TEST_ASSERT_EQUAL_UINT8(DEM_EVENT_STATUS_FAILED,
                             mock_dem_event_status[FZC_DTC_BRAKE_TIMEOUT]);
@@ -902,26 +925,26 @@ void test_GetPosition_valid_after_init(void)
 }
 
 /** @verifies SWR-FZC-011
- *  Fault injection: command timeout at exact boundary (10 cycles of no RTE data) */
+ *  Fault injection: command timeout at exact boundary (100 ms without a valid message) */
 void test_FaultInj_timeout_exact_boundary(void)
 {
     /* Send normal command first */
     run_cycles(50u, 3u);
 
     /* Simulate communication loss */
-    mock_rte_brake_cmd_not_ok = 1u;
+    mock_rx_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
 
-    /* Run 8 cycles with E_NOT_OK — should NOT timeout (threshold is 9) */
+    /* 6 cycles without reception after Com's deadline: 90 ms, no timeout */
     uint16 k;
-    for (k = 0u; k < 8u; k++) { Swc_Brake_MainFunction(); }
-    uint32 fault8 = mock_rte_signals[FZC_SIG_BRAKE_FAULT];
-    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, fault8);
+    for (k = 0u; k < 6u; k++) { Swc_Brake_MainFunction(); }
+    uint32 fault6 = mock_rte_signals[FZC_SIG_BRAKE_FAULT];
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, fault6);
 
-    /* 9th cycle E_NOT_OK — counter reaches threshold, timeout fires */
+    /* 7th cycle: 100 ms, timeout fires */
     Swc_Brake_MainFunction();
 
-    uint32 fault9 = mock_rte_signals[FZC_SIG_BRAKE_FAULT];
-    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_CMD_TIMEOUT, fault9);
+    uint32 fault7 = mock_rte_signals[FZC_SIG_BRAKE_FAULT];
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_CMD_TIMEOUT, fault7);
 
     /* Position forced to 100% */
     TEST_ASSERT_EQUAL_UINT32(100u, mock_rte_signals[FZC_SIG_BRAKE_POS]);
@@ -1016,7 +1039,7 @@ void test_FaultInj_double_init(void)
  *  Equivalence class: startup — no timeout before first valid command */
 void test_No_timeout_before_first_command(void)
 {
-    mock_rte_brake_cmd_not_ok = 1u;
+    mock_rx_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
     uint16 i;
     for (i = 0u; i < 15u; i++) {
         Swc_Brake_MainFunction();
@@ -1030,12 +1053,112 @@ void test_No_timeout_before_first_command(void)
 void test_Timeout_works_after_first_command(void)
 {
     run_cycles(30u, 1u);
-    mock_rte_brake_cmd_not_ok = 1u;
+    mock_rx_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
     uint16 i;
     for (i = 0u; i < 10u; i++) {
         Swc_Brake_MainFunction();
     }
     TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_CMD_TIMEOUT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    TEST_ASSERT_EQUAL_UINT32(100u, mock_rte_signals[FZC_SIG_BRAKE_POS]);
+}
+
+/* ==================================================================
+ * SWR-FZC-011: timeout follows reception, release needs 5 valid commands
+ * ================================================================== */
+
+static void run_lost(uint16 count)
+{
+    uint16 i;
+    mock_rx_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
+    for (i = 0u; i < count; i++) {
+        Swc_Brake_MainFunction();
+    }
+    mock_rx_quality = COM_SIGNAL_QUALITY_FRESH;
+}
+
+/** @verifies SWR-FZC-011 -- the RTE still holds the last value: loss must still expire */
+void test_Timeout_when_frames_stop_and_value_stays(void)
+{
+    run_cycles(30u, 3u);
+    run_lost(7u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_CMD_TIMEOUT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    TEST_ASSERT_EQUAL_UINT16(100u, mock_pwm_last_duty);
+}
+
+/** @verifies SWR-FZC-011 -- frames failing E2E are not valid commands */
+void test_Timeout_when_frames_fail_E2E(void)
+{
+    uint16 i;
+    run_cycles(30u, 3u);
+    mock_rx_quality = COM_SIGNAL_QUALITY_E2E_FAIL;
+    mock_rte_signals[FZC_SIG_BRAKE_CMD] = 0u;
+    for (i = 0u; i < 7u; i++) {
+        Swc_Brake_MainFunction();
+    }
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_CMD_TIMEOUT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+}
+
+/** @verifies TSR-024 -- the E2E failure of the command asks for full brake on the first cycle */
+void test_E2E_fail_brakes_at_once(void)
+{
+    run_cycles(30u, 3u);
+    mock_rx_quality = COM_SIGNAL_QUALITY_E2E_FAIL;
+    Swc_Brake_MainFunction();
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_CMD_TIMEOUT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    TEST_ASSERT_EQUAL_UINT16(100u, mock_pwm_last_duty);
+}
+
+/** @verifies SWR-FZC-011 -- the last valid brake force is held until the timeout */
+void test_Command_held_while_reception_gap(void)
+{
+    run_cycles(30u, 3u);
+    mock_rte_signals[FZC_SIG_BRAKE_CMD] = 0u;  /* Com replaces the value on timeout */
+    run_lost(3u);
+    TEST_ASSERT_EQUAL_UINT16(30u, mock_pwm_last_duty);
+}
+
+/** @verifies SWR-FZC-024 -- a full-brake value set by the CAN monitor applies without reception */
+void test_Internal_brake_request_applies_without_reception(void)
+{
+    mock_rte_signals[FZC_SIG_BRAKE_CMD] = 100u;
+    run_lost(1u);
+    TEST_ASSERT_EQUAL_UINT16(100u, mock_pwm_last_duty);
+}
+
+/** @verifies SWR-FZC-011 -- auto-brake is not released while commands are missing */
+void test_Auto_brake_not_released_without_commands(void)
+{
+    run_cycles(30u, 3u);
+    run_lost(200u);
+    TEST_ASSERT_EQUAL_UINT32(100u, mock_rte_signals[FZC_SIG_BRAKE_POS]);
+    TEST_ASSERT_EQUAL_UINT16(100u, mock_pwm_last_duty);
+}
+
+/** @verifies SWR-FZC-011 -- release needs 5 consecutive valid commands */
+void test_Release_needs_five_valid_commands(void)
+{
+    test_config.latchClearCycles = 1u;
+    Swc_Brake_Init(&test_config);
+    run_cycles(30u, 3u);
+    run_lost(10u);
+    run_cycles(30u, 4u);
+    TEST_ASSERT_EQUAL_UINT32(100u, mock_rte_signals[FZC_SIG_BRAKE_POS]);
+    run_lost(1u);              /* sequence broken */
+    run_cycles(30u, 4u);
+    TEST_ASSERT_EQUAL_UINT32(100u, mock_rte_signals[FZC_SIG_BRAKE_POS]);
+    run_cycles(30u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+}
+
+/** @verifies SWR-FZC-011 -- the alive counters must be sequential */
+void test_Release_needs_sequential_alive(void)
+{
+    test_config.latchClearCycles = 1u;
+    Swc_Brake_Init(&test_config);
+    run_cycles(30u, 3u);
+    run_lost(10u);
+    mock_alive_step = 2u;
+    run_cycles(30u, 20u);
     TEST_ASSERT_EQUAL_UINT32(100u, mock_rte_signals[FZC_SIG_BRAKE_POS]);
 }
 
@@ -1206,12 +1329,290 @@ void test_Oscillation_DTC_reported(void)
 }
 
 /* ==================================================================
+ * SSR-FZC-012: lidar braking request
+ * ================================================================== */
+
+#define ZONE  mock_rte_signals[FZC_SIG_LIDAR_ZONE]
+
+/** Servo of 2 % per cycle behind 4 cycles of feedback delay */
+static uint16 servo_pos[5];
+
+static void run_servo(uint32 cvcCmd, uint16 count)
+{
+    uint16 i;
+    uint8  k;
+    mock_brake_pos_override = 1u;
+    for (i = 0u; i < count; i++) {
+        uint16 target = (uint16)(mock_pwm_last_duty * 10u);
+        uint16 now = servo_pos[0];
+        if (now < target) {
+            now = (((uint16)(target - now) > 20u) ? (uint16)(now + 20u) : target);
+        } else {
+            now = (((uint16)(now - target) > 20u) ? (uint16)(now - 20u) : target);
+        }
+        for (k = 4u; k > 0u; k--) {
+            servo_pos[k] = servo_pos[k - 1u];
+        }
+        servo_pos[0] = now;
+        mock_brake_pos_fixed = servo_pos[4];
+        run_cycles(cvcCmd, 1u);
+    }
+}
+
+static void servo_at_rest(void)
+{
+    uint8 k;
+    for (k = 0u; k < 5u; k++) {
+        servo_pos[k] = 0u;
+    }
+}
+
+/** @verifies SSR-FZC-012 — braking zone 50 %, emergency and fault 100 %, warning none */
+void test_Lidar_zone_brake_force(void)
+{
+    ZONE = FZC_LIDAR_ZONE_WARNING;
+    run_cycles(0u, 1u);
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_pwm_last_duty);
+    ZONE = FZC_LIDAR_ZONE_BRAKING;
+    run_cycles(0u, 1u);
+    TEST_ASSERT_EQUAL_UINT16(50u, mock_pwm_last_duty);
+    ZONE = FZC_LIDAR_ZONE_EMERGENCY;
+    run_cycles(0u, 1u);
+    TEST_ASSERT_EQUAL_UINT16(100u, mock_pwm_last_duty);
+    ZONE = FZC_LIDAR_ZONE_FAULT;
+    run_cycles(0u, 1u);
+    TEST_ASSERT_EQUAL_UINT16(100u, mock_pwm_last_duty);
+    ZONE = FZC_LIDAR_ZONE_CLEAR;
+    run_cycles(0u, 1u);
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_pwm_last_duty);
+}
+
+/** @verifies SSR-FZC-012 — the higher of the CVC command and the lidar request wins */
+void test_Lidar_higher_force_wins(void)
+{
+    ZONE = FZC_LIDAR_ZONE_BRAKING;
+    run_cycles(70u, 1u);
+    TEST_ASSERT_EQUAL_UINT16(70u, mock_pwm_last_duty);
+    run_cycles(20u, 1u);
+    TEST_ASSERT_EQUAL_UINT16(50u, mock_pwm_last_duty);
+}
+
+/** @verifies SWR-FZC-009 — a travelling servo is no PWM fault, on apply and on release */
+void test_Lidar_servo_travel_is_no_fault(void)
+{
+    servo_at_rest();
+    run_servo(0u, 10u);
+    ZONE = FZC_LIDAR_ZONE_BRAKING;
+    run_servo(0u, 60u);
+    ZONE = FZC_LIDAR_ZONE_EMERGENCY;
+    run_servo(0u, 60u);
+    ZONE = FZC_LIDAR_ZONE_CLEAR;
+    run_servo(0u, 80u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_rte_cutoff_set_count);
+}
+
+/** @verifies SWR-FZC-009 — a servo that does not move is still found within 200 ms */
+void test_Lidar_stuck_servo_is_a_fault(void)
+{
+    mock_brake_pos_override = 1u;
+    mock_brake_pos_fixed    = 0u;
+    run_cycles(0u, 5u);
+    ZONE = FZC_LIDAR_ZONE_BRAKING;
+    run_cycles(0u, 20u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_PWM_DEVIATION, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+}
+
+/** @verifies SWR-FZC-009 — the CVC brake of the safe stop and its release belong to the same lidar stop */
+void test_Lidar_then_cvc_brake_release_is_no_fault(void)
+{
+    servo_at_rest();
+    run_servo(0u, 5u);
+    ZONE = FZC_LIDAR_ZONE_EMERGENCY;
+    run_servo(0u, 10u);
+    run_servo(100u, 80u);
+    ZONE = FZC_LIDAR_ZONE_CLEAR;
+    run_servo(100u, 10u);
+    run_servo(0u, 80u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+}
+
+/** @verifies SWR-FZC-009 — after the lidar stop the feedback check is as before */
+void test_Lidar_episode_ends(void)
+{
+    servo_at_rest();
+    run_servo(0u, 5u);
+    ZONE = FZC_LIDAR_ZONE_BRAKING;
+    run_servo(0u, 60u);
+    ZONE = FZC_LIDAR_ZONE_CLEAR;
+    run_servo(0u, 80u);
+    mock_brake_pos_fixed = 0u;
+    run_cycles(20u, FZC_BRAKE_FAULT_DEBOUNCE);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_PWM_DEVIATION, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+}
+
+/* ---- T3: the travel check holds under a moving command ---- */
+
+typedef uint32 (*cmd_pattern_t)(uint16 i);
+
+static uint32 cmd_rise(uint16 i)        { return 60u + ((i / 3u) % 40u); }
+static uint32 cmd_fall(uint16 i)        { return 99u - ((i / 3u) % 40u); }
+static uint32 cmd_alt_cycle(uint16 i)   { return ((i & 1u) != 0u) ? 61u : 60u; }
+static uint32 cmd_alt_cycle_w(uint16 i) { return ((i & 1u) != 0u) ? 85u : 60u; }
+static uint32 cmd_alt_100ms(uint16 i)   { return (((i / 10u) & 1u) != 0u) ? 61u : 60u; }
+static uint32 cmd_alt_100ms_w(uint16 i) { return (((i / 10u) & 1u) != 0u) ? 0u : 99u; }
+static uint32 cmd_alt_100ms_l(uint16 i) { return (((i / 10u) & 1u) != 0u) ? 99u : 0u; }
+
+/** Servo frozen at pos from the start of a lidar stop: cycles until a brake fault, 0 = never */
+static uint16 cycles_to_fault(uint8 pos, uint32 zone, cmd_pattern_t cmd)
+{
+    uint16 i;
+    setUp();
+    mock_brake_pos_override = 1u;
+    mock_brake_pos_fixed    = (uint16)(pos * 10u);
+    run_cycles(pos, 5u);
+    ZONE = zone;
+    for (i = 0u; i < 300u; i++) {
+        run_cycles(cmd(i), 1u);
+        if (mock_rte_signals[FZC_SIG_BRAKE_FAULT] != FZC_BRAKE_NO_FAULT) {
+            return (uint16)(i + 1u);
+        }
+    }
+    return 0u;
+}
+
+static void assert_found(uint8 pos, uint32 zone, cmd_pattern_t cmd, const char* name)
+{
+    uint16 n = cycles_to_fault(pos, zone, cmd);
+    TEST_ASSERT_TRUE_MESSAGE((n > 0u) && (n <= 20u), name);
+}
+
+/** @verifies SWR-FZC-009 — servo stuck at 0 is found within 200 ms whatever the command does */
+void test_Lidar_stuck_at_0_moving_command(void)
+{
+    assert_found(0u, FZC_LIDAR_ZONE_BRAKING, cmd_rise, "rise");
+    assert_found(0u, FZC_LIDAR_ZONE_BRAKING, cmd_fall, "fall");
+    assert_found(0u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_cycle, "alt cycle");
+    assert_found(0u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_cycle_w, "alt cycle wide");
+    assert_found(0u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_100ms, "alt 100 ms");
+    assert_found(0u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_100ms_w, "alt 100 ms wide");
+    assert_found(0u, FZC_LIDAR_ZONE_EMERGENCY, cmd_alt_100ms, "emergency");
+}
+
+/** @verifies SWR-FZC-009 — servo stuck at 50 */
+void test_Lidar_stuck_at_50_moving_command(void)
+{
+    assert_found(50u, FZC_LIDAR_ZONE_BRAKING, cmd_rise, "rise");
+    assert_found(50u, FZC_LIDAR_ZONE_BRAKING, cmd_fall, "fall");
+    assert_found(50u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_cycle, "alt cycle");
+    assert_found(50u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_cycle_w, "alt cycle wide");
+    assert_found(50u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_100ms, "alt 100 ms");
+    assert_found(50u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_100ms_w, "alt 100 ms wide");
+    assert_found(50u, FZC_LIDAR_ZONE_EMERGENCY, cmd_alt_100ms, "emergency");
+}
+
+/** @verifies SWR-FZC-009 — servo stuck at 100 while less is commanded */
+void test_Lidar_stuck_at_100_moving_command(void)
+{
+    assert_found(100u, FZC_LIDAR_ZONE_BRAKING, cmd_rise, "rise");
+    assert_found(100u, FZC_LIDAR_ZONE_BRAKING, cmd_fall, "fall");
+    assert_found(100u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_cycle, "alt cycle");
+    assert_found(100u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_cycle_w, "alt cycle wide");
+    assert_found(100u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_100ms, "alt 100 ms");
+    assert_found(100u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_100ms_l, "alt 100 ms wide");
+}
+
+/** @verifies SWR-FZC-009 — a servo that sticks in mid travel is found within 200 ms */
+void test_Lidar_servo_sticks_in_mid_travel(void)
+{
+    uint16 stop;
+    for (stop = 8u; stop <= 40u; stop += 8u) {
+        setUp();
+        servo_at_rest();
+        run_servo(0u, 5u);
+        ZONE = FZC_LIDAR_ZONE_EMERGENCY;
+        run_servo(0u, stop);
+        run_cycles(0u, 20u);
+        TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_PWM_DEVIATION, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    }
+}
+
+/** @verifies SWR-FZC-009 — no false fault: healthy servo, moving commands, both zones and release */
+void test_Lidar_healthy_servo_moving_command_is_no_fault(void)
+{
+    static const cmd_pattern_t patterns[] = {
+        cmd_rise, cmd_fall, cmd_alt_cycle, cmd_alt_cycle_w, cmd_alt_100ms, cmd_alt_100ms_w, cmd_alt_100ms_l
+    };
+    uint8  p;
+    uint16 i;
+
+    for (p = 0u; p < 7u; p++) {
+        setUp();
+        servo_at_rest();
+        run_servo(0u, 5u);
+        ZONE = FZC_LIDAR_ZONE_BRAKING;
+        for (i = 0u; i < 300u; i++) {
+            run_servo(patterns[p](i), 1u);
+        }
+        ZONE = FZC_LIDAR_ZONE_EMERGENCY;
+        for (i = 0u; i < 100u; i++) {
+            run_servo(patterns[p](i), 1u);
+        }
+        ZONE = FZC_LIDAR_ZONE_BRAKING;
+        for (i = 0u; i < 100u; i++) {
+            run_servo(patterns[p](i), 1u);
+        }
+        ZONE = FZC_LIDAR_ZONE_CLEAR;
+        run_servo(0u, 150u);
+        TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    }
+}
+
+/** @verifies SWR-FZC-009 — the obstacle is gone: the episode ends although the command still moves */
+void test_Lidar_episode_ends_under_moving_command(void)
+{
+    uint16 i;
+    servo_at_rest();
+    run_servo(0u, 5u);
+    ZONE = FZC_LIDAR_ZONE_BRAKING;
+    run_servo(60u, 60u);
+    ZONE = FZC_LIDAR_ZONE_CLEAR;
+    for (i = 0u; i < 150u; i++) {
+        run_servo(cmd_alt_cycle(i), 1u);
+    }
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    mock_brake_pos_fixed = 0u;
+    run_cycles(60u, FZC_BRAKE_FAULT_DEBOUNCE);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_PWM_DEVIATION, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+}
+
+/* ==================================================================
  * Test runner
  * ================================================================== */
+
+/** @verifies SWR-FZC-024 -- after CAN loss, returning commands do not release the brake */
+void test_Canloss_holds_full_brake_against_fresh_commands(void)
+{
+    mock_rte_signals[FZC_SIG_CAN_LOSS] = 1u;
+    run_cycles(0u, 50u);
+    TEST_ASSERT_EQUAL_UINT16(100u, mock_pwm_last_duty);
+}
 
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_Lidar_zone_brake_force);
+    RUN_TEST(test_Lidar_higher_force_wins);
+    RUN_TEST(test_Lidar_servo_travel_is_no_fault);
+    RUN_TEST(test_Lidar_stuck_servo_is_a_fault);
+    RUN_TEST(test_Lidar_then_cvc_brake_release_is_no_fault);
+    RUN_TEST(test_Lidar_episode_ends);
+    RUN_TEST(test_Lidar_stuck_at_0_moving_command);
+    RUN_TEST(test_Lidar_stuck_at_50_moving_command);
+    RUN_TEST(test_Lidar_stuck_at_100_moving_command);
+    RUN_TEST(test_Lidar_servo_sticks_in_mid_travel);
+    RUN_TEST(test_Lidar_healthy_servo_moving_command_is_no_fault);
+    RUN_TEST(test_Lidar_episode_ends_under_moving_command);
 
     /* SWR-FZC-009: Init & Normal Operation */
     RUN_TEST(test_Init_valid);
@@ -1267,6 +1668,15 @@ int main(void)
     RUN_TEST(test_No_timeout_before_first_command);
     RUN_TEST(test_Timeout_works_after_first_command);
 
+    RUN_TEST(test_Timeout_when_frames_stop_and_value_stays);
+    RUN_TEST(test_Timeout_when_frames_fail_E2E);
+    RUN_TEST(test_E2E_fail_brakes_at_once);
+    RUN_TEST(test_Command_held_while_reception_gap);
+    RUN_TEST(test_Internal_brake_request_applies_without_reception);
+    RUN_TEST(test_Auto_brake_not_released_without_commands);
+    RUN_TEST(test_Release_needs_five_valid_commands);
+    RUN_TEST(test_Release_needs_sequential_alive);
+
     /* SWR-FZC-010: Brake Command Oscillation Detection */
     RUN_TEST(test_Oscillation_no_fault_stable_command);
     RUN_TEST(test_Oscillation_no_fault_small_delta);
@@ -1276,5 +1686,6 @@ int main(void)
     RUN_TEST(test_Brake_fault_sent_on_CAN);
     RUN_TEST(test_Oscillation_DTC_reported);
 
+    RUN_TEST(test_Canloss_holds_full_brake_against_fresh_commands);
     return UNITY_END();
 }

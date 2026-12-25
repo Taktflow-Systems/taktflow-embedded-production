@@ -110,6 +110,22 @@ Std_ReturnType IoHwAb_ReadMotorCurrent(uint16* Current_mA)
     return E_OK;
 }
 
+static uint16          mock_raw_adc;
+static Std_ReturnType  mock_raw_result;
+
+Std_ReturnType IoHwAb_ReadMotorCurrentRaw(uint16* Counts)
+{
+    if ((Counts == NULL_PTR) || (mock_raw_result != E_OK)) {
+        return E_NOT_OK;
+    }
+    *Counts = mock_raw_adc;
+    return E_OK;
+}
+
+static uint16 mock_zero_counts;
+
+void IoHwAb_SetMotorCurrentZero(uint16 Counts) { mock_zero_counts = Counts; }
+
 /* ==================================================================
  * Mock: Rte_Read
  * ================================================================== */
@@ -229,6 +245,8 @@ void setUp(void)
     /* Reset IoHwAb mock */
     mock_current_mA         = 0u;
     mock_iohwab_read_count  = 0u;
+    mock_raw_adc            = RZC_CURRENT_ZEROCAL_CENTER;
+    mock_raw_result         = E_OK;
 
     /* Reset RTE mock */
     mock_rte_write_count = 0u;
@@ -260,14 +278,8 @@ void setUp(void)
         mock_dio_state[i] = 0u;
     }
 
-    /* Set mock current to center ADC value for zero-cal to pass */
-    mock_current_mA = RZC_CURRENT_ZEROCAL_CENTER;
-
     /* Initialize the SWC under test */
     Swc_CurrentMonitor_Init();
-
-    /* Reset mock current to 0 after init (zero-cal done) */
-    mock_current_mA = 0u;
 }
 
 void tearDown(void) { }
@@ -311,7 +323,7 @@ void test_Init_succeeds(void)
 /** @verifies SWR-RZC-005 -- Zero-cal with 64 samples at ~2048 ADC succeeds */
 void test_ZeroCal_normal(void)
 {
-    /* setUp already ran Init with mock_current_mA = 2048 (center).
+    /* setUp already ran Init with a raw reading of 2048 (center).
      * Verify zero-cal completed successfully. */
     TEST_ASSERT_EQUAL_UINT8(TRUE, CM_ZeroCalDone);
 
@@ -323,7 +335,7 @@ void test_ZeroCal_normal(void)
 void test_ZeroCal_out_of_range(void)
 {
     /* Re-initialize with an out-of-range ADC value (1800, outside 2048+-200) */
-    mock_current_mA = 1800u;
+    mock_raw_adc = 1800u;
 
     /* Reset DEM mock to see the new report */
     mock_dem_call_count = 0u;
@@ -624,7 +636,7 @@ void test_OC_one_above_threshold(void)
  *  Equivalence class: Boundary — zero-cal at low boundary (2048-200=1848) */
 void test_ZeroCal_low_boundary(void)
 {
-    mock_current_mA = RZC_CURRENT_ZEROCAL_CENTER - RZC_CURRENT_ZEROCAL_RANGE;
+    mock_raw_adc = RZC_CURRENT_ZEROCAL_CENTER - RZC_CURRENT_ZEROCAL_RANGE;
     mock_dem_event_reported[RZC_DTC_ZERO_CAL] = 0u;
     mock_dem_event_status[RZC_DTC_ZERO_CAL]   = 0xFFu;
 
@@ -637,7 +649,7 @@ void test_ZeroCal_low_boundary(void)
  *  Equivalence class: Boundary — zero-cal at high boundary (2048+200=2248) */
 void test_ZeroCal_high_boundary(void)
 {
-    mock_current_mA = RZC_CURRENT_ZEROCAL_CENTER + RZC_CURRENT_ZEROCAL_RANGE;
+    mock_raw_adc = RZC_CURRENT_ZEROCAL_CENTER + RZC_CURRENT_ZEROCAL_RANGE;
     mock_dem_event_reported[RZC_DTC_ZERO_CAL] = 0u;
     mock_dem_event_status[RZC_DTC_ZERO_CAL]   = 0xFFu;
 
@@ -685,12 +697,59 @@ void test_OC_debounce_exactly_9(void)
 }
 
 /* ==================================================================
+ * SWR-RZC-008: calibration failure disables the motor until recalibration
+ * ================================================================== */
+
+/** @verifies SWR-RZC-008 -- failed calibration keeps the motor disabled */
+void test_ZeroCal_failure_locks_motor(void)
+{
+    mock_raw_adc = 1800u;
+    Swc_CurrentMonitor_Init();
+    mock_dio_state[RZC_MOTOR_R_EN_CHANNEL] = 1u;
+    mock_dio_state[RZC_MOTOR_L_EN_CHANNEL] = 1u;
+    set_mock_current(0u);
+    run_cycles(2000u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_OVERCURRENT]);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_state[RZC_MOTOR_R_EN_CHANNEL]);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_state[RZC_MOTOR_L_EN_CHANNEL]);
+    TEST_ASSERT_EQUAL_UINT8(DEM_EVENT_STATUS_FAILED,
+                            mock_dem_event_status[RZC_DTC_ZERO_CAL]);
+}
+
+/** @verifies SWR-RZC-008 -- an unreadable sensor counts as a failed calibration */
+void test_ZeroCal_read_failure_locks_motor(void)
+{
+    mock_raw_result = E_NOT_OK;
+    Swc_CurrentMonitor_Init();
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT8(FALSE, CM_ZeroCalDone);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_OVERCURRENT]);
+}
+
+/** @verifies SWR-RZC-008 -- good calibration leaves the motor enabled */
+void test_ZeroCal_success_does_not_lock(void)
+{
+    run_cycles(10u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_OVERCURRENT]);
+}
+
+/* ==================================================================
  * Test runner
  * ================================================================== */
+
+/** @verifies SWR-RZC-008 -- the measured zero offset is handed to the conversion */
+void test_Zerocal_offset_reaches_conversion(void)
+{
+    mock_raw_result = E_OK;
+    mock_raw_adc    = 2100u;
+    Swc_CurrentMonitor_Init();
+    TEST_ASSERT_EQUAL_UINT16(2100u, mock_zero_counts);
+}
 
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_Zerocal_offset_reaches_conversion);
 
     /* SWR-RZC-005: Initialization & Zero-Cal */
     RUN_TEST(test_Init_succeeds);
@@ -729,6 +788,10 @@ int main(void)
     RUN_TEST(test_Current_max_uint16);
     RUN_TEST(test_Recovery_exactly_499ms);
     RUN_TEST(test_OC_debounce_exactly_9);
+
+    RUN_TEST(test_ZeroCal_failure_locks_motor);
+    RUN_TEST(test_ZeroCal_read_failure_locks_motor);
+    RUN_TEST(test_ZeroCal_success_does_not_lock);
 
     return UNITY_END();
 }

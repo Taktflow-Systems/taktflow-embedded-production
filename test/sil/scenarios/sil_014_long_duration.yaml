@@ -59,7 +59,6 @@ verdicts:
   - type: alive_counter_wrap
     can_ids: [0x100, 0x300]
     counter_bits: 4
-    interval_ms: 100
     expected_wraps_min: 20
     description: >
       4-bit alive counters (0-15) in E2E-protected status frames.
@@ -87,10 +86,11 @@ verdicts:
 
   - type: battery_soc_monotonic
     can_id: 0x303
-    field: battery_soc
+    field: Battery_Status_Level
     direction: decreasing
     description: >
-      Battery SOC must decrease monotonically over the 60-second drive.
+      Battery SOC must decrease monotonically over the 60-second drive. No SOC signal is on the bus;
+      the battery status level (4 critical_OV .. 0 critical_UV) stands for it and must never rise.
       Any increase (without reset) indicates a bug in the battery model.
 
   - type: no_stuck_signals
@@ -103,7 +103,7 @@ verdicts:
 
   - type: can_message
     can_id: 0x300
-    field: rpm
+    field: Motor_Status_MotorSpeed_RPM
     expected_above: 0
     description: "Motor RPM must be non-zero during sustained drive"
 

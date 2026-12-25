@@ -9,6 +9,7 @@
 #   make -f firmware/platform/posix/Makefile.posix TARGET=sc
 #   make -f firmware/platform/posix/Makefile.posix TARGET=cvc test
 #   make -f firmware/platform/posix/Makefile.posix TARGET=cvc test-asild
+#   make -f firmware/platform/posix/Makefile.posix TARGET=cvc TIMING=target BUILD=build/xil/cvc
 # =============================================================================
 
 CC      = gcc
@@ -22,6 +23,12 @@ CFLAGS += -Og -g3 -DDEBUG
 
 ifdef DIAG
   CFLAGS += -DSIL_DIAG
+endif
+
+# Timing headers: posix = relaxed SIL values, target = production. Use a separate BUILD per value.
+TIMING ?= posix
+ifeq ($(filter $(TIMING),posix target),)
+  $(error Invalid TIMING='$(TIMING)'. Must be posix or target)
 endif
 
 VALID_TARGETS = bcm icu tcu cvc fzc rzc sc
@@ -82,12 +89,18 @@ BSW_INC = \
 # =============================================================================
 ifeq ($(TARGET),sc)
 # --- SC: bare-metal TMS570, no AUTOSAR BSW ---
-CFLAGS += -I$(PLAT)/include -I$(ECU)/sc/include
-SC_SRCS = $(wildcard $(ECU)/sc/src/*.c) $(PLAT)/src/sc_hw_posix.c
-APP_SRCS = $(filter-out %_tms570.c %startup.S,$(SC_SRCS))
+# The TMS570 header must shadow the POSIX Sc_Cfg_Platform.h
+ifeq ($(TIMING),target)
+  CFLAGS += -I$(FW)/platform/tms570/include
+endif
+# Of the BSW only the SIL time service is used (it needs Platform_Types.h)
+CFLAGS += -I$(PLAT)/include -I$(ECU)/sc/include -I$(BSW)/include -I$(BSW)/services/Sil/include
+SC_SRCS = $(wildcard $(ECU)/sc/src/*.c) $(PLAT)/src/sc_hw_posix.c $(BSW)/services/Sil/src/Sil_Time.c
+# sc_os_cfg.c belongs to the optional OSEK build only
+APP_SRCS = $(filter-out %_tms570.c %startup.S %/sc_os_cfg.c,$(SC_SRCS))
 else
 # --- AUTOSAR BSW ECUs ---
-CFLAGS += $(BSW_INC) -I$(ECU)/$(TARGET)/include -I$(ECU)/$(TARGET)/cfg -I$(ECU)/$(TARGET)/cfg/platform_posix
+CFLAGS += $(BSW_INC) -I$(ECU)/$(TARGET)/include -I$(ECU)/$(TARGET)/cfg -I$(ECU)/$(TARGET)/cfg/platform_$(TIMING)
 
 BSW_SRCS = \
     $(BSW)/mcal/Can/src/Can.c \
@@ -185,7 +198,10 @@ $(OUTPUT): $(APP_OBJS) | $(BUILD)
 
 $(BUILD)/%.o: %.c | $(BUILD)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(COV_CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(COV_CFLAGS) -MMD -MP -c $< -o $@
+
+# Header dependencies of the objects, so that a changed header rebuilds them
+-include $(APP_OBJS:.o=.d)
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -201,7 +217,10 @@ test: $(OUTPUT) $(TEST_BINS)
 	echo "=== Results: $$passed/$$total passed, $$failed failed ==="; \
 	if [ $$failed -ne 0 ]; then exit 1; fi
 
-$(BUILD)/test/$(TARGET)/%: $(ECU)/$(TARGET)/test/%.c $(UNITY_SRC) | $(BUILD)
+# Tests include the sources they test, so any changed source or header of the ECU or the BSW rebuilds them
+TEST_DEPS = $(wildcard $(ECU)/$(TARGET)/src/*.c $(ECU)/$(TARGET)/include/*.h $(ECU)/$(TARGET)/cfg/*.[ch] 	firmware/bsw/include/*.h firmware/bsw/*/include/*.h firmware/bsw/*/*/include/*.h firmware/bsw/*/*/src/*.c)
+
+$(BUILD)/test/$(TARGET)/%: $(ECU)/$(TARGET)/test/%.c $(UNITY_SRC) $(TEST_DEPS) | $(BUILD)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(COV_CFLAGS) -DUNIT_TEST -I$(UNITY) \
 		-I$(ECU)/$(TARGET)/src -I$(ECU)/$(TARGET)/cfg \

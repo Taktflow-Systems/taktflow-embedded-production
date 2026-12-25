@@ -1,0 +1,31 @@
+schema: xil.scenario/1
+name: legacy-hil-023-icu-gauges
+seed: 1
+duration_ms: 9000
+steps: []
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: Vehicle_State
+  after_ms: 8000
+  within_ms: 1000
+- check: frame_seen
+  message: Motor_Current
+  after_ms: 8000
+  within_ms: 1000
+- check: frame_seen
+  message: Motor_Temperature
+  after_ms: 8000
+  within_ms: 1000
+- check: frame_seen
+  message: Battery_Status
+  after_ms: 8000
+  within_ms: 1000
+verifies:
+- SWR-ICU-002
+- SWR-ICU-003
+- SWR-ICU-004
+- SWR-ICU-005
+notes: Imported from test/hil/scenarios/hil_023_icu_gauges.yaml, old id HIL-023.

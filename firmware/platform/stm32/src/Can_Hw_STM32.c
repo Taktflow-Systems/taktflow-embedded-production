@@ -28,6 +28,17 @@
 
 static FDCAN_HandleTypeDef hfdcan1;
 
+/** The three transmit buffers of the G4 FDCAN and the identifier each one holds */
+#define CAN_HW_TX_BUFFERS  3u
+static Can_IdType can_hw_tx_id[CAN_HW_TX_BUFFERS];
+static uint32     can_hw_tx_busy = 0u;      /**< bit n: buffer n holds a frame whose end is not stored yet */
+static uint32     can_hw_tx_aborting = 0u;  /**< bit n: an abort was asked while the frame still waited */
+
+/** Ends of frames not yet taken by Can_Hw_TxDone: a buffer is free for the hardware before that */
+#define CAN_HW_TX_DONE  (2u * CAN_HW_TX_BUFFERS)
+static struct { Can_IdType id; boolean sent; } can_hw_tx_done[CAN_HW_TX_DONE];
+static uint8      can_hw_tx_done_count = 0u;
+
 /** DLC value to HAL FDCAN DLC constant lookup */
 static const uint32 dlc_to_hal[9] = {
     FDCAN_DLC_BYTES_0,
@@ -118,7 +129,11 @@ static Std_ReturnType Can_Hw_InitMode(uint32 mode)
     hfdcan1.Init.DataTimeSeg2         = 1u;
     hfdcan1.Init.StdFiltersNbr        = 4u;
     hfdcan1.Init.ExtFiltersNbr        = 0u;
-    hfdcan1.Init.TxFifoQueueMode      = FDCAN_TX_FIFO_OPERATION;
+    hfdcan1.Init.TxFifoQueueMode      = FDCAN_TX_QUEUE_OPERATION;  /* lowest identifier first */
+
+    can_hw_tx_busy = 0u;
+    can_hw_tx_done_count = 0u;
+    can_hw_tx_aborting = 0u;
 
     if (HAL_FDCAN_Init(&hfdcan1) != HAL_OK)
     {
@@ -127,6 +142,40 @@ static Std_ReturnType Can_Hw_InitMode(uint32 mode)
 
     /* Re-apply filter after init (message RAM reset) */
     return Can_Hw_ConfigureFilter();
+}
+
+static void can_hw_tx_store(uint8 n, boolean sent)
+{
+    can_hw_tx_done[can_hw_tx_done_count].id = can_hw_tx_id[n];
+    can_hw_tx_done[can_hw_tx_done_count].sent = sent;
+    can_hw_tx_done_count++;
+    can_hw_tx_busy &= ~(1uL << n);
+}
+
+/* Stores the end of every finished buffer while TXBTO still shows it: the next request clears the bit */
+static void can_hw_tx_harvest(void)
+{
+    uint8 n;
+    for (n = 0u; n < CAN_HW_TX_BUFFERS; n++)
+    {
+        uint32 bit = 1uL << n;
+        if (((can_hw_tx_busy & bit) != 0u) && (HAL_FDCAN_IsTxBufferMessagePending(&hfdcan1, bit) == 0u))
+        {
+            can_hw_tx_store(n, ((hfdcan1.Instance->TXBTO & bit) != 0u) ? TRUE : FALSE);  /* else cancelled */
+        }
+    }
+}
+
+/* Every frame followed needs one store entry later */
+static uint8 can_hw_tx_followed(void)
+{
+    uint8 n;
+    uint8 count = can_hw_tx_done_count;
+    for (n = 0u; n < CAN_HW_TX_BUFFERS; n++)
+    {
+        count += ((can_hw_tx_busy & (1uL << n)) != 0u) ? 1u : 0u;
+    }
+    return count;
 }
 
 /* ==================================================================
@@ -164,7 +213,7 @@ void Can_Hw_Stop(void)
 }
 
 /**
- * @brief  Transmit a CAN frame via FDCAN1 TX FIFO
+ * @brief  Transmit a CAN frame via the FDCAN1 TX queue
  * @param  id    CAN identifier (11-bit standard)
  * @param  data  Pointer to payload data
  * @param  dlc   Data length (0..8)
@@ -215,13 +264,82 @@ Std_ReturnType Can_Hw_Transmit(Can_IdType id, const uint8* data, uint8 dlc)
      * at 170 MHz) is enough for at least one slot to open. */
     for (retry = 0u; retry < CAN_HW_TX_RETRY_LIMIT; retry++)
     {
+        can_hw_tx_harvest();  /* before the add, which may reuse a finished buffer */
+        if (can_hw_tx_followed() >= CAN_HW_TX_DONE)
+        {
+            break;  /* nobody takes the reports: refuse instead of overwriting one */
+        }
         if (HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &txHeader, txData) == HAL_OK)
         {
+            uint32 buffer = HAL_FDCAN_GetLatestTxFifoQRequestBuffer(&hfdcan1);
+            uint8 n;
+            for (n = 0u; n < CAN_HW_TX_BUFFERS; n++)
+            {
+                if (buffer == (1uL << n))
+                {
+                    if ((can_hw_tx_busy & buffer) != 0u)
+                    {
+                        /* Ended inside the add, TXBTO already cleared: sent, unless an abort could have won.
+                         * Then report unsent: a frame sent twice is safer than one lost. */
+                        can_hw_tx_store(n, ((can_hw_tx_aborting & buffer) == 0u) ? TRUE : FALSE);
+                    }
+                    can_hw_tx_aborting &= ~buffer;
+                    can_hw_tx_id[n] = id;
+                    can_hw_tx_busy |= buffer;
+                }
+            }
             return E_OK;
         }
     }
 
     return E_NOT_OK;
+}
+
+boolean Can_Hw_TxKeepsOrder(void)
+{
+    return FALSE;
+}
+
+uint8 Can_Hw_TxPlaces(void)
+{
+    return CAN_HW_TX_BUFFERS;
+}
+
+boolean Can_Hw_TxDone(Can_IdType* id, boolean* sent)
+{
+    uint8 n;
+
+    if ((id == NULL_PTR) || (sent == NULL_PTR))
+    {
+        return FALSE;
+    }
+    can_hw_tx_harvest();
+    if (can_hw_tx_done_count == 0u)
+    {
+        return FALSE;
+    }
+    *id = can_hw_tx_done[0].id;
+    *sent = can_hw_tx_done[0].sent;
+    can_hw_tx_done_count--;
+    for (n = 0u; n < can_hw_tx_done_count; n++)
+    {
+        can_hw_tx_done[n] = can_hw_tx_done[n + 1u];
+    }
+    return TRUE;
+}
+
+void Can_Hw_TxAbort(Can_IdType id)
+{
+    uint8 n;
+    for (n = 0u; n < CAN_HW_TX_BUFFERS; n++)
+    {
+        uint32 bit = 1uL << n;
+        if (((can_hw_tx_busy & bit) != 0u) && (can_hw_tx_id[n] == id) && (HAL_FDCAN_IsTxBufferMessagePending(&hfdcan1, bit) != 0u))
+        {
+            can_hw_tx_aborting |= bit;
+            (void)HAL_FDCAN_AbortTxRequest(&hfdcan1, bit);
+        }
+    }
 }
 
 /**

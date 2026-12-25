@@ -154,6 +154,15 @@ static uint8 TM_ApplyHysteresis(uint8 raw_derating, uint8 cur_derating,
     return result;
 }
 
+/* TSR-009: without a trusted temperature the motor gets 0 %, never the last value */
+static void TM_ReportSensorFault(void)
+{
+    TM_PrevDeratingPct = TM_DeratingPct;
+    TM_DeratingPct     = RZC_TEMP_DERATE_0_PCT;
+    (void)Rte_Write(RZC_SIG_DERATING_PCT, (uint32)TM_DeratingPct);
+    (void)Rte_Write(RZC_SIG_TEMP_FAULT,   (uint32)TM_TempFault);
+}
+
 /* ==================================================================
  * API: Swc_TempMonitor_Init
  * ================================================================== */
@@ -200,7 +209,7 @@ void Swc_TempMonitor_MainFunction(void)
             TM_TempFault = TRUE;
             Dem_ReportErrorStatus((uint8)RZC_DTC_OVERTEMP,
                                   DEM_EVENT_STATUS_FAILED);
-            (void)Rte_Write(RZC_SIG_TEMP_FAULT, (uint32)TM_TempFault);
+            TM_ReportSensorFault();
             return;
         }
         temp_dC = (sint16)raw_temp;
@@ -216,7 +225,7 @@ void Swc_TempMonitor_MainFunction(void)
                               DEM_EVENT_STATUS_FAILED);
 
         /* Write fault flag to RTE and return */
-        (void)Rte_Write(RZC_SIG_TEMP_FAULT, (uint32)TM_TempFault);
+        TM_ReportSensorFault();
         return;
     }
 

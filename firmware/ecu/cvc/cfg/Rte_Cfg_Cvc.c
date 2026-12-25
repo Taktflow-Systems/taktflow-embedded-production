@@ -19,6 +19,7 @@ extern void Swc_CanMonitor_Init(void);
 extern void Can_MainFunction_Read(void);
 extern void Can_MainFunction_Write(void);
 extern void Com_MainFunction_Rx(void);
+extern void Swc_CanMonitor_MainFunction(void);
 extern void Com_MainFunction_Tx(void);
 extern void Can_MainFunction_BusOff(void);
 extern void Swc_CvcCom_Init(void);
@@ -126,123 +127,124 @@ static const Rte_SignalConfigType cvc_signal_config[CVC_SIG_COUNT] = {
     { CVC_SIG_FZC_HEARTBEAT_OPERATING_MODE, 0u },   /* 78: FZC_Heartbeat_OperatingMode */
     { CVC_SIG_FZC_VIRTUAL_SENSORS_BRAKE_CURRENT_M_A, 0u },   /* 79: FZC_Virtual_Sensors_BrakeCurrent_mA */
     { CVC_SIG_FZC_VIRTUAL_SENSORS_BRAKE_POS_ADC, 0u },   /* 80: FZC_Virtual_Sensors_BrakePos_ADC */
-    { CVC_SIG_FZC_VIRTUAL_SENSORS_STEER_ANGLE_RAW, 0u },   /* 81: FZC_Virtual_Sensors_SteerAngle_Raw */
-    { CVC_SIG_ICU_HEARTBEAT_ALIVE_COUNTER, 0u },   /* 82: ICU_Heartbeat_AliveCounter */
-    { CVC_SIG_ICU_HEARTBEAT_E_2_E_ALIVE_COUNTER, 0u },   /* 83: ICU_Heartbeat_E2E_AliveCounter */
-    { CVC_SIG_ICU_HEARTBEAT_E_2_E_CRC_8, 0u },   /* 84: ICU_Heartbeat_E2E_CRC8 */
-    { CVC_SIG_ICU_HEARTBEAT_E_2_E_DATA_ID, 0u },   /* 85: ICU_Heartbeat_E2E_DataID */
-    { CVC_SIG_ICU_HEARTBEAT_ECU_ID, 0u },   /* 86: ICU_Heartbeat_ECU_ID */
-    { CVC_SIG_INDICATOR_STATE_BLINK_PHASE_HIGH, 0u },   /* 87: Indicator_State_BlinkPhaseHigh */
-    { CVC_SIG_INDICATOR_STATE_HAZARD_ACTIVE, 0u },   /* 88: Indicator_State_HazardActive */
-    { CVC_SIG_INDICATOR_STATE_LEFT_ON, 0u },   /* 89: Indicator_State_LeftOn */
-    { CVC_SIG_INDICATOR_STATE_RIGHT_ON, 0u },   /* 90: Indicator_State_RightOn */
-    { CVC_SIG_LIDAR_DISTANCE_E_2_E_ALIVE_COUNTER, 0u },   /* 91: Lidar_Distance_E2E_AliveCounter */
-    { CVC_SIG_LIDAR_DISTANCE_E_2_E_CRC_8, 0u },   /* 92: Lidar_Distance_E2E_CRC8 */
-    { CVC_SIG_LIDAR_DISTANCE_E_2_E_DATA_ID, 0u },   /* 93: Lidar_Distance_E2E_DataID */
-    { CVC_SIG_LIDAR_DISTANCE_OBSTACLE_ZONE, 0u },   /* 94: Lidar_Distance_ObstacleZone */
-    { CVC_SIG_LIDAR_DISTANCE_RANGE_CM, 0u },   /* 95: Lidar_Distance_Range_cm */
-    { CVC_SIG_LIDAR_DISTANCE_SENSOR_STATUS, 0u },   /* 96: Lidar_Distance_SensorStatus */
-    { CVC_SIG_LIDAR_DISTANCE_SIGNAL_STRENGTH, 0u },   /* 97: Lidar_Distance_SignalStrength */
-    { CVC_SIG_LIGHT_STATUS_BRAKE_LIGHT_ON, 0u },   /* 98: Light_Status_BrakeLightOn */
-    { CVC_SIG_LIGHT_STATUS_FOG_LIGHT_ON, 0u },   /* 99: Light_Status_FogLightOn */
-    { CVC_SIG_LIGHT_STATUS_HEADLIGHT_LEVEL, 0u },   /* 100: Light_Status_HeadlightLevel */
-    { CVC_SIG_LIGHT_STATUS_HEADLIGHT_ON, 0u },   /* 101: Light_Status_HeadlightOn */
-    { CVC_SIG_LIGHT_STATUS_TAIL_LIGHT_ON, 0u },   /* 102: Light_Status_TailLightOn */
-    { CVC_SIG_MOTOR_CURRENT_DIR_IS_REVERSE, 0u },   /* 103: Motor_Current_DirIsReverse */
-    { CVC_SIG_MOTOR_CURRENT_E_2_E_ALIVE_COUNTER, 0u },   /* 104: Motor_Current_E2E_AliveCounter */
-    { CVC_SIG_MOTOR_CURRENT_E_2_E_CRC_8, 0u },   /* 105: Motor_Current_E2E_CRC8 */
-    { CVC_SIG_MOTOR_CURRENT_E_2_E_DATA_ID, 0u },   /* 106: Motor_Current_E2E_DataID */
-    { CVC_SIG_MOTOR_CURRENT_MOTOR_ENABLE, 0u },   /* 107: Motor_Current_MotorEnable */
-    { CVC_SIG_MOTOR_CURRENT_OVERCURRENT_FLAG, 0u },   /* 108: Motor_Current_OvercurrentFlag */
-    { CVC_SIG_MOTOR_CURRENT_PHASE_M_A, 0u },   /* 109: Motor_Current_Phase_mA */
-    { CVC_SIG_MOTOR_CURRENT_TORQUE_ECHO, 0u },   /* 110: Motor_Current_TorqueEcho */
-    { CVC_SIG_MOTOR_CUTOFF_REQ_E_2_E_ALIVE_COUNTER, 0u },   /* 111: Motor_Cutoff_Req_E2E_AliveCounter */
-    { CVC_SIG_MOTOR_CUTOFF_REQ_E_2_E_CRC_8, 0u },   /* 112: Motor_Cutoff_Req_E2E_CRC8 */
-    { CVC_SIG_MOTOR_CUTOFF_REQ_E_2_E_DATA_ID, 0u },   /* 113: Motor_Cutoff_Req_E2E_DataID */
-    { CVC_SIG_MOTOR_CUTOFF_REQ_REASON, 0u },   /* 114: Motor_Cutoff_Req_Reason */
-    { CVC_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE, 0u },   /* 115: Motor_Cutoff_Req_RequestType */
-    { CVC_SIG_MOTOR_STATUS_E_2_E_ALIVE_COUNTER, 0u },   /* 116: Motor_Status_E2E_AliveCounter */
-    { CVC_SIG_MOTOR_STATUS_E_2_E_CRC_8, 0u },   /* 117: Motor_Status_E2E_CRC8 */
-    { CVC_SIG_MOTOR_STATUS_E_2_E_DATA_ID, 0u },   /* 118: Motor_Status_E2E_DataID */
-    { CVC_SIG_MOTOR_STATUS_MOTOR_DIRECTION, 0u },   /* 119: Motor_Status_MotorDirection */
-    { CVC_SIG_MOTOR_STATUS_MOTOR_ENABLE, 0u },   /* 120: Motor_Status_MotorEnable */
-    { CVC_SIG_MOTOR_STATUS_MOTOR_FAULT_STATUS, 0u },   /* 121: Motor_Status_MotorFaultStatus */
-    { CVC_SIG_MOTOR_STATUS_MOTOR_SPEED_RPM, 0u },   /* 122: Motor_Status_MotorSpeed_RPM */
-    { CVC_SIG_MOTOR_STATUS_TORQUE_ECHO, 0u },   /* 123: Motor_Status_TorqueEcho */
-    { CVC_SIG_MOTOR_TEMPERATURE_DERATING_PERCENT, 0u },   /* 124: Motor_Temperature_DeratingPercent */
-    { CVC_SIG_MOTOR_TEMPERATURE_E_2_E_ALIVE_COUNTER, 0u },   /* 125: Motor_Temperature_E2E_AliveCounter */
-    { CVC_SIG_MOTOR_TEMPERATURE_E_2_E_CRC_8, 0u },   /* 126: Motor_Temperature_E2E_CRC8 */
-    { CVC_SIG_MOTOR_TEMPERATURE_E_2_E_DATA_ID, 0u },   /* 127: Motor_Temperature_E2E_DataID */
-    { CVC_SIG_MOTOR_TEMPERATURE_WINDING_TEMP_1_C, 0u },   /* 128: Motor_Temperature_WindingTemp1_C */
-    { CVC_SIG_MOTOR_TEMPERATURE_WINDING_TEMP_2_C, 0u },   /* 129: Motor_Temperature_WindingTemp2_C */
-    { CVC_SIG_RZC_HEARTBEAT_E_2_E_ALIVE_COUNTER, 0u },   /* 130: RZC_Heartbeat_E2E_AliveCounter */
-    { CVC_SIG_RZC_HEARTBEAT_E_2_E_CRC_8, 0u },   /* 131: RZC_Heartbeat_E2E_CRC8 */
-    { CVC_SIG_RZC_HEARTBEAT_E_2_E_DATA_ID, 0u },   /* 132: RZC_Heartbeat_E2E_DataID */
-    { CVC_SIG_RZC_HEARTBEAT_ECU_ID, 0u },   /* 133: RZC_Heartbeat_ECU_ID */
-    { CVC_SIG_RZC_HEARTBEAT_FAULT_STATUS, 0u },   /* 134: RZC_Heartbeat_FaultStatus */
-    { CVC_SIG_RZC_HEARTBEAT_OPERATING_MODE, 0u },   /* 135: RZC_Heartbeat_OperatingMode */
-    { CVC_SIG_RZC_VIRTUAL_SENSORS_BATT_VOLTAGE_M_V, 0u },   /* 136: RZC_Virtual_Sensors_BattVoltage_mV */
-    { CVC_SIG_RZC_VIRTUAL_SENSORS_MOTOR_CURRENT_M_A, 0u },   /* 137: RZC_Virtual_Sensors_MotorCurrent_mA */
-    { CVC_SIG_RZC_VIRTUAL_SENSORS_MOTOR_SPEED_RPM, 0u },   /* 138: RZC_Virtual_Sensors_MotorSpeed_RPM */
-    { CVC_SIG_RZC_VIRTUAL_SENSORS_MOTOR_TEMP_D_C, 0u },   /* 139: RZC_Virtual_Sensors_MotorTemp_dC */
-    { CVC_SIG_SC_STATUS_ALIVE_COUNTER, 0u },   /* 140: SC_Status_AliveCounter */
-    { CVC_SIG_SC_STATUS_CRC_8, 0u },   /* 141: SC_Status_CRC8 */
-    { CVC_SIG_SC_STATUS_ECU_HEALTH, 0u },   /* 142: SC_Status_ECU_Health */
-    { CVC_SIG_SC_STATUS_FAULT_FLAGS, 0u },   /* 143: SC_Status_FaultFlags */
-    { CVC_SIG_SC_STATUS_FAULT_REASON, 0u },   /* 144: SC_Status_FaultReason */
-    { CVC_SIG_SC_STATUS_MODE, 0u },   /* 145: SC_Status_Mode */
-    { CVC_SIG_SC_STATUS_RELAY_ENERGIZED, 0u },   /* 146: SC_Status_RelayEnergized */
-    { CVC_SIG_STEER_COMMAND_E_2_E_ALIVE_COUNTER, 0u },   /* 147: Steer_Command_E2E_AliveCounter */
-    { CVC_SIG_STEER_COMMAND_E_2_E_CRC_8, 0u },   /* 148: Steer_Command_E2E_CRC8 */
-    { CVC_SIG_STEER_COMMAND_E_2_E_DATA_ID, 0u },   /* 149: Steer_Command_E2E_DataID */
-    { CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD, 0u },   /* 150: Steer_Command_SteerAngleCmd */
-    { CVC_SIG_STEER_COMMAND_STEER_RATE_LIMIT, 0u },   /* 151: Steer_Command_SteerRateLimit */
-    { CVC_SIG_STEER_COMMAND_VEHICLE_STATE, 0u },   /* 152: Steer_Command_VehicleState */
-    { CVC_SIG_STEERING_STATUS_ACTUAL_ANGLE, 0u },   /* 153: Steering_Status_ActualAngle */
-    { CVC_SIG_STEERING_STATUS_COMMANDED_ANGLE, 0u },   /* 154: Steering_Status_CommandedAngle */
-    { CVC_SIG_STEERING_STATUS_E_2_E_ALIVE_COUNTER, 0u },   /* 155: Steering_Status_E2E_AliveCounter */
-    { CVC_SIG_STEERING_STATUS_E_2_E_CRC_8, 0u },   /* 156: Steering_Status_E2E_CRC8 */
-    { CVC_SIG_STEERING_STATUS_E_2_E_DATA_ID, 0u },   /* 157: Steering_Status_E2E_DataID */
-    { CVC_SIG_STEERING_STATUS_SERVO_CURRENT_M_A, 0u },   /* 158: Steering_Status_ServoCurrent_mA */
-    { CVC_SIG_STEERING_STATUS_STEER_FAULT_STATUS, 0u },   /* 159: Steering_Status_SteerFaultStatus */
-    { CVC_SIG_STEERING_STATUS_STEER_MODE, 0u },   /* 160: Steering_Status_SteerMode */
-    { CVC_SIG_TCU_HEARTBEAT_ALIVE_COUNTER, 0u },   /* 161: TCU_Heartbeat_AliveCounter */
-    { CVC_SIG_TCU_HEARTBEAT_E_2_E_ALIVE_COUNTER, 0u },   /* 162: TCU_Heartbeat_E2E_AliveCounter */
-    { CVC_SIG_TCU_HEARTBEAT_E_2_E_CRC_8, 0u },   /* 163: TCU_Heartbeat_E2E_CRC8 */
-    { CVC_SIG_TCU_HEARTBEAT_E_2_E_DATA_ID, 0u },   /* 164: TCU_Heartbeat_E2E_DataID */
-    { CVC_SIG_TCU_HEARTBEAT_ECU_ID, 0u },   /* 165: TCU_Heartbeat_ECU_ID */
-    { CVC_SIG_TORQUE_REQUEST_COMMAND_PCT, 0u },   /* 166: Torque_Request_Command_pct */
-    { CVC_SIG_TORQUE_REQUEST_DIRECTION, 0u },   /* 167: Torque_Request_Direction */
-    { CVC_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER, 0u },   /* 168: Torque_Request_E2E_AliveCounter */
-    { CVC_SIG_TORQUE_REQUEST_E_2_E_CRC_8, 0u },   /* 169: Torque_Request_E2E_CRC8 */
-    { CVC_SIG_TORQUE_REQUEST_E_2_E_DATA_ID, 0u },   /* 170: Torque_Request_E2E_DataID */
-    { CVC_SIG_TORQUE_REQUEST_PEDAL_FAULT, 0u },   /* 171: Torque_Request_PedalFault */
-    { CVC_SIG_TORQUE_REQUEST_PEDAL_POSITION_1, 0u },   /* 172: Torque_Request_PedalPosition1 */
-    { CVC_SIG_TORQUE_REQUEST_PEDAL_POSITION_2, 0u },   /* 173: Torque_Request_PedalPosition2 */
-    { CVC_SIG_UDS_FUNC_REQUEST_UDS_DATA, 0u },   /* 174: UDS_Func_Request_UDS_Data */
-    { CVC_SIG_UDS_PHYS_REQ_CVC_UDS_DATA, 0u },   /* 175: UDS_Phys_Req_CVC_UDS_Data */
-    { CVC_SIG_UDS_PHYS_REQ_FZC_UDS_DATA, 0u },   /* 176: UDS_Phys_Req_FZC_UDS_Data */
-    { CVC_SIG_UDS_PHYS_REQ_RZC_UDS_DATA, 0u },   /* 177: UDS_Phys_Req_RZC_UDS_Data */
-    { CVC_SIG_UDS_PHYS_REQ_TCU_UDS_DATA, 0u },   /* 178: UDS_Phys_Req_TCU_UDS_Data */
-    { CVC_SIG_UDS_RESP_CVC_UDS_DATA, 0u },   /* 179: UDS_Resp_CVC_UDS_Data */
-    { CVC_SIG_UDS_RESP_FZC_UDS_DATA, 0u },   /* 180: UDS_Resp_FZC_UDS_Data */
-    { CVC_SIG_UDS_RESP_RZC_UDS_DATA, 0u },   /* 181: UDS_Resp_RZC_UDS_Data */
-    { CVC_SIG_UDS_RESP_TCU_UDS_DATA, 0u },   /* 182: UDS_Resp_TCU_UDS_Data */
-    { CVC_SIG_VEHICLE_STATE_E_2_E_ALIVE_COUNTER, 0u },   /* 183: Vehicle_State_E2E_AliveCounter */
-    { CVC_SIG_VEHICLE_STATE_E_2_E_CRC_8, 0u },   /* 184: Vehicle_State_E2E_CRC8 */
-    { CVC_SIG_VEHICLE_STATE_E_2_E_DATA_ID, 0u },   /* 185: Vehicle_State_E2E_DataID */
-    { CVC_SIG_VEHICLE_STATE_FAULT_MASK, 0u },   /* 186: Vehicle_State_FaultMask */
-    { CVC_SIG_VEHICLE_STATE_MODE, 0u },   /* 187: Vehicle_State_Mode */
-    { CVC_SIG_VEHICLE_STATE_SPEED_LIMIT, 0u },   /* 188: Vehicle_State_SpeedLimit */
-    { CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT, 0u },   /* 189: Vehicle_State_TorqueLimit */
-    { CVC_SIG_XCP_REQ_CVC_DATA, 0u },   /* 190: XCP_Req_CVC_Data */
-    { CVC_SIG_XCP_REQ_FZC_DATA, 0u },   /* 191: XCP_Req_FZC_Data */
-    { CVC_SIG_XCP_REQ_RZC_DATA, 0u },   /* 192: XCP_Req_RZC_Data */
-    { CVC_SIG_XCP_REQ_SC_DATA, 0u },   /* 193: XCP_Req_SC_Data */
-    { CVC_SIG_XCP_RESP_CVC_DATA, 0u },   /* 194: XCP_Resp_CVC_Data */
-    { CVC_SIG_XCP_RESP_FZC_DATA, 0u },   /* 195: XCP_Resp_FZC_Data */
-    { CVC_SIG_XCP_RESP_RZC_DATA, 0u },   /* 196: XCP_Resp_RZC_Data */
-    { CVC_SIG_XCP_RESP_SC_DATA, 0u },   /* 197: XCP_Resp_SC_Data */
+    { CVC_SIG_FZC_VIRTUAL_SENSORS_LIDAR_DISTANCE_CM, 0u },   /* 81: FZC_Virtual_Sensors_LidarDistance_cm */
+    { CVC_SIG_FZC_VIRTUAL_SENSORS_STEER_ANGLE_RAW, 0u },   /* 82: FZC_Virtual_Sensors_SteerAngle_Raw */
+    { CVC_SIG_ICU_HEARTBEAT_ALIVE_COUNTER, 0u },   /* 83: ICU_Heartbeat_AliveCounter */
+    { CVC_SIG_ICU_HEARTBEAT_E_2_E_ALIVE_COUNTER, 0u },   /* 84: ICU_Heartbeat_E2E_AliveCounter */
+    { CVC_SIG_ICU_HEARTBEAT_E_2_E_CRC_8, 0u },   /* 85: ICU_Heartbeat_E2E_CRC8 */
+    { CVC_SIG_ICU_HEARTBEAT_E_2_E_DATA_ID, 0u },   /* 86: ICU_Heartbeat_E2E_DataID */
+    { CVC_SIG_ICU_HEARTBEAT_ECU_ID, 0u },   /* 87: ICU_Heartbeat_ECU_ID */
+    { CVC_SIG_INDICATOR_STATE_BLINK_PHASE_HIGH, 0u },   /* 88: Indicator_State_BlinkPhaseHigh */
+    { CVC_SIG_INDICATOR_STATE_HAZARD_ACTIVE, 0u },   /* 89: Indicator_State_HazardActive */
+    { CVC_SIG_INDICATOR_STATE_LEFT_ON, 0u },   /* 90: Indicator_State_LeftOn */
+    { CVC_SIG_INDICATOR_STATE_RIGHT_ON, 0u },   /* 91: Indicator_State_RightOn */
+    { CVC_SIG_LIDAR_DISTANCE_E_2_E_ALIVE_COUNTER, 0u },   /* 92: Lidar_Distance_E2E_AliveCounter */
+    { CVC_SIG_LIDAR_DISTANCE_E_2_E_CRC_8, 0u },   /* 93: Lidar_Distance_E2E_CRC8 */
+    { CVC_SIG_LIDAR_DISTANCE_E_2_E_DATA_ID, 0u },   /* 94: Lidar_Distance_E2E_DataID */
+    { CVC_SIG_LIDAR_DISTANCE_OBSTACLE_ZONE, 0u },   /* 95: Lidar_Distance_ObstacleZone */
+    { CVC_SIG_LIDAR_DISTANCE_RANGE_CM, 0u },   /* 96: Lidar_Distance_Range_cm */
+    { CVC_SIG_LIDAR_DISTANCE_SENSOR_STATUS, 0u },   /* 97: Lidar_Distance_SensorStatus */
+    { CVC_SIG_LIDAR_DISTANCE_SIGNAL_STRENGTH, 0u },   /* 98: Lidar_Distance_SignalStrength */
+    { CVC_SIG_LIGHT_STATUS_BRAKE_LIGHT_ON, 0u },   /* 99: Light_Status_BrakeLightOn */
+    { CVC_SIG_LIGHT_STATUS_FOG_LIGHT_ON, 0u },   /* 100: Light_Status_FogLightOn */
+    { CVC_SIG_LIGHT_STATUS_HEADLIGHT_LEVEL, 0u },   /* 101: Light_Status_HeadlightLevel */
+    { CVC_SIG_LIGHT_STATUS_HEADLIGHT_ON, 0u },   /* 102: Light_Status_HeadlightOn */
+    { CVC_SIG_LIGHT_STATUS_TAIL_LIGHT_ON, 0u },   /* 103: Light_Status_TailLightOn */
+    { CVC_SIG_MOTOR_CURRENT_DIR_IS_REVERSE, 0u },   /* 104: Motor_Current_DirIsReverse */
+    { CVC_SIG_MOTOR_CURRENT_E_2_E_ALIVE_COUNTER, 0u },   /* 105: Motor_Current_E2E_AliveCounter */
+    { CVC_SIG_MOTOR_CURRENT_E_2_E_CRC_8, 0u },   /* 106: Motor_Current_E2E_CRC8 */
+    { CVC_SIG_MOTOR_CURRENT_E_2_E_DATA_ID, 0u },   /* 107: Motor_Current_E2E_DataID */
+    { CVC_SIG_MOTOR_CURRENT_MOTOR_ENABLE, 0u },   /* 108: Motor_Current_MotorEnable */
+    { CVC_SIG_MOTOR_CURRENT_OVERCURRENT_FLAG, 0u },   /* 109: Motor_Current_OvercurrentFlag */
+    { CVC_SIG_MOTOR_CURRENT_PHASE_M_A, 0u },   /* 110: Motor_Current_Phase_mA */
+    { CVC_SIG_MOTOR_CURRENT_TORQUE_ECHO, 0u },   /* 111: Motor_Current_TorqueEcho */
+    { CVC_SIG_MOTOR_CUTOFF_REQ_E_2_E_ALIVE_COUNTER, 0u },   /* 112: Motor_Cutoff_Req_E2E_AliveCounter */
+    { CVC_SIG_MOTOR_CUTOFF_REQ_E_2_E_CRC_8, 0u },   /* 113: Motor_Cutoff_Req_E2E_CRC8 */
+    { CVC_SIG_MOTOR_CUTOFF_REQ_E_2_E_DATA_ID, 0u },   /* 114: Motor_Cutoff_Req_E2E_DataID */
+    { CVC_SIG_MOTOR_CUTOFF_REQ_REASON, 0u },   /* 115: Motor_Cutoff_Req_Reason */
+    { CVC_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE, 0u },   /* 116: Motor_Cutoff_Req_RequestType */
+    { CVC_SIG_MOTOR_STATUS_E_2_E_ALIVE_COUNTER, 0u },   /* 117: Motor_Status_E2E_AliveCounter */
+    { CVC_SIG_MOTOR_STATUS_E_2_E_CRC_8, 0u },   /* 118: Motor_Status_E2E_CRC8 */
+    { CVC_SIG_MOTOR_STATUS_E_2_E_DATA_ID, 0u },   /* 119: Motor_Status_E2E_DataID */
+    { CVC_SIG_MOTOR_STATUS_MOTOR_DIRECTION, 0u },   /* 120: Motor_Status_MotorDirection */
+    { CVC_SIG_MOTOR_STATUS_MOTOR_ENABLE, 0u },   /* 121: Motor_Status_MotorEnable */
+    { CVC_SIG_MOTOR_STATUS_MOTOR_FAULT_STATUS, 0u },   /* 122: Motor_Status_MotorFaultStatus */
+    { CVC_SIG_MOTOR_STATUS_MOTOR_SPEED_RPM, 0u },   /* 123: Motor_Status_MotorSpeed_RPM */
+    { CVC_SIG_MOTOR_STATUS_TORQUE_ECHO, 0u },   /* 124: Motor_Status_TorqueEcho */
+    { CVC_SIG_MOTOR_TEMPERATURE_DERATING_PERCENT, 0u },   /* 125: Motor_Temperature_DeratingPercent */
+    { CVC_SIG_MOTOR_TEMPERATURE_E_2_E_ALIVE_COUNTER, 0u },   /* 126: Motor_Temperature_E2E_AliveCounter */
+    { CVC_SIG_MOTOR_TEMPERATURE_E_2_E_CRC_8, 0u },   /* 127: Motor_Temperature_E2E_CRC8 */
+    { CVC_SIG_MOTOR_TEMPERATURE_E_2_E_DATA_ID, 0u },   /* 128: Motor_Temperature_E2E_DataID */
+    { CVC_SIG_MOTOR_TEMPERATURE_WINDING_TEMP_1_C, 0u },   /* 129: Motor_Temperature_WindingTemp1_C */
+    { CVC_SIG_MOTOR_TEMPERATURE_WINDING_TEMP_2_C, 0u },   /* 130: Motor_Temperature_WindingTemp2_C */
+    { CVC_SIG_RZC_HEARTBEAT_E_2_E_ALIVE_COUNTER, 0u },   /* 131: RZC_Heartbeat_E2E_AliveCounter */
+    { CVC_SIG_RZC_HEARTBEAT_E_2_E_CRC_8, 0u },   /* 132: RZC_Heartbeat_E2E_CRC8 */
+    { CVC_SIG_RZC_HEARTBEAT_E_2_E_DATA_ID, 0u },   /* 133: RZC_Heartbeat_E2E_DataID */
+    { CVC_SIG_RZC_HEARTBEAT_ECU_ID, 0u },   /* 134: RZC_Heartbeat_ECU_ID */
+    { CVC_SIG_RZC_HEARTBEAT_FAULT_STATUS, 0u },   /* 135: RZC_Heartbeat_FaultStatus */
+    { CVC_SIG_RZC_HEARTBEAT_OPERATING_MODE, 0u },   /* 136: RZC_Heartbeat_OperatingMode */
+    { CVC_SIG_RZC_VIRTUAL_SENSORS_BATT_VOLTAGE_M_V, 0u },   /* 137: RZC_Virtual_Sensors_BattVoltage_mV */
+    { CVC_SIG_RZC_VIRTUAL_SENSORS_MOTOR_CURRENT_M_A, 0u },   /* 138: RZC_Virtual_Sensors_MotorCurrent_mA */
+    { CVC_SIG_RZC_VIRTUAL_SENSORS_MOTOR_SPEED_RPM, 0u },   /* 139: RZC_Virtual_Sensors_MotorSpeed_RPM */
+    { CVC_SIG_RZC_VIRTUAL_SENSORS_MOTOR_TEMP_D_C, 0u },   /* 140: RZC_Virtual_Sensors_MotorTemp_dC */
+    { CVC_SIG_SC_STATUS_ALIVE_COUNTER, 0u },   /* 141: SC_Status_AliveCounter */
+    { CVC_SIG_SC_STATUS_CRC_8, 0u },   /* 142: SC_Status_CRC8 */
+    { CVC_SIG_SC_STATUS_ECU_HEALTH, 0u },   /* 143: SC_Status_ECU_Health */
+    { CVC_SIG_SC_STATUS_FAULT_FLAGS, 0u },   /* 144: SC_Status_FaultFlags */
+    { CVC_SIG_SC_STATUS_FAULT_REASON, 0u },   /* 145: SC_Status_FaultReason */
+    { CVC_SIG_SC_STATUS_MODE, 0u },   /* 146: SC_Status_Mode */
+    { CVC_SIG_SC_STATUS_RELAY_ENERGIZED, 0u },   /* 147: SC_Status_RelayEnergized */
+    { CVC_SIG_STEER_COMMAND_E_2_E_ALIVE_COUNTER, 0u },   /* 148: Steer_Command_E2E_AliveCounter */
+    { CVC_SIG_STEER_COMMAND_E_2_E_CRC_8, 0u },   /* 149: Steer_Command_E2E_CRC8 */
+    { CVC_SIG_STEER_COMMAND_E_2_E_DATA_ID, 0u },   /* 150: Steer_Command_E2E_DataID */
+    { CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD, 0u },   /* 151: Steer_Command_SteerAngleCmd */
+    { CVC_SIG_STEER_COMMAND_STEER_RATE_LIMIT, 0u },   /* 152: Steer_Command_SteerRateLimit */
+    { CVC_SIG_STEER_COMMAND_VEHICLE_STATE, 0u },   /* 153: Steer_Command_VehicleState */
+    { CVC_SIG_STEERING_STATUS_ACTUAL_ANGLE, 0u },   /* 154: Steering_Status_ActualAngle */
+    { CVC_SIG_STEERING_STATUS_COMMANDED_ANGLE, 0u },   /* 155: Steering_Status_CommandedAngle */
+    { CVC_SIG_STEERING_STATUS_E_2_E_ALIVE_COUNTER, 0u },   /* 156: Steering_Status_E2E_AliveCounter */
+    { CVC_SIG_STEERING_STATUS_E_2_E_CRC_8, 0u },   /* 157: Steering_Status_E2E_CRC8 */
+    { CVC_SIG_STEERING_STATUS_E_2_E_DATA_ID, 0u },   /* 158: Steering_Status_E2E_DataID */
+    { CVC_SIG_STEERING_STATUS_SERVO_CURRENT_M_A, 0u },   /* 159: Steering_Status_ServoCurrent_mA */
+    { CVC_SIG_STEERING_STATUS_STEER_FAULT_STATUS, 0u },   /* 160: Steering_Status_SteerFaultStatus */
+    { CVC_SIG_STEERING_STATUS_STEER_MODE, 0u },   /* 161: Steering_Status_SteerMode */
+    { CVC_SIG_TCU_HEARTBEAT_ALIVE_COUNTER, 0u },   /* 162: TCU_Heartbeat_AliveCounter */
+    { CVC_SIG_TCU_HEARTBEAT_E_2_E_ALIVE_COUNTER, 0u },   /* 163: TCU_Heartbeat_E2E_AliveCounter */
+    { CVC_SIG_TCU_HEARTBEAT_E_2_E_CRC_8, 0u },   /* 164: TCU_Heartbeat_E2E_CRC8 */
+    { CVC_SIG_TCU_HEARTBEAT_E_2_E_DATA_ID, 0u },   /* 165: TCU_Heartbeat_E2E_DataID */
+    { CVC_SIG_TCU_HEARTBEAT_ECU_ID, 0u },   /* 166: TCU_Heartbeat_ECU_ID */
+    { CVC_SIG_TORQUE_REQUEST_COMMAND_PCT, 0u },   /* 167: Torque_Request_Command_pct */
+    { CVC_SIG_TORQUE_REQUEST_DIRECTION, 0u },   /* 168: Torque_Request_Direction */
+    { CVC_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER, 0u },   /* 169: Torque_Request_E2E_AliveCounter */
+    { CVC_SIG_TORQUE_REQUEST_E_2_E_CRC_8, 0u },   /* 170: Torque_Request_E2E_CRC8 */
+    { CVC_SIG_TORQUE_REQUEST_E_2_E_DATA_ID, 0u },   /* 171: Torque_Request_E2E_DataID */
+    { CVC_SIG_TORQUE_REQUEST_PEDAL_FAULT, 0u },   /* 172: Torque_Request_PedalFault */
+    { CVC_SIG_TORQUE_REQUEST_PEDAL_POSITION_1, 0u },   /* 173: Torque_Request_PedalPosition1 */
+    { CVC_SIG_TORQUE_REQUEST_PEDAL_POSITION_2, 0u },   /* 174: Torque_Request_PedalPosition2 */
+    { CVC_SIG_UDS_FUNC_REQUEST_UDS_DATA, 0u },   /* 175: UDS_Func_Request_UDS_Data */
+    { CVC_SIG_UDS_PHYS_REQ_CVC_UDS_DATA, 0u },   /* 176: UDS_Phys_Req_CVC_UDS_Data */
+    { CVC_SIG_UDS_PHYS_REQ_FZC_UDS_DATA, 0u },   /* 177: UDS_Phys_Req_FZC_UDS_Data */
+    { CVC_SIG_UDS_PHYS_REQ_RZC_UDS_DATA, 0u },   /* 178: UDS_Phys_Req_RZC_UDS_Data */
+    { CVC_SIG_UDS_PHYS_REQ_TCU_UDS_DATA, 0u },   /* 179: UDS_Phys_Req_TCU_UDS_Data */
+    { CVC_SIG_UDS_RESP_CVC_UDS_DATA, 0u },   /* 180: UDS_Resp_CVC_UDS_Data */
+    { CVC_SIG_UDS_RESP_FZC_UDS_DATA, 0u },   /* 181: UDS_Resp_FZC_UDS_Data */
+    { CVC_SIG_UDS_RESP_RZC_UDS_DATA, 0u },   /* 182: UDS_Resp_RZC_UDS_Data */
+    { CVC_SIG_UDS_RESP_TCU_UDS_DATA, 0u },   /* 183: UDS_Resp_TCU_UDS_Data */
+    { CVC_SIG_VEHICLE_STATE_E_2_E_ALIVE_COUNTER, 0u },   /* 184: Vehicle_State_E2E_AliveCounter */
+    { CVC_SIG_VEHICLE_STATE_E_2_E_CRC_8, 0u },   /* 185: Vehicle_State_E2E_CRC8 */
+    { CVC_SIG_VEHICLE_STATE_E_2_E_DATA_ID, 0u },   /* 186: Vehicle_State_E2E_DataID */
+    { CVC_SIG_VEHICLE_STATE_FAULT_MASK, 0u },   /* 187: Vehicle_State_FaultMask */
+    { CVC_SIG_VEHICLE_STATE_MODE, 0u },   /* 188: Vehicle_State_Mode */
+    { CVC_SIG_VEHICLE_STATE_SPEED_LIMIT, 0u },   /* 189: Vehicle_State_SpeedLimit */
+    { CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT, 0u },   /* 190: Vehicle_State_TorqueLimit */
+    { CVC_SIG_XCP_REQ_CVC_DATA, 0u },   /* 191: XCP_Req_CVC_Data */
+    { CVC_SIG_XCP_REQ_FZC_DATA, 0u },   /* 192: XCP_Req_FZC_Data */
+    { CVC_SIG_XCP_REQ_RZC_DATA, 0u },   /* 193: XCP_Req_RZC_Data */
+    { CVC_SIG_XCP_REQ_SC_DATA, 0u },   /* 194: XCP_Req_SC_Data */
+    { CVC_SIG_XCP_RESP_CVC_DATA, 0u },   /* 195: XCP_Resp_CVC_Data */
+    { CVC_SIG_XCP_RESP_FZC_DATA, 0u },   /* 196: XCP_Resp_FZC_Data */
+    { CVC_SIG_XCP_RESP_RZC_DATA, 0u },   /* 197: XCP_Resp_RZC_Data */
+    { CVC_SIG_XCP_RESP_SC_DATA, 0u },   /* 198: XCP_Resp_SC_Data */
 };
 
 /* ==================================================================
@@ -252,15 +254,16 @@ static const Rte_SignalConfigType cvc_signal_config[CVC_SIG_COUNT] = {
 
 static const Rte_RunnableConfigType cvc_runnable_config[] = {
     /* func,                        periodMs, priority, seId */
-    { Can_MainFunction_Read,                       1u,     9u, 0xFFu },
-    { Can_MainFunction_Write,                      1u,     8u, 0xFFu },
-    { Com_MainFunction_Rx,                        10u,     7u, 0xFFu },
-    { Swc_EStop_MainFunction,                     10u,     6u, 0x02u },
+    { Can_MainFunction_Read,                       1u,    10u, 0xFFu },
+    { Can_MainFunction_Write,                      1u,     9u, 0xFFu },
+    { Com_MainFunction_Rx,                        10u,     8u, 0xFFu },
+    { Swc_EStop_MainFunction,                     10u,     7u, 0x02u },
+    { Can_MainFunction_BusOff,                    10u,     6u, 0xFFu },
     { Swc_Pedal_MainFunction,                     10u,     5u, 0x00u },
-    { Swc_VehicleState_MainFunction,              10u,     4u, 0x01u },
-    { Swc_Dashboard_MainFunction,                 10u,     3u, 0x04u },
-    { Com_MainFunction_Tx,                        10u,     2u, 0xFFu },
-    { Can_MainFunction_BusOff,                    10u,     1u, 0xFFu },
+    { Swc_CanMonitor_MainFunction,                10u,     4u, 0xFFu },
+    { Swc_VehicleState_MainFunction,              10u,     3u, 0x01u },
+    { Swc_Dashboard_MainFunction,                 10u,     2u, 0x04u },
+    { Com_MainFunction_Tx,                        10u,     1u, 0xFFu },
     { Swc_Heartbeat_MainFunction,                 50u,     0u, 0x03u },
 };
 

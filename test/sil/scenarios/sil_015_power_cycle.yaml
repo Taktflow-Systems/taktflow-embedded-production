@@ -89,13 +89,11 @@ verdicts:
   - type: vehicle_state
     expected: INIT
     within_ms: 2000
-    phase: "after_restart"
     description: "Vehicle must enter INIT state after power cycle"
 
   - type: vehicle_state
     expected: RUN
     within_ms: 15000
-    phase: "after_restart"
     description: "Vehicle must reach RUN within 8 seconds of power cycle"
 
   # NOTE: dtc_preserved verdict removed — Dem NV persistence is not

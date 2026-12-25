@@ -64,6 +64,14 @@ static const Com_RxPduConfigType test_rx_pdus[] = {
 
 static Com_ConfigType test_config;
 
+static boolean mock_cancel_removes = FALSE;
+
+Std_ReturnType PduR_CancelTransmit(PduIdType TxPduId)
+{
+    (void)TxPduId;
+    return (mock_cancel_removes == TRUE) ? E_OK : E_NOT_OK;
+}
+
 void setUp(void)
 {
     mock_pdur_tx_count = 0u;
@@ -83,6 +91,15 @@ void setUp(void)
 }
 
 void tearDown(void) { }
+
+/* Past the start-up delay (500 ms at 10 ms) and one PDU cycle */
+static void run_tx_past_startup(void)
+{
+    uint8 c;
+    for (c = 0u; c < 55u; c++) {
+        Com_MainFunction_Tx();
+    }
+}
 
 /* ==================================================================
  * SWR-BSW-015: Signal Send/Receive
@@ -156,7 +173,7 @@ void test_Com_MainFunction_Tx_sends_pending(void)
     uint8 torque = 200u;
     Com_SendSignal(0u, &torque);
 
-    Com_MainFunction_Tx();
+    run_tx_past_startup();
 
     TEST_ASSERT_TRUE(mock_pdur_tx_count > 0u);
 }
@@ -302,7 +319,7 @@ void test_Com_MainFunction_Tx_pdur_fail(void)
     mock_pdur_tx_result = E_NOT_OK;
 
     /* MainFunction should still execute without crashing */
-    Com_MainFunction_Tx();
+    run_tx_past_startup();
 
     /* PduR was called but returned failure */
     TEST_ASSERT_TRUE(mock_pdur_tx_count > 0u);
@@ -317,6 +334,9 @@ void test_Com_RxTimeout_zeros_shadow_buffers(void)
     /* Pre-load signal buffer with known value */
     sig_torque_buf = 0xAAu;
     sig_motor_status_buf = 0xBBu;
+
+    /* RX deadlines of a PDU never received are armed after the start-up delay */
+    run_tx_past_startup();
 
     /* Run 11 RX main cycles without any RxIndication — exceeds 100ms timeout */
     uint16 i;

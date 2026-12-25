@@ -1,0 +1,67 @@
+# Boards the makefiles can build for. Serial numbers and ports belong in boards.local.yaml, never here.
+# Commands are lists run from the repository root; {serial}, {port} and {image} come from the merged entry.
+boards:
+  cvc-g474:
+    ecu: cvc
+    mcu: STM32G474
+    makefile: firmware/platform/stm32/Makefile.stm32
+    target: cvc
+    image: build/stm32/cvc.bin
+    elf: build/stm32/cvc.elf
+    flash: [bash, scripts/hil/flash_stm32.sh, cvc, --flash-only, --serial, "{serial}"]
+    reset: [st-flash, --serial, "{serial}", reset]
+    identify: {probe: stlink, chipid: 0x469}
+    heartbeat: {id: 0x010}
+    xcp: {request: 0x550, response: 0x551}
+  fzc-g474:
+    ecu: fzc
+    mcu: STM32G474
+    makefile: firmware/platform/stm32/Makefile.stm32
+    target: fzc
+    image: build/stm32/fzc.bin
+    elf: build/stm32/fzc.elf
+    flash: [bash, scripts/hil/flash_stm32.sh, fzc, --flash-only, --serial, "{serial}"]
+    reset: [st-flash, --serial, "{serial}", reset]
+    identify: {probe: stlink, chipid: 0x469}
+    heartbeat: {id: 0x011}
+    xcp: {request: 0x552, response: 0x553}
+  rzc-g474:
+    ecu: rzc
+    mcu: STM32G474
+    makefile: firmware/platform/stm32/Makefile.stm32
+    target: rzc
+    image: build/stm32/rzc.bin
+    elf: build/stm32/rzc.elf
+    flash: [bash, scripts/hil/flash_stm32.sh, rzc, --flash-only, --serial, "{serial}"]
+    reset: [st-flash, --serial, "{serial}", reset]
+    identify: {probe: stlink, chipid: 0x469}
+    heartbeat: {id: 0x012}
+    xcp: {request: 0x554, response: 0x555}
+  rzc-f413:
+    ecu: rzc
+    mcu: STM32F413
+    makefile: firmware/platform/stm32f4/Makefile.stm32f4
+    target: rzc_f4
+    image: build/stm32f4/rzc_f4.bin
+    elf: build/stm32f4/rzc_f4.elf
+    # Not the makefile's flash target: it cannot choose a probe. Build first, then this writes the built file.
+    flash: [st-flash, --serial, "{serial}", --reset, write, "{image}", "0x08000000"]
+    reset: [st-flash, --serial, "{serial}", reset]
+    identify: {probe: stlink, chipid: 0x463}
+    heartbeat: {id: 0x012}
+    xcp: {request: 0x554, response: 0x555}
+  sc-tms570:
+    ecu: sc
+    mcu: TMS570LC4357
+    makefile: firmware/platform/tms570/Makefile.tms570
+    image: build/tms570/sc.elf
+    elf: build/tms570/sc.elf
+    # No script resets this board alone. Flashing needs exactly one XDS110 attached.
+    flash: [bash, scripts/hil/flash_tms570.sh, --flash-only, --serial, "{serial}"]
+    identify: {probe: xds110}
+    heartbeat: {id: 0x013}
+  l552:
+    mcu: STM32L552
+    makefile: firmware/platform/stm32l5/Makefile.stm32l5
+    # A port skeleton: it builds, carries no ECU and has nothing to flash.
+    identify: {probe: stlink, chipid: 0x472}

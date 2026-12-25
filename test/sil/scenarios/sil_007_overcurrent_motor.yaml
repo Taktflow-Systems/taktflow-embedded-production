@@ -66,12 +66,14 @@ verdicts:
 
   - type: can_message
     can_id: 0x301
-    field: motor_current
+    field: Motor_Current_Phase_mA
+    expected_above: 20000
+    match: any
     description: "MotorCurrent frame (0x301) shows current spike before cutoff"
 
   - type: can_message
     can_id: 0x300
-    field: rpm
+    field: Motor_Status_MotorSpeed_RPM
     expected: 0
     description: "MotorStatus (0x300) shows RPM = 0 after cutoff"
 

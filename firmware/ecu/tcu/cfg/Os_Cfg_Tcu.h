@@ -20,7 +20,7 @@
  * ================================================================== */
 
 #define OS_TASK_TCU_1MS               ((TaskType)0u)
-#define OS_TASK_TCU_10MS              ((TaskType)1u)
+#define OS_TASK_TCU_50MS              ((TaskType)1u)
 #define OS_TASK_TCU_IDLE              ((TaskType)2u)
 #define OS_TASK_COUNT_TCU             ((uint8)3u)
 
@@ -31,14 +31,14 @@
  * ================================================================== */
 
 #define OS_TASK_PRIO_TCU_1MS              ((uint8)0u)
-#define OS_TASK_PRIO_TCU_10MS             ((uint8)1u)
+#define OS_TASK_PRIO_TCU_50MS             ((uint8)1u)
 
 /* ==================================================================
  * Schedule table IDs — one repeating table per period group
  * ================================================================== */
 
 #define OS_TABLE_TCU_1MS              ((ScheduleTableType)0u)
-#define OS_TABLE_TCU_10MS             ((ScheduleTableType)1u)
+#define OS_TABLE_TCU_50MS             ((ScheduleTableType)1u)
 #define OS_SCHED_TABLE_COUNT_TCU  ((uint8)2u)
 
 /* ==================================================================
@@ -58,7 +58,7 @@
  * ================================================================== */
 
 void Os_Task_Tcu_1ms(void);
-void Os_Task_Tcu_10ms(void);
+void Os_Task_Tcu_50ms(void);
 void Os_Task_Tcu_Idle(void);
 
 /* Aggregate kernel configuration — pass to Os_Configure() before StartOS */

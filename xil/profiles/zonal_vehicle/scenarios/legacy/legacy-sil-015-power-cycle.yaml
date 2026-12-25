@@ -1,0 +1,81 @@
+schema: xil.scenario/1
+name: legacy-sil-015-power-cycle
+seed: 1
+duration_ms: 33750
+steps:
+- at_ms: 6000
+  do: driver.pedal
+  with:
+    pct: 95
+- at_ms: 6500
+  do: plant.overcurrent
+  with:
+    current_ma: 28000
+- at_ms: 16500
+  do: driver.pedal
+  with:
+    pct: 50
+- at_ms: 18750
+  do: node.restart
+  with:
+    node: cvc
+- at_ms: 18750
+  do: node.restart
+  with:
+    node: fzc
+- at_ms: 18750
+  do: node.restart
+  with:
+    node: rzc
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: state_reached
+  state: RUN
+  after_ms: 10500
+  within_ms: 15000
+- check: frame_seen
+  message: CVC_Heartbeat
+  after_ms: 18750
+  within_ms: 5000
+- check: frame_seen
+  message: FZC_Heartbeat
+  after_ms: 18750
+  within_ms: 5000
+- check: frame_seen
+  message: RZC_Heartbeat
+  after_ms: 18750
+  within_ms: 5000
+- check: state_reached
+  state: INIT
+  within_ms: 2000
+  after_ms: 18750
+- check: state_reached
+  state: RUN
+  within_ms: 15000
+  after_ms: 18750
+- check: frame_seen
+  message: CVC_Heartbeat
+  after_ms: 25750
+  within_ms: 1000
+- check: frame_seen
+  message: FZC_Heartbeat
+  after_ms: 25750
+  within_ms: 1000
+- check: frame_seen
+  message: RZC_Heartbeat
+  after_ms: 25750
+  within_ms: 1000
+verifies:
+- SWR-BSW-001
+- SWR-CVC-006
+notes: 'Imported from test/sil/scenarios/sil_015_power_cycle.yaml, old id SIL-015.
+
+  Lost: check 6 (all_heartbeats_active): periodic sending; only the standing cycle
+  time rule judges it.
+
+  Lost: DTCs still readable after the power cycle (in the description, never checked).
+
+  Note: the single neutral steer and brake frames of normal_drive are not sent (the
+  CVC overwrites them).'

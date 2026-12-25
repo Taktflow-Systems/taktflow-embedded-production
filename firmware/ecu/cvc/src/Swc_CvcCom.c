@@ -86,8 +86,12 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
          * VSM already transitioned to DEGRADED in the same 10ms cycle). */
         uint8 mode = Swc_VehicleState_GetState();
         (void)Com_SendSignal(CVC_COM_SIG_CVC_HEARTBEAT_ECU_ID, &ecu_id);
+        (void)Rte_Write(CVC_SIG_CVC_HEARTBEAT_ECU_ID, (uint32)ecu_id);
         (void)Com_SendSignal(CVC_COM_SIG_CVC_HEARTBEAT_OPERATING_MODE, &mode);
+        (void)Rte_Write(CVC_SIG_CVC_HEARTBEAT_OPERATING_MODE, (uint32)mode);
     }
+
+    /* Com reloads every TX signal from its RTE slot: a value passed only to Com_SendSignal is lost. */
 
     /* ---- TX: 0x100 Vehicle State (E2E protected, cyclic) ---- */
     {
@@ -139,6 +143,24 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
             (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_MODE, &vs_mode);
             (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_FAULT_MASK, &faultMask);
             (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT, &tl8);
+            (void)Rte_Write(CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT, (uint32)tl8);
+
+            /* SWR-CVC-009 entry actions: speed limit per state; nothing may move elsewhere */
+            {
+                uint8 speed_limit = 0u;
+
+                if (vs_mode == CVC_STATE_RUN) {
+                    speed_limit = 100u;
+                } else if (vs_mode == CVC_STATE_DEGRADED) {
+                    speed_limit = 50u;
+                } else if (vs_mode == CVC_STATE_LIMP) {
+                    speed_limit = 20u;
+                } else {
+                    speed_limit = 0u;
+                }
+                (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_SPEED_LIMIT, &speed_limit);
+                (void)Rte_Write(CVC_SIG_VEHICLE_STATE_SPEED_LIMIT, (uint32)speed_limit);
+            }
         }
     }
 
@@ -163,7 +185,9 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
             CVCCOM_DIAG("TX brake=%u vs=%u", (unsigned)tx_brake, (unsigned)vs);
         }
         (void)Com_SendSignal(CVC_COM_SIG_STEER_COMMAND_STEER_ANGLE_CMD, &tx_steer);
+        (void)Rte_Write(CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD, (uint32)tx_steer);
         (void)Com_SendSignal(CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD, &tx_brake);
+        (void)Rte_Write(CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD, (uint32)tx_brake);
     }
 
     /* Bridge E-Stop broadcast — always update signals (PERIODIC PDU).
@@ -176,6 +200,7 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
         estop_active = (estop_val != 0u) ? 1u : 0u;
         (void)Com_SendSignal(CVC_COM_SIG_ESTOP_BROADCAST_ACTIVE, &estop_active);
         (void)Com_SendSignal(CVC_COM_SIG_ESTOP_BROADCAST_SOURCE, &estop_source);
+        (void)Rte_Write(CVC_SIG_ESTOP_BROADCAST_SOURCE, (uint32)estop_source);
     }
 
     /* Bridge Body_Control_Cmd (0x350, PERIODIC 100ms, QM)
@@ -271,7 +296,7 @@ void Swc_CvcCom_BridgeRxToRte(void)
     (void)Com_ReceiveSignal(CVC_COM_SIG_SC_STATUS_RELAY_ENERGIZED, &sc_relay_byte3);
     /* Com extracts the 1-bit RelayState signal as 0 or 1.
      * 1=energized (OK), 0=de-energized (killed).
-     * On PDU timeout Com zeros shadow → 0 → kill. */
+     * SC_Status has no RX deadline (review F12): a silent SC keeps the last value. */
     {
         (void)Rte_Write(CVC_SIG_SC_RELAY_KILL, (uint32)sc_relay_byte3);
     }

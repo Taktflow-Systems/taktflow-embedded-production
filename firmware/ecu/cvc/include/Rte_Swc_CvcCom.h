@@ -1872,6 +1872,16 @@ static inline Rte_StatusType Rte_Write_FZC_Virtual_Sensors_BrakePos_ADC(uint16_t
 }
 
 /**
+ * @brief  Write FZC_Virtual_Sensors_LidarDistance_cm (uint16_t)
+ * @param  value  Signal value to transmit
+ * @return Rte_StatusType (RTE_E_OK on success)
+ */
+static inline Rte_StatusType Rte_Write_FZC_Virtual_Sensors_LidarDistance_cm(uint16_t value)
+{
+    return Rte_Write(CVC_SIG_FZC_VIRTUAL_SENSORS_LIDAR_DISTANCE_CM, (uint32_t)value);
+}
+
+/**
  * @brief  Write FZC_Virtual_Sensors_SteerAngle_Raw (uint16_t)
  * @param  value  Signal value to transmit
  * @return Rte_StatusType (RTE_E_OK on success)

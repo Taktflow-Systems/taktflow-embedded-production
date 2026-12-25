@@ -77,6 +77,8 @@ static uint8  mock_bind_call_count;
 
 /* Track filter setup */
 static uint8  mock_filter_count;
+static uint32 mock_filter_len;
+static uint32 mock_filter_words[6];  /* three (identifier, mask) pairs */
 
 sint32 mock_posix_socket(sint32 domain, sint32 type, sint32 protocol)
 {
@@ -105,9 +107,15 @@ sint32 mock_posix_setsockopt(sint32 fd, sint32 level, sint32 optname,
     (void)fd;
     (void)level;
     (void)optname;
-    (void)optval;
-    (void)optlen;
     mock_filter_count++;
+    mock_filter_len = optlen;
+    if (optlen == sizeof(mock_filter_words)) {
+        const uint32* words = (const uint32*)optval;
+        uint8 i;
+        for (i = 0u; i < 6u; i++) {
+            mock_filter_words[i] = words[i];
+        }
+    }
     return mock_setsockopt_return;
 }
 
@@ -291,6 +299,22 @@ void test_BcmCan_init_sets_can_filters(void)
     TEST_ASSERT_TRUE(mock_filter_count >= 1u);
 }
 
+/** @verifies SWR-BCM-001 -- each accepted identifier has its own filter with a full mask */
+void test_BcmCan_filters_are_identifier_and_mask_pairs(void)
+{
+    const uint32 ids[3] = { 0x100u, 0x350u, 0x001u };
+    uint8 i;
+
+    TEST_ASSERT_EQUAL(E_OK, BCM_CAN_Init());
+
+    TEST_ASSERT_EQUAL_UINT32(24u, mock_filter_len);
+    for (i = 0u; i < 3u; i++) {
+        TEST_ASSERT_EQUAL_HEX32(ids[i], mock_filter_words[2u * i]);
+        /* standard data frames only: extended and remote flags must be clear */
+        TEST_ASSERT_EQUAL_HEX32(0xC00007FFu, mock_filter_words[(2u * i) + 1u]);
+    }
+}
+
 /* ====================================================================
  * SWR-BCM-002: Vehicle state CAN reception — E2E + timeout
  * ==================================================================== */
@@ -443,6 +467,7 @@ int main(void)
     RUN_TEST(test_BcmCan_init_retry_on_failure);
     RUN_TEST(test_BcmCan_init_binds_vcan0);
     RUN_TEST(test_BcmCan_init_sets_can_filters);
+    RUN_TEST(test_BcmCan_filters_are_identifier_and_mask_pairs);
 
     /* SWR-BCM-002: Vehicle state reception */
     RUN_TEST(test_BcmCan_receive_state_valid_e2e);

@@ -172,3 +172,32 @@ class TestPduRCfgAllEcus:
             content = files["PduR_Cfg.c"]
             entries = re.findall(r"\{[^}]+PDUR_DEST_", content)
             assert len(entries) > 0, f"{ecu_name} has no PduR routing entries"
+
+
+# ===================================================================
+# PduR_Cfg.c — UDS functional addressing
+# ===================================================================
+
+class TestPduRCfgFunctionalAddressing:
+    """SWR-TCU-012: the TCU processes requests on 0x7DF locally, so they go to CanTp."""
+
+    @staticmethod
+    def _destination(content, pdu):
+        match = re.search(r"\{\s*\w+_COM_RX_%s,\s+(PDUR_DEST_\w+)" % pdu, content)
+        assert match, "no route for %s" % pdu
+        return match.group(1)
+
+    def test_tcu_functional_request_goes_to_cantp(self, pdur_files):
+        content = pdur_files["tcu"]["PduR_Cfg.c"]
+        assert self._destination(content, "UDS_FUNC_REQUEST") == "PDUR_DEST_CANTP"
+        assert self._destination(content, "UDS_PHYS_REQ_TCU") == "PDUR_DEST_CANTP"
+
+    def test_the_zone_ecus_process_the_functional_address(self, pdur_files):
+        for ecu_name in ("cvc", "fzc", "rzc"):  # SWR-CVC-033, SWR-FZC-030
+            assert self._destination(pdur_files[ecu_name]["PduR_Cfg.c"], "UDS_FUNC_REQUEST") == "PDUR_DEST_CANTP"
+
+    def test_ecus_without_the_key_keep_their_route(self, pdur_files):
+        for ecu_name in ("bcm", "icu"):
+            content = pdur_files[ecu_name]["PduR_Cfg.c"]
+            if "UDS_FUNC_REQUEST" in content:
+                assert self._destination(content, "UDS_FUNC_REQUEST") == "PDUR_DEST_COM"

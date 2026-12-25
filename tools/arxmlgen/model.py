@@ -28,6 +28,7 @@ class Signal:
     max_value: float = 0.0
     e2e_protected: bool = False
     e2e_data_id: int | None = None
+    e2e_safe_value: int = 0  # taken by a receiver when the PDU fails E2E (sidecar com_e2e_safe_values)
 
 
 @dataclass
@@ -55,6 +56,13 @@ class Pdu:
     comm_status_rte_signal_id: int = -1  # -1 = COM_RTE_SIGNAL_NONE (no comm status)
     satisfies: str = ""    # Requirement traceability (e.g., "TSR-022 FSR-001")
     asil: str = "QM"       # ASIL classification
+
+    @property
+    def tx_handle(self) -> int:
+        """CanIf Hth: 2 queued (every frame, in order), 1 safety, 0 normal (newest data wins)."""
+        if not self.e2e_protected and (self.tx_mode == "DIRECT" or self.cycle_ms == 0):
+            return 2
+        return 1 if self.e2e_protected or self.asil != "QM" else 0
 
 
 @dataclass
@@ -139,6 +147,7 @@ class Ecu:
     # From sidecar (optional)
     uds_rx_pdu_name: str = ""
     uds_tx_pdu_name: str = ""
+    uds_func_pdu_name: str = ""  # set only where the ECU serves functional requests through CanTp
     dtc_events: dict[str, int] = field(default_factory=dict)
     rte_period_ms: int = 10  # Com_MainFunction_Tx call period (from *_RTE_PERIOD_MS)
     com_rx_period_ms: int = 10  # Com_MainFunction_Rx call period (from sidecar runnables)

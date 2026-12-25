@@ -26,6 +26,7 @@
 
 static const IoHwAb_ConfigType* iohwab_config = NULL_PTR;
 static boolean                  iohwab_initialized = FALSE;
+static uint16                   iohwab_current_zero = IOHWAB_CURRENT_ZERO_COUNTS;
 
 static boolean iohwab_hil_active[IOHWAB_HIL_CH_COUNT];
 static uint32  iohwab_hil_value[IOHWAB_HIL_CH_COUNT];
@@ -142,6 +143,7 @@ void IoHwAb_Init(const IoHwAb_ConfigType* ConfigPtr)
         iohwab_hil_value[i]  = 0u;
     }
 
+    iohwab_current_zero = IOHWAB_CURRENT_ZERO_COUNTS;
     iohwab_config = ConfigPtr;
     iohwab_initialized = TRUE;
 }
@@ -207,6 +209,27 @@ Std_ReturnType IoHwAb_ReadSteeringAngle(uint16* Angle)
                                   Angle);
 }
 
+/* Magnitude of the current: the sensor is bidirectional, the signal is not signed */
+static uint16 iohwab_counts_to_ma(uint16 counts)
+{
+    uint32 offset;
+
+    if ((counts <= IOHWAB_CURRENT_END_COUNTS) ||
+        (counts >= (IOHWAB_ADC_MAX_RAW - IOHWAB_CURRENT_END_COUNTS))) {
+        return (uint16)IOHWAB_CURRENT_SATURATED_MA;  /* fail closed */
+    }
+
+    offset = (counts > iohwab_current_zero) ? (uint32)(counts - iohwab_current_zero)
+                                            : (uint32)(iohwab_current_zero - counts);
+    return (uint16)((offset * ((IOHWAB_VREF_MV * IOHWAB_CURRENT_UA_PER_MV) / 1000u)) /
+                    (IOHWAB_ADC_MAX_RAW + 1u));
+}
+
+void IoHwAb_SetMotorCurrentZero(uint16 Counts)
+{
+    iohwab_current_zero = Counts;
+}
+
 Std_ReturnType IoHwAb_ReadMotorCurrent(uint16* Current_mA)
 {
     uint16 raw_adc;
@@ -232,8 +255,24 @@ Std_ReturnType IoHwAb_ReadMotorCurrent(uint16* Current_mA)
         return E_NOT_OK;
     }
 
-    *Current_mA = (uint16)(((uint32)raw_adc * IOHWAB_VREF_MV) / IOHWAB_ADC_MAX_RAW);
+    *Current_mA = iohwab_counts_to_ma(raw_adc);
     return E_OK;
+}
+
+Std_ReturnType IoHwAb_ReadMotorCurrentRaw(uint16* Counts)
+{
+    if ((iohwab_initialized == FALSE) || (iohwab_config == NULL_PTR)) {
+        Det_ReportError(DET_MODULE_IOHWAB, 0u, IOHWAB_API_READ_SENSOR, DET_E_UNINIT);
+        return E_NOT_OK;
+    }
+
+    if (Counts == NULL_PTR) {
+        Det_ReportError(DET_MODULE_IOHWAB, 0u, IOHWAB_API_READ_SENSOR, DET_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+
+    /* The HIL injects milliamps, not counts: calibration reads the real channel */
+    return iohwab_read_adc(iohwab_config->MotorCurrentAdcGroup, Counts);
 }
 
 Std_ReturnType IoHwAb_ReadMotorTemp(uint16* Temp_dC)

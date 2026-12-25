@@ -83,6 +83,13 @@ static uint16 com_rx_timeout_cnt[COM_MAX_PDUS];
 /* RX signal quality per PDU */
 static Com_SignalQualityType com_rx_pdu_quality[COM_MAX_PDUS];
 
+/* TSR-024: failed receptions in a row before the safe default replaces the last valid value */
+#define COM_E2E_FAIL_LIMIT  3u
+static uint8   com_e2e_fail_run[COM_MAX_PDUS];
+static boolean com_e2e_rx_synced[COM_MAX_PDUS];
+/* A PDU that arrived once is deadline-monitored also inside the start-up delay */
+static boolean com_rx_seen[COM_MAX_PDUS];
+
 /* Debug: E2E RX failure count per PDU */
 volatile uint32 g_dbg_com_e2e_rx_fail[COM_MAX_PDUS];
 
@@ -135,7 +142,74 @@ static void com_pack_signal_to_pdu(const Com_SignalConfigType* sig, uint32 value
     }
 }
 
+static void com_clear_signal(const Com_SignalConfigType* sig)
+{
+    if (sig->ShadowBuffer == NULL_PTR) {
+        return;
+    }
+    switch (sig->Type) {
+    case COM_UINT8:
+    case COM_BOOL:
+        *((uint8*)sig->ShadowBuffer) = 0u;
+        break;
+    case COM_UINT16:
+        *((uint16*)sig->ShadowBuffer) = 0u;
+        break;
+    case COM_SINT16:
+        *((sint16*)sig->ShadowBuffer) = 0;
+        break;
+    default:
+        break;
+    }
+}
+
+/* Value of a signal while its PDU fails E2E: the configured safe value, else 0 */
+static uint32 com_safe_value(const Com_SignalConfigType* sig)
+{
+    uint8 i;
+    if (com_config->rxSafeValues != NULL_PTR) {
+        for (i = 0u; i < com_config->rxSafeValueCount; i++) {
+            if (com_config->rxSafeValues[i].RteSignalId == sig->RteSignalId) {
+                return com_config->rxSafeValues[i].Value;
+            }
+        }
+    }
+    return 0u;
+}
+
+static void com_apply_safe_value(const Com_SignalConfigType* sig)
+{
+    uint32 value = com_safe_value(sig);
+
+    com_clear_signal(sig);
+    if ((value == 0u) || (sig->ShadowBuffer == NULL_PTR)) {
+        return;
+    }
+    switch (sig->Type) {
+    case COM_UINT8:
+    case COM_BOOL:
+        *((uint8*)sig->ShadowBuffer) = (uint8)value;
+        break;
+    case COM_UINT16:
+        *((uint16*)sig->ShadowBuffer) = (uint16)value;
+        break;
+    case COM_SINT16:
+        *((sint16*)sig->ShadowBuffer) = (sint16)value;
+        break;
+    default:
+        break;
+    }
+}
+
 /* ---- API Implementation ---- */
+
+/* A frame of this PDU that still waits is replaced: it never left, so its alive counter is used again */
+static void com_e2e_reuse_counter(PduIdType pdu_id)
+{
+    if (PduR_CancelTransmit(pdu_id) == E_OK) {
+        com_e2e_tx_state[pdu_id].Counter = (uint8)((com_e2e_tx_state[pdu_id].Counter + 15u) & 0x0Fu);
+    }
+}
 
 void Com_Init(const Com_ConfigType* ConfigPtr)
 {
@@ -170,6 +244,9 @@ void Com_Init(const Com_ConfigType* ConfigPtr)
         com_e2e_tx_state[i].Counter = 0u;
         com_e2e_rx_state[i].Counter = 0u;
         E2E_SMInit(&com_e2e_rx_sm[i]);
+        com_e2e_fail_run[i]  = 0u;
+        com_e2e_rx_synced[i] = FALSE;
+        com_rx_seen[i]       = FALSE;
         com_rx_pdu_quality[i] = COM_SIGNAL_QUALITY_TIMED_OUT;
         g_dbg_com_e2e_rx_fail[i] = 0u;
         com_tx_confirm_cnt[i] = 0u;
@@ -381,9 +458,8 @@ void Com_RxIndication(PduIdType ComRxPduId, const PduInfoType* PduInfoPtr)
         return;
     }
 
-    /* ---- Short critical section: copy PDU + reset timeout only ---- */
+    /* ---- Short critical section: copy PDU only ---- */
     SchM_Enter_Com_COM_EXCLUSIVE_AREA_0();
-    com_rx_timeout_cnt[ComRxPduId] = 0u;
     for (i = 0u; (i < PduInfoPtr->SduLength) && (i < COM_PDU_SIZE); i++) {
         com_rx_pdu_buf[ComRxPduId][i] = PduInfoPtr->SduDataPtr[i];
     }
@@ -408,6 +484,20 @@ void Com_RxIndication(PduIdType ComRxPduId, const PduInfoType* PduInfoPtr)
                                            com_rx_pdu_buf[ComRxPduId],
                                            PduInfoPtr->SduLength);
 
+                    /* The first intact frame only synchronises the counter */
+                    if ((com_e2e_rx_synced[ComRxPduId] == FALSE) && (e2e_status != E2E_STATUS_ERROR)) {
+                        com_e2e_rx_synced[ComRxPduId] = TRUE;
+                        e2e_status = E2E_STATUS_OK;
+                    }
+
+                    if (e2e_status == E2E_STATUS_OK) {
+                        com_e2e_fail_run[ComRxPduId] = 0u;
+                    } else if (com_e2e_fail_run[ComRxPduId] < 0xFFu) {
+                        com_e2e_fail_run[ComRxPduId]++;
+                    } else {
+                        /* saturated */
+                    }
+
                     /* SM params from generated config (computed from cycle time) */
                     {
                         E2E_SMConfigType sm_cfg;
@@ -420,19 +510,21 @@ void Com_RxIndication(PduIdType ComRxPduId, const PduInfoType* PduInfoPtr)
                                                e2e_status);
                     }
 
-                    if (sm_state == E2E_SM_INVALID) {
-                        com_rx_pdu_quality[ComRxPduId] = COM_SIGNAL_QUALITY_E2E_FAIL;
+                    /* TSR-024: no frame that failed the check is unpacked or restarts the deadline */
+                    if ((e2e_status != E2E_STATUS_OK) || (sm_state == E2E_SM_INVALID)) {
                         g_dbg_com_e2e_rx_fail[ComRxPduId]++;
-                        if (com_config->rxPduConfig[rx_idx].E2eDemEventId != COM_DEM_EVENT_NONE) {
-                            Dem_ReportErrorStatus(
-                                (Dem_EventIdType)com_config->rxPduConfig[rx_idx].E2eDemEventId,
-                                DEM_EVENT_STATUS_FAILED);
+                        if (sm_state == E2E_SM_INVALID) {
+                            if (com_config->rxPduConfig[rx_idx].E2eDemEventId != COM_DEM_EVENT_NONE) {
+                                Dem_ReportErrorStatus(
+                                    (Dem_EventIdType)com_config->rxPduConfig[rx_idx].E2eDemEventId,
+                                    DEM_EVENT_STATUS_FAILED);
+                            }
                         }
                         com_e2e_prev_sm[ComRxPduId] = sm_state;
 
-                        /* Zero all RX signal shadow buffers + RTE for this PDU
-                         * so SWCs see safe defaults, not stale values */
-                        {
+                        /* Safe default for SWCs: the configured value per signal, else zero */
+                        if ((sm_state == E2E_SM_INVALID) ||
+                            (com_e2e_fail_run[ComRxPduId] >= COM_E2E_FAIL_LIMIT)) {
                             const Com_SignalConfigType* sig_table =
                                 (com_config->rxSignalConfig != NULL_PTR)
                                 ? com_config->rxSignalConfig : com_config->signalConfig;
@@ -440,18 +532,18 @@ void Com_RxIndication(PduIdType ComRxPduId, const PduInfoType* PduInfoPtr)
                                 (com_config->rxSignalConfig != NULL_PTR)
                                 ? com_config->rxSignalCount : (uint16)com_config->signalCount;
                             uint16 k;
+                            com_rx_pdu_quality[ComRxPduId] = COM_SIGNAL_QUALITY_E2E_FAIL;
                             for (k = 0u; k < sig_count; k++) {
                                 if (sig_table[k].PduId == ComRxPduId) {
-                                    if (sig_table[k].ShadowBuffer != NULL_PTR) {
-                                        *((uint8*)sig_table[k].ShadowBuffer) = 0u;
-                                    }
+                                    com_apply_safe_value(&sig_table[k]);
                                     if (sig_table[k].RteSignalId != COM_RTE_SIGNAL_NONE) {
-                                        (void)Rte_Write((Rte_SignalIdType)sig_table[k].RteSignalId, 0u);
+                                        (void)Rte_Write((Rte_SignalIdType)sig_table[k].RteSignalId,
+                                                        com_safe_value(&sig_table[k]));
                                     }
                                 }
                             }
                         }
-                        return;  /* E2E fail: discard frame */
+                        return;
                     }
 
                     /* Recovery: INVALID → VALID — clear DTC */
@@ -474,6 +566,8 @@ void Com_RxIndication(PduIdType ComRxPduId, const PduInfoType* PduInfoPtr)
     /* Short lock: unpack RX signals into shadow buffers + push to RTE.
      * Uses rxSignalConfig[] — only RX signals, no TX collision. */
     SchM_Enter_Com_COM_EXCLUSIVE_AREA_0();
+    com_rx_timeout_cnt[ComRxPduId] = 0u;
+    com_rx_seen[ComRxPduId] = TRUE;
     {
         const Com_SignalConfigType* sig_table = (com_config->rxSignalConfig != NULL_PTR)
             ? com_config->rxSignalConfig : com_config->signalConfig;
@@ -576,6 +670,7 @@ Std_ReturnType Com_TriggerIPDUSend(PduIdType PduId)
                 e2e_cfg.DataId          = com_config->txPduConfig[i].E2eDataId;
                 e2e_cfg.MaxDeltaCounter = 15u;
                 e2e_cfg.DataLength      = (uint16)com_config->txPduConfig[i].Dlc;
+                com_e2e_reuse_counter(PduId);
                 (void)E2E_Protect(&e2e_cfg, &com_e2e_tx_state[PduId],
                                   pdu_info.SduDataPtr, pdu_info.SduLength);
             }
@@ -713,6 +808,7 @@ void Com_MainFunction_Tx(void)
                 e2e_cfg.DataId          = com_config->txPduConfig[i].E2eDataId;
                 e2e_cfg.MaxDeltaCounter = 15u;
                 e2e_cfg.DataLength      = (uint16)com_config->txPduConfig[i].Dlc;
+                com_e2e_reuse_counter(pdu_id);
                 (void)E2E_Protect(&e2e_cfg, &com_e2e_tx_state[pdu_id],
                                   pdu_info.SduDataPtr, pdu_info.SduLength);
             }
@@ -762,12 +858,6 @@ void Com_MainFunction_Rx(void)
         return;
     }
 
-    /* Startup delay: suppress RX timeout monitoring until ECUs have booted.
-     * The counter is incremented in Com_MainFunction_Tx (runs before Rx). */
-    if (com_startup_delay_cnt < com_startup_delay_cycles) {
-        return;
-    }
-
     /* RX deadline monitoring: for each configured RX PDU with a non-zero
      * timeout, increment the cycle counter. If the counter exceeds the
      * configured timeout, replace shadow buffer signals with initial
@@ -780,6 +870,11 @@ void Com_MainFunction_Rx(void)
             continue;
         }
 
+        /* Start-up delay only for PDUs never received: peers may still be booting */
+        if ((com_startup_delay_cnt < com_startup_delay_cycles) && (com_rx_seen[pdu_id] == FALSE)) {
+            continue;
+        }
+
         SchM_Enter_Com_COM_EXCLUSIVE_AREA_0();
 
         if (com_rx_timeout_cnt[pdu_id] < 0xFFFFu) {
@@ -787,24 +882,18 @@ void Com_MainFunction_Rx(void)
         }
 
         if ((com_rx_timeout_cnt[pdu_id] * com_main_period_ms) >= timeout) {
-            /* Timeout: zero-fill shadow buffers for all signals on this PDU */
-            for (j = 0u; j < com_config->signalCount; j++) {
-                const Com_SignalConfigType* sig = &com_config->signalConfig[j];
-
-                if (sig->PduId == pdu_id) {
-                    switch (sig->Type) {
-                    case COM_UINT8:
-                    case COM_BOOL:
-                        *((uint8*)sig->ShadowBuffer) = 0u;
-                        break;
-                    case COM_UINT16:
-                        *((uint16*)sig->ShadowBuffer) = 0u;
-                        break;
-                    case COM_SINT16:
-                        *((sint16*)sig->ShadowBuffer) = 0;
-                        break;
-                    default:
-                        break;
+            /* Timeout: zero-fill the RX shadow buffers of this PDU (TX PDU ids overlap) */
+            const Com_SignalConfigType* sig_table = (com_config->rxSignalConfig != NULL_PTR)
+                ? com_config->rxSignalConfig : com_config->signalConfig;
+            uint16 sig_count = (com_config->rxSignalConfig != NULL_PTR)
+                ? com_config->rxSignalCount : (uint16)com_config->signalCount;
+            uint16 k;
+            for (k = 0u; k < sig_count; k++) {
+                if (sig_table[k].PduId == pdu_id) {
+                    if (com_rx_pdu_quality[pdu_id] == COM_SIGNAL_QUALITY_E2E_FAIL) {
+                        com_apply_safe_value(&sig_table[k]);
+                    } else {
+                        com_clear_signal(&sig_table[k]);
                     }
                 }
             }
@@ -814,7 +903,9 @@ void Com_MainFunction_Rx(void)
                 com_rx_pdu_buf[pdu_id][j] = 0u;
             }
 
-            com_rx_pdu_quality[pdu_id] = COM_SIGNAL_QUALITY_TIMED_OUT;
+            if (com_rx_pdu_quality[pdu_id] != COM_SIGNAL_QUALITY_E2E_FAIL) {
+                com_rx_pdu_quality[pdu_id] = COM_SIGNAL_QUALITY_TIMED_OUT;
+            }
 
             /* Write COMM_TIMEOUT to RTE if configured */
             if (com_config->rxPduConfig[i].CommStatusRteSignalId != COM_RTE_SIGNAL_NONE) {

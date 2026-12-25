@@ -18,14 +18,14 @@
 
 static const CanIf_TxPduConfigType rzc_tx_pdu_config[] = {
     /* canId,       upperPduId,                                      dlc, hth */
-    { 0x012u,  RZC_COM_TX_RZC_HEARTBEAT,  4u, 0u },
-    { 0x300u,  RZC_COM_TX_MOTOR_STATUS,  8u, 0u },
-    { 0x301u,  RZC_COM_TX_MOTOR_CURRENT,  8u, 0u },
-    { 0x302u,  RZC_COM_TX_MOTOR_TEMPERATURE,  8u, 0u },
-    { 0x303u,  RZC_COM_TX_BATTERY_STATUS,  6u, 0u },
-    { 0x500u,  RZC_COM_TX_DTC_BROADCAST,  8u, 0u },
-    { 0x555u,  RZC_COM_TX_XCP_RESP_RZC,  8u, 0u },
-    { 0x7EAu,  RZC_COM_TX_UDS_RESP_RZC,  8u, 0u },
+    { 0x012u,  RZC_COM_TX_RZC_HEARTBEAT,  4u, 1u },
+    { 0x300u,  RZC_COM_TX_MOTOR_STATUS,  8u, 1u },
+    { 0x301u,  RZC_COM_TX_MOTOR_CURRENT,  8u, 1u },
+    { 0x302u,  RZC_COM_TX_MOTOR_TEMPERATURE,  8u, 1u },
+    { 0x303u,  RZC_COM_TX_BATTERY_STATUS,  6u, 1u },
+    { 0x500u,  RZC_COM_TX_DTC_BROADCAST,  8u, 2u },
+    { 0x555u,  RZC_COM_TX_XCP_RESP_RZC,  8u, 2u },
+    { 0x7EAu,  RZC_COM_TX_UDS_RESP_RZC,  8u, 2u },
 };
 
 #define RZC_CANIF_TX_PDU_COUNT  (sizeof(rzc_tx_pdu_config) / sizeof(rzc_tx_pdu_config[0]))

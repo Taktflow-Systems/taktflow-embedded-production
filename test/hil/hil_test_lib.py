@@ -279,10 +279,12 @@ def precondition_all_ecus_healthy(bus, timeout=15.0):
             "C:/Program Files (x86)/STMicroelectronics/STM32Cube"
             "/STM32CubeProgrammer/bin/STM32_Programmer_CLI.exe"
         )
-        rzc_sn = "001A00363235510B37333439"
+        rzc_sn = os.environ.get("RZC_SN", "")
         reset_cmd = f'"{stcli}" -c port=SWD sn={rzc_sn} -rst'
         host = CVC_RESET_HOST  # same PC hosts all ST-LINK probes
         try:
+            if not rzc_sn:
+                raise RuntimeError("set RZC_SN to the serial number of the RZC debug probe")
             if host:
                 full_cmd = f"ssh {host} '{reset_cmd}'"
             else:
@@ -377,14 +379,14 @@ def check_heartbeat_period(bus, can_id, expected_ms, duration=3.0):
 # ---------------------------------------------------------------------------
 
 # CVC reset via SSH to Windows PC (CubeProgrammer --start triggers MCU reset)
-# When running on Pi, set CVC_RESET_HOST=andao@192.168.0.105 to SSH to Windows PC.
+# When running on Pi, set CVC_RESET_HOST=<user>@<pc-address> to SSH to Windows PC.
 # When running on Windows PC, leave CVC_RESET_HOST empty for local execution.
 CVC_RESET_HOST = os.environ.get("CVC_RESET_HOST", "")
 CVC_RESET_CMD = os.environ.get("CVC_RESET_CMD", "")
 
 # Auto-detect: if running on Linux (Pi) and no host set, default to Windows PC
 if not CVC_RESET_HOST and sys.platform == "linux":
-    CVC_RESET_HOST = os.environ.get("PC_HOST", "andao@192.168.0.105")
+    CVC_RESET_HOST = os.environ.get("PC_HOST", "")
 
 
 def reset_cvc_hardware():
@@ -399,7 +401,10 @@ def reset_cvc_hardware():
         stcli = os.environ.get("STCLI",
             "C:/Program Files (x86)/STMicroelectronics/STM32Cube/"
             "STM32CubeProgrammer/bin/STM32_Programmer_CLI.exe")
-        sn = os.environ.get("CVC_SN", "0027003C3235510B37333439")
+        sn = os.environ.get("CVC_SN", "")
+        if not sn:
+            print("  [WARN] No CVC reset: set CVC_SN to the serial number of the CVC debug probe")
+            return
         cmd = f'"{stcli}" -c port=SWD sn={sn} mode=UR --start'
 
     host = CVC_RESET_HOST

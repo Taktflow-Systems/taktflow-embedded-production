@@ -820,6 +820,9 @@
                   <FIBEX-ELEMENT-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/FZC_Virtual_Sensors_BrakeCurrent_mA</FIBEX-ELEMENT-REF>
                 </FIBEX-ELEMENT-REF-CONDITIONAL>
                 <FIBEX-ELEMENT-REF-CONDITIONAL>
+                  <FIBEX-ELEMENT-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/FZC_Virtual_Sensors_LidarDistance_cm</FIBEX-ELEMENT-REF>
+                </FIBEX-ELEMENT-REF-CONDITIONAL>
+                <FIBEX-ELEMENT-REF-CONDITIONAL>
                   <FIBEX-ELEMENT-REF DEST="CAN-FRAME">/Taktflow/Communication/Frames/FZC_Virtual_Sensors_Frame</FIBEX-ELEMENT-REF>
                 </FIBEX-ELEMENT-REF-CONDITIONAL>
                 <FIBEX-ELEMENT-REF-CONDITIONAL>
@@ -2267,6 +2270,10 @@
                           <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/FZC_Virtual_Sensors_BrakeCurrent_mA</I-SIGNAL-REF>
                         </I-SIGNAL-TRIGGERING>
                         <I-SIGNAL-TRIGGERING>
+                          <SHORT-NAME>ST_FZC_Virtual_Sensors_LidarDistance_cm</SHORT-NAME>
+                          <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/FZC_Virtual_Sensors_LidarDistance_cm</I-SIGNAL-REF>
+                        </I-SIGNAL-TRIGGERING>
+                        <I-SIGNAL-TRIGGERING>
                           <SHORT-NAME>ST_RZC_Virtual_Sensors_MotorCurrent_mA</SHORT-NAME>
                           <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/RZC_Virtual_Sensors_MotorCurrent_mA</I-SIGNAL-REF>
                         </I-SIGNAL-TRIGGERING>
@@ -2994,6 +3001,9 @@
                             </I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
                             <I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
                               <I-SIGNAL-TRIGGERING-REF DEST="I-SIGNAL-TRIGGERING">/Taktflow/Communication/CAN_500k/CAN_Physical/ST_FZC_Virtual_Sensors_BrakeCurrent_mA</I-SIGNAL-TRIGGERING-REF>
+                            </I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
+                            <I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
+                              <I-SIGNAL-TRIGGERING-REF DEST="I-SIGNAL-TRIGGERING">/Taktflow/Communication/CAN_500k/CAN_Physical/ST_FZC_Virtual_Sensors_LidarDistance_cm</I-SIGNAL-TRIGGERING-REF>
                             </I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
                           </I-SIGNAL-TRIGGERINGS>
                         </PDU-TRIGGERING>
@@ -4316,7 +4326,7 @@
                         <TRANSMISSION-MODE-TRUE-TIMING>
                           <CYCLIC-TIMING>
                             <TIME-PERIOD>
-                              <VALUE>0.1</VALUE>
+                              <VALUE>0.01</VALUE>
                             </TIME-PERIOD>
                           </CYCLIC-TIMING>
                         </TRANSMISSION-MODE-TRUE-TIMING>
@@ -4777,6 +4787,13 @@
                       <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/FZC_Virtual_Sensors_BrakeCurrent_mA</I-SIGNAL-REF>
                       <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
                       <START-POSITION>32</START-POSITION>
+                      <TRANSFER-PROPERTY>PENDING</TRANSFER-PROPERTY>
+                    </I-SIGNAL-TO-I-PDU-MAPPING>
+                    <I-SIGNAL-TO-I-PDU-MAPPING>
+                      <SHORT-NAME>FZC_Virtual_Sensors_LidarDistance_cm</SHORT-NAME>
+                      <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/FZC_Virtual_Sensors_LidarDistance_cm</I-SIGNAL-REF>
+                      <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
+                      <START-POSITION>48</START-POSITION>
                       <TRANSFER-PROPERTY>PENDING</TRANSFER-PROPERTY>
                     </I-SIGNAL-TO-I-PDU-MAPPING>
                   </I-SIGNAL-TO-PDU-MAPPINGS>
@@ -6021,6 +6038,12 @@
                   <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/Taktflow/Communication/SystemSignals/SS_FZC_Virtual_Sensors_BrakeCurrent_mA</SYSTEM-SIGNAL-REF>
                 </I-SIGNAL>
                 <I-SIGNAL>
+                  <SHORT-NAME>FZC_Virtual_Sensors_LidarDistance_cm</SHORT-NAME>
+                  <DATA-TYPE-POLICY>OVERRIDE</DATA-TYPE-POLICY>
+                  <LENGTH>16</LENGTH>
+                  <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/Taktflow/Communication/SystemSignals/SS_FZC_Virtual_Sensors_LidarDistance_cm</SYSTEM-SIGNAL-REF>
+                </I-SIGNAL>
+                <I-SIGNAL>
                   <SHORT-NAME>RZC_Virtual_Sensors_MotorCurrent_mA</SHORT-NAME>
                   <DATA-TYPE-POLICY>OVERRIDE</DATA-TYPE-POLICY>
                   <LENGTH>16</LENGTH>
@@ -6633,6 +6656,9 @@
                 </SYSTEM-SIGNAL>
                 <SYSTEM-SIGNAL>
                   <SHORT-NAME>SS_FZC_Virtual_Sensors_BrakeCurrent_mA</SHORT-NAME>
+                </SYSTEM-SIGNAL>
+                <SYSTEM-SIGNAL>
+                  <SHORT-NAME>SS_FZC_Virtual_Sensors_LidarDistance_cm</SHORT-NAME>
                 </SYSTEM-SIGNAL>
                 <SYSTEM-SIGNAL>
                   <SHORT-NAME>SS_RZC_Virtual_Sensors_MotorCurrent_mA</SHORT-NAME>
@@ -7911,28 +7937,35 @@
                     <LOWER-LIMIT>0</LOWER-LIMIT>
                     <UPPER-LIMIT>0</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>PWM_mismatch</VT>
+                      <VT>none</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>1</LOWER-LIMIT>
                     <UPPER-LIMIT>1</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>servo_stuck</VT>
+                      <VT>PWM_mismatch</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>2</LOWER-LIMIT>
                     <UPPER-LIMIT>2</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>overcurrent</VT>
+                      <VT>command_timeout</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>3</LOWER-LIMIT>
                     <UPPER-LIMIT>3</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>timeout</VT>
+                      <VT>latched</VT>
+                    </COMPU-CONST>
+                  </COMPU-SCALE>
+                  <COMPU-SCALE>
+                    <LOWER-LIMIT>4</LOWER-LIMIT>
+                    <UPPER-LIMIT>4</UPPER-LIMIT>
+                    <COMPU-CONST>
+                      <VT>oscillation</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                 </COMPU-SCALES>
@@ -7969,19 +8002,26 @@
                     <LOWER-LIMIT>0</LOWER-LIMIT>
                     <UPPER-LIMIT>0</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>motor_cutoff</VT>
+                      <VT>none</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>1</LOWER-LIMIT>
                     <UPPER-LIMIT>1</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>speed_reduce</VT>
+                      <VT>motor_cutoff</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>2</LOWER-LIMIT>
                     <UPPER-LIMIT>2</UPPER-LIMIT>
+                    <COMPU-CONST>
+                      <VT>speed_reduce</VT>
+                    </COMPU-CONST>
+                  </COMPU-SCALE>
+                  <COMPU-SCALE>
+                    <LOWER-LIMIT>3</LOWER-LIMIT>
+                    <UPPER-LIMIT>3</UPPER-LIMIT>
                     <COMPU-CONST>
                       <VT>e_stop_fwd</VT>
                     </COMPU-CONST>
@@ -8034,28 +8074,64 @@
                     <LOWER-LIMIT>0</LOWER-LIMIT>
                     <UPPER-LIMIT>0</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>emergency</VT>
+                      <VT>clear</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>1</LOWER-LIMIT>
                     <UPPER-LIMIT>1</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>braking</VT>
+                      <VT>warning</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>2</LOWER-LIMIT>
                     <UPPER-LIMIT>2</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>warning</VT>
+                      <VT>braking</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>3</LOWER-LIMIT>
                     <UPPER-LIMIT>3</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>clear</VT>
+                      <VT>emergency</VT>
+                    </COMPU-CONST>
+                  </COMPU-SCALE>
+                  <COMPU-SCALE>
+                    <LOWER-LIMIT>4</LOWER-LIMIT>
+                    <UPPER-LIMIT>4</UPPER-LIMIT>
+                    <COMPU-CONST>
+                      <VT>sensor_fault</VT>
+                    </COMPU-CONST>
+                  </COMPU-SCALE>
+                </COMPU-SCALES>
+              </COMPU-INTERNAL-TO-PHYS>
+            </COMPU-METHOD>
+            <COMPU-METHOD>
+              <SHORT-NAME>CM_Lidar_Distance_SensorStatus</SHORT-NAME>
+              <CATEGORY>TEXTTABLE</CATEGORY>
+              <COMPU-INTERNAL-TO-PHYS>
+                <COMPU-SCALES>
+                  <COMPU-SCALE>
+                    <LOWER-LIMIT>0</LOWER-LIMIT>
+                    <UPPER-LIMIT>0</UPPER-LIMIT>
+                    <COMPU-CONST>
+                      <VT>ok</VT>
+                    </COMPU-CONST>
+                  </COMPU-SCALE>
+                  <COMPU-SCALE>
+                    <LOWER-LIMIT>1</LOWER-LIMIT>
+                    <UPPER-LIMIT>1</UPPER-LIMIT>
+                    <COMPU-CONST>
+                      <VT>fault</VT>
+                    </COMPU-CONST>
+                  </COMPU-SCALE>
+                  <COMPU-SCALE>
+                    <LOWER-LIMIT>2</LOWER-LIMIT>
+                    <UPPER-LIMIT>2</UPPER-LIMIT>
+                    <COMPU-CONST>
+                      <VT>degrade_request</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                 </COMPU-SCALES>
@@ -9823,6 +9899,15 @@
               </DATA-ELEMENTS>
             </SENDER-RECEIVER-INTERFACE>
             <SENDER-RECEIVER-INTERFACE>
+              <SHORT-NAME>SRI_FZC_Virtual_Sensors_LidarDistance_cm</SHORT-NAME>
+              <DATA-ELEMENTS>
+                <VARIABLE-DATA-PROTOTYPE>
+                  <SHORT-NAME>FZC_Virtual_Sensors_LidarDistance_cm</SHORT-NAME>
+                  <TYPE-TREF DEST="IMPLEMENTATION-DATA-TYPE">/AUTOSAR/Platform/ImplementationDataTypes/uint16_T</TYPE-TREF>
+                </VARIABLE-DATA-PROTOTYPE>
+              </DATA-ELEMENTS>
+            </SENDER-RECEIVER-INTERFACE>
+            <SENDER-RECEIVER-INTERFACE>
               <SHORT-NAME>SRI_RZC_Virtual_Sensors_MotorCurrent_mA</SHORT-NAME>
               <DATA-ELEMENTS>
                 <VARIABLE-DATA-PROTOTYPE>
@@ -10518,7 +10603,7 @@
                         <SD GID="ASIL">C</SD>
                         <SD GID="SATISFIES">SG-006</SD>
                         <SD GID="CAN_ID">0x301</SD>
-                        <SD GID="CYCLE_MS">100</SD>
+                        <SD GID="CYCLE_MS">10</SD>
                         <SD GID="I-PDU-PATH">/Taktflow/Communication/IPdus/Motor_Current</SD>
                       </SDG>
                     </SDGS>
@@ -11049,6 +11134,10 @@
                     <P-PORT-PROTOTYPE>
                       <SHORT-NAME>PP_FZC_Virtual_Sensors_BrakePos_ADC</SHORT-NAME>
                       <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_FZC_Virtual_Sensors_BrakePos_ADC</PROVIDED-INTERFACE-TREF>
+                    </P-PORT-PROTOTYPE>
+                    <P-PORT-PROTOTYPE>
+                      <SHORT-NAME>PP_FZC_Virtual_Sensors_LidarDistance_cm</SHORT-NAME>
+                      <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_FZC_Virtual_Sensors_LidarDistance_cm</PROVIDED-INTERFACE-TREF>
                     </P-PORT-PROTOTYPE>
                     <P-PORT-PROTOTYPE>
                       <SHORT-NAME>PP_FZC_Virtual_Sensors_SteerAngle_Raw</SHORT-NAME>
@@ -11694,6 +11783,10 @@
                     <P-PORT-PROTOTYPE>
                       <SHORT-NAME>PP_FZC_Virtual_Sensors_BrakePos_ADC</SHORT-NAME>
                       <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_FZC_Virtual_Sensors_BrakePos_ADC</PROVIDED-INTERFACE-TREF>
+                    </P-PORT-PROTOTYPE>
+                    <P-PORT-PROTOTYPE>
+                      <SHORT-NAME>PP_FZC_Virtual_Sensors_LidarDistance_cm</SHORT-NAME>
+                      <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_FZC_Virtual_Sensors_LidarDistance_cm</PROVIDED-INTERFACE-TREF>
                     </P-PORT-PROTOTYPE>
                     <P-PORT-PROTOTYPE>
                       <SHORT-NAME>PP_FZC_Virtual_Sensors_SteerAngle_Raw</SHORT-NAME>
@@ -12810,6 +12903,10 @@
                       <SHORT-NAME>RP_FZC_Virtual_Sensors_BrakePos_ADC</SHORT-NAME>
                       <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_FZC_Virtual_Sensors_BrakePos_ADC</REQUIRED-INTERFACE-TREF>
                     </R-PORT-PROTOTYPE>
+                    <R-PORT-PROTOTYPE>
+                      <SHORT-NAME>RP_FZC_Virtual_Sensors_LidarDistance_cm</SHORT-NAME>
+                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_FZC_Virtual_Sensors_LidarDistance_cm</REQUIRED-INTERFACE-TREF>
+                    </R-PORT-PROTOTYPE>
                   </PORTS>
                   <INTERNAL-BEHAVIORS>
                     <SWC-INTERNAL-BEHAVIOR>
@@ -13109,6 +13206,10 @@
                     <R-PORT-PROTOTYPE>
                       <SHORT-NAME>RP_FZC_Virtual_Sensors_BrakePos_ADC</SHORT-NAME>
                       <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_FZC_Virtual_Sensors_BrakePos_ADC</REQUIRED-INTERFACE-TREF>
+                    </R-PORT-PROTOTYPE>
+                    <R-PORT-PROTOTYPE>
+                      <SHORT-NAME>RP_FZC_Virtual_Sensors_LidarDistance_cm</SHORT-NAME>
+                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_FZC_Virtual_Sensors_LidarDistance_cm</REQUIRED-INTERFACE-TREF>
                     </R-PORT-PROTOTYPE>
                     <R-PORT-PROTOTYPE>
                       <SHORT-NAME>RP_FZC_Virtual_Sensors_SteerAngle_Raw</SHORT-NAME>
@@ -13470,6 +13571,10 @@
                     <R-PORT-PROTOTYPE>
                       <SHORT-NAME>RP_FZC_Virtual_Sensors_BrakePos_ADC</SHORT-NAME>
                       <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_FZC_Virtual_Sensors_BrakePos_ADC</REQUIRED-INTERFACE-TREF>
+                    </R-PORT-PROTOTYPE>
+                    <R-PORT-PROTOTYPE>
+                      <SHORT-NAME>RP_FZC_Virtual_Sensors_LidarDistance_cm</SHORT-NAME>
+                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_FZC_Virtual_Sensors_LidarDistance_cm</REQUIRED-INTERFACE-TREF>
                     </R-PORT-PROTOTYPE>
                     <R-PORT-PROTOTYPE>
                       <SHORT-NAME>RP_FZC_Virtual_Sensors_SteerAngle_Raw</SHORT-NAME>
@@ -14984,9 +15089,9 @@
                           <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/Taktflow/SWCs/RZC/RZC_Swc_RzcSensorFeeder/RZC_Swc_RzcSensorFeeder_IB/Swc_RzcSensorFeeder_Init</START-ON-EVENT-REF>
                         </INIT-EVENT>
                         <TIMING-EVENT>
-                          <SHORT-NAME>TE_Swc_RzcSensorFeeder_MainFunction_10ms</SHORT-NAME>
+                          <SHORT-NAME>TE_Swc_RzcSensorFeeder_MainFunction_1ms</SHORT-NAME>
                           <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/Taktflow/SWCs/RZC/RZC_Swc_RzcSensorFeeder/RZC_Swc_RzcSensorFeeder_IB/Swc_RzcSensorFeeder_MainFunction</START-ON-EVENT-REF>
-                          <PERIOD>0.01</PERIOD>
+                          <PERIOD>0.001</PERIOD>
                         </TIMING-EVENT>
                       </EVENTS>
                       <RUNNABLES>

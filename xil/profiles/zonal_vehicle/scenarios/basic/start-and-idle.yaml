@@ -1,0 +1,12 @@
+schema: xil.scenario/1
+name: start-and-idle
+notes: "Power on and wait: the vehicle reaches RUN and nothing drives."
+verifies: [SSR-CVC-016]
+duration_ms: 12000
+steps: []
+expect:
+  - {check: state_reached, state: RUN, after_ms: 0, within_ms: 7000}
+  - {check: state_kept, state: RUN, from_ms: 7000}
+  - {check: frame_seen, message: SC_Status}
+  - {check: signal_range, signal: SC_Status.RelayEnergized, min: 1, from_ms: 1000}
+  - {check: signal_range, signal: truth.speed_mps, max: 0.01}

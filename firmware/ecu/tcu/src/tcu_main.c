@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <stdio.h>
 
+#include "Main_Tick.h"
 #include "Std_Types.h"
 #include "Sil_Time.h"
 #include "Can.h"
@@ -24,6 +25,8 @@
 #include "Dcm.h"
 #include "Dem.h"
 #include "CanTp.h"
+#include "Swc_DtcStore.h"
+#include <string.h>
 #include "Rte.h"
 
 #include "Swc_UdsServer.h"
@@ -57,11 +60,55 @@ extern const PduR_ConfigType tcu_pdur_config;
 
 /** CanTp configuration — single channel for UDS diagnostics */
 static const CanTp_ConfigType tcu_cantp_config = {
-    .rxPduId      = 0u,                    /* CanTp RX channel ID               */
+    .rxPduId      = TCU_COM_RX_UDS_PHYS,   /* physical request; CanTp gets any other id as functional */
     .txPduId      = TCU_COM_TX_UDS_RSP,    /* TX frames → CanIf PDU (0x644)    */
     .fcTxPduId    = TCU_COM_TX_UDS_RSP,    /* FC frames → same CAN ID          */
     .upperRxPduId = 0u,                    /* Dcm RX PDU ID                     */
 };
+
+/* OBD-II services 01, 03, 04 and 09 (SWR-TCU-011); 0 = positive response, else the NRC */
+static uint8 Tcu_ObdRequest(const uint8* req, PduLengthType len, uint8* rsp, PduLengthType* rspLen)
+{
+    uint8 data[(2u * DTC_STORE_MAX_ENTRIES) + 1u];
+    uint16 dataLen = 0u;
+    PduLengthType head = 1u;
+    uint8 mode = req[0];
+    uint8 pid = 0u;
+    boolean hasPid = ((mode == 0x01u) || (mode == 0x09u)) ? TRUE : FALSE;
+    PduLengthType wanted = (hasPid == TRUE) ? 2u : 1u;
+
+    if ((mode != 0x01u) && (mode != 0x03u) && (mode != 0x04u) && (mode != 0x09u)) {
+        return DCM_NRC_SERVICE_NOT_SUPPORTED;
+    }
+    if (len < wanted) {
+        return DCM_NRC_INCORRECT_MSG_LENGTH;
+    }
+    if (len > wanted) {
+        return DCM_NRC_REQUEST_OUT_OF_RANGE;  /* several PIDs in one request: not supported, silent if functional */
+    }
+    if (hasPid == TRUE) {
+        pid = req[1];
+    }
+    if (Swc_Obd2Pids_HandleRequest(mode, pid, data, &dataLen) != E_OK) {
+        return DCM_NRC_REQUEST_OUT_OF_RANGE;
+    }
+
+    rsp[0] = (uint8)(mode + 0x40u);
+    if (hasPid == TRUE) {
+        rsp[head] = pid;
+        head++;
+    }
+    if (mode == 0x09u) {
+        rsp[head] = 1u;  /* number of data items */
+        head++;
+    }
+    if ((uint32)head + dataLen > DCM_TX_BUF_SIZE) {
+        return DCM_NRC_REQUEST_OUT_OF_RANGE;
+    }
+    (void)memcpy(&rsp[head], data, dataLen);
+    *rspLen = (PduLengthType)(head + dataLen);
+    return 0u;
+}
 
 /* ---- TCU Heartbeat ---- */
 
@@ -125,6 +172,7 @@ int main(void)
     /* Services */
     Com_Init(&tcu_com_config);
     Dcm_Init(&tcu_dcm_config);
+    Dcm_SetObdHandler(Tcu_ObdRequest);
     Dem_Init(NULL_PTR);
 
     /* RTE */
@@ -145,13 +193,14 @@ int main(void)
 
     uint8 hb_tick = 0u;
 
+    uint32 next_us = Sil_Time_GetTickUs();
     while (tcu_shutdown_requested == FALSE) {
         /* BSW CAN processing: receive frames from bus */
         Can_MainFunction_Read();
         Com_MainFunction_Rx();
 
         /* RTE scheduler dispatches all configured runnables */
-        Rte_MainFunction();
+        Main_TickRunMs(Rte_MainFunction, TCU_RTE_PERIOD_MS);
 
         /* Periodic SWC functions */
         Swc_DtcStore_10ms();
@@ -171,7 +220,14 @@ int main(void)
         CanTp_MainFunction();
         Dcm_MainFunction();
 
-        Sil_Time_Sleep((uint32)TCU_RTE_PERIOD_MS * 1000u); /* tick from codegen */
+        /* Sleep to the next absolute tick so late wake-ups do not add up */
+        next_us += (uint32)TCU_RTE_PERIOD_MS * 1000u;
+        if ((sint32)(Sil_Time_GetTickUs() - next_us) > (sint32)(MAIN_TICK_MAX_BACKLOG * (uint32)TCU_RTE_PERIOD_MS * 1000u)) {
+            next_us = Sil_Time_GetTickUs();
+        }
+        if ((sint32)(next_us - Sil_Time_GetTickUs()) > 0) {
+            Sil_Time_Sleep(next_us - Sil_Time_GetTickUs());
+        }
     }
 
     /* ---- Shutdown ---- */

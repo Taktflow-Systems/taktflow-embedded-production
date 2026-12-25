@@ -1,0 +1,28 @@
+schema: xil.scenario/1
+name: legacy-hil-005-brake-tracking
+seed: 1
+duration_ms: 9000
+steps:
+- at_ms: 6000
+  do: bus.inject
+  with:
+    id: 259
+    data: '0000320000000000'
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: Brake_Status
+  after_ms: 8000
+  within_ms: 1000
+verifies:
+- TSR-015
+- SSR-FZC-007
+notes: 'Imported from test/hil/scenarios/hil_005_brake_tracking.yaml, old id HIL-005.
+
+  Lost: the effect of the injected Brake_Command: it has no valid end-to-end protection
+  and the CVC sends its own command.
+
+  Lost: the brake position follows the command, and virtual sensor frame 0x600 (description
+  only).'

@@ -77,11 +77,12 @@ typedef uint8           Std_ReturnType;
 #define DIO_LEVEL_HIGH               1u
 
 /* Buzzer timing (ms, 1ms per MainFunction call) */
-#define BUZZER_SINGLE_ON_MS        100u
-#define BUZZER_SLOW_ON_MS          500u
-#define BUZZER_SLOW_OFF_MS         500u
-#define BUZZER_FAST_ON_MS          100u
-#define BUZZER_FAST_OFF_MS         100u
+/* Pattern times in calls of the MainFunction, one every 10 ms (SWR-FZC-017) */
+#define BUZZER_SINGLE_ON_TICKS     10u
+#define BUZZER_SLOW_ON_TICKS       50u
+#define BUZZER_SLOW_OFF_TICKS      50u
+#define BUZZER_FAST_ON_TICKS       10u
+#define BUZZER_FAST_OFF_TICKS      10u
 
 /* ==================================================================
  * Mock: Rte_Read
@@ -174,7 +175,7 @@ void setUp(void)
 void tearDown(void) { }
 
 /* ==================================================================
- * Helper: run N main cycles (1ms per call assumed)
+ * Helper: run N main cycles (one call every 10 ms)
  * ================================================================== */
 
 static void run_cycles(uint16 count)
@@ -233,25 +234,15 @@ void test_Silent_in_clear_zone(void)
     TEST_ASSERT_EQUAL_UINT16(0u, high_count);
 }
 
-/** @verifies SWR-FZC-017 — Warning zone = slow repeat (500ms on, 500ms off) */
-void test_Slow_beep_in_warning(void)
+/** @verifies SWR-FZC-014, SWR-FZC-017, TSR-044 — warning zone = one beep of 100 ms */
+void test_Single_beep_in_warning(void)
 {
     mock_lidar_zone = FZC_LIDAR_ZONE_WARNING;
 
-    /* Run for one full slow cycle: 500ms on + 500ms off = 1000ms */
-    run_cycles(BUZZER_SLOW_ON_MS + BUZZER_SLOW_OFF_MS);
+    run_cycles(200u);
 
-    /* Count HIGH samples in the ON phase (first 500ms) */
-    uint16 on_count = count_high_samples(0u, BUZZER_SLOW_ON_MS);
-
-    /* Count HIGH samples in the OFF phase (next 500ms) */
-    uint16 off_count = count_high_samples(BUZZER_SLOW_ON_MS,
-                                          BUZZER_SLOW_ON_MS + BUZZER_SLOW_OFF_MS);
-
-    /* ON phase should be mostly HIGH, OFF phase should be mostly LOW.
-     * Allow small tolerance for edge transitions. */
-    TEST_ASSERT_TRUE(on_count >= (BUZZER_SLOW_ON_MS - 5u));
-    TEST_ASSERT_TRUE(off_count <= 5u);
+    TEST_ASSERT_EQUAL_UINT16(BUZZER_SINGLE_ON_TICKS, count_high_samples(0u, BUZZER_SINGLE_ON_TICKS));
+    TEST_ASSERT_EQUAL_UINT16(0u, count_high_samples(BUZZER_SINGLE_ON_TICKS, mock_dio_history_idx));
 }
 
 /** @verifies SWR-FZC-018 — Braking zone = fast repeat (100ms on, 100ms off) */
@@ -260,18 +251,18 @@ void test_Fast_beep_in_braking(void)
     mock_lidar_zone = FZC_LIDAR_ZONE_BRAKING;
 
     /* Run for one full fast cycle: 100ms on + 100ms off = 200ms */
-    run_cycles(BUZZER_FAST_ON_MS + BUZZER_FAST_OFF_MS);
+    run_cycles(BUZZER_FAST_ON_TICKS + BUZZER_FAST_OFF_TICKS);
 
     /* Count HIGH samples in the ON phase (first 100ms) */
-    uint16 on_count = count_high_samples(0u, BUZZER_FAST_ON_MS);
+    uint16 on_count = count_high_samples(0u, BUZZER_FAST_ON_TICKS);
 
     /* Count HIGH samples in the OFF phase (next 100ms) */
-    uint16 off_count = count_high_samples(BUZZER_FAST_ON_MS,
-                                          BUZZER_FAST_ON_MS + BUZZER_FAST_OFF_MS);
+    uint16 off_count = count_high_samples(BUZZER_FAST_ON_TICKS,
+                                          BUZZER_FAST_ON_TICKS + BUZZER_FAST_OFF_TICKS);
 
-    /* ON phase should be mostly HIGH, OFF phase should be mostly LOW */
-    TEST_ASSERT_TRUE(on_count >= (BUZZER_FAST_ON_MS - 5u));
-    TEST_ASSERT_TRUE(off_count <= 5u);
+
+    TEST_ASSERT_EQUAL_UINT16(BUZZER_FAST_ON_TICKS, on_count);
+    TEST_ASSERT_EQUAL_UINT16(0u, off_count);
 }
 
 /** @verifies SWR-FZC-018 — Emergency zone = continuous buzzer (always HIGH) */
@@ -305,17 +296,16 @@ void test_Emergency_override(void)
     TEST_ASSERT_EQUAL_UINT16(mock_dio_history_idx, high_count);
 }
 
-/** @verifies SWR-FZC-017 — SAFE_STOP state = continuous buzzer */
+/** @verifies SWR-FZC-017, SSR-FZC-022, TSR-044 — SAFE_STOP state = fast repeat */
 void test_Pattern_from_vehicle_state(void)
 {
     mock_vehicle_state = FZC_STATE_SAFE_STOP;
     mock_lidar_zone    = FZC_LIDAR_ZONE_CLEAR;
 
-    run_cycles(200u);
+    run_cycles(BUZZER_FAST_ON_TICKS + BUZZER_FAST_OFF_TICKS);
 
-    /* SAFE_STOP should drive continuous buzzer even with clear zone */
-    uint16 high_count = count_high_samples(0u, mock_dio_history_idx);
-    TEST_ASSERT_EQUAL_UINT16(mock_dio_history_idx, high_count);
+    TEST_ASSERT_EQUAL_UINT16(BUZZER_FAST_ON_TICKS, count_high_samples(0u, BUZZER_FAST_ON_TICKS));
+    TEST_ASSERT_EQUAL_UINT16(0u, count_high_samples(BUZZER_FAST_ON_TICKS, mock_dio_history_idx));
 }
 
 /* ==================================================================
@@ -350,14 +340,14 @@ void test_MainFunction_uninit_safe(void)
 
 /* ------------------------------------------------------------------
  * Equivalence classes for zone-to-pattern mapping:
- *   Valid:   CLEAR(0)=SILENT, WARNING(1)=SLOW, BRAKING(2)=FAST,
- *            EMERGENCY(3)=CONTINUOUS, FAULT(4)=FAST
+ *   Valid:   CLEAR(0)=SILENT, WARNING(1)=SINGLE_BEEP, BRAKING(2)=FAST,
+ *            EMERGENCY(3)=CONTINUOUS, FAULT(4)=CONTINUOUS
  *   Invalid: zone >= 5 -> SILENT (default case)
  *
  * Equivalence classes for state-to-pattern override:
- *   Valid:   SAFE_STOP(4)=CONTINUOUS, SHUTDOWN(5)=CONTINUOUS,
- *            DEGRADED(2)=SINGLE_BEEP
- *   Invalid: INIT(0), RUN(1), LIMP(3) -> SILENT (no override)
+ *   Valid:   SAFE_STOP(4)=FAST, SHUTDOWN(5)=CONTINUOUS,
+ *            LIMP(3)=SLOW, DEGRADED(2)=SINGLE_BEEP
+ *   Invalid: INIT(0), RUN(1) -> SILENT (no override)
  *
  * Equivalence classes for pattern priority:
  *   Highest:  lidar emergency (CONTINUOUS from zone)
@@ -369,24 +359,16 @@ void test_MainFunction_uninit_safe(void)
  *   Boundary: exact cycle at counter wrap (full period)
  * ------------------------------------------------------------------ */
 
-/** @verifies SWR-FZC-017
- *  Boundary: FAULT zone (4) maps to fast repeat pattern */
-void test_Boundary_fault_zone_fast_repeat(void)
+/** @verifies SWR-FZC-016, SWR-FZC-017
+ *  Boundary: FAULT zone (4) counts as an obstacle at 0 cm, so the tone is continuous */
+void test_Boundary_fault_zone_continuous(void)
 {
     mock_lidar_zone = FZC_LIDAR_ZONE_FAULT;
     mock_vehicle_state = FZC_STATE_RUN;
 
-    /* Run through one full fast cycle (100ms on + 100ms off = 200ms) */
-    run_cycles(BUZZER_FAST_ON_MS + BUZZER_FAST_OFF_MS);
+    run_cycles(200u);
 
-    /* ON phase: first 100ms should be HIGH */
-    uint16 on_count = count_high_samples(0u, BUZZER_FAST_ON_MS);
-    TEST_ASSERT_TRUE(on_count >= (BUZZER_FAST_ON_MS - 5u));
-
-    /* OFF phase: next 100ms should be LOW */
-    uint16 off_count = count_high_samples(BUZZER_FAST_ON_MS,
-                                          BUZZER_FAST_ON_MS + BUZZER_FAST_OFF_MS);
-    TEST_ASSERT_TRUE(off_count <= 5u);
+    TEST_ASSERT_EQUAL_UINT16(mock_dio_history_idx, count_high_samples(0u, mock_dio_history_idx));
 }
 
 /** @verifies SWR-FZC-017
@@ -404,7 +386,7 @@ void test_Boundary_invalid_zone_silent(void)
 
 /** @verifies SWR-FZC-017
  *  Boundary: single beep transitions from ON to OFF at exactly
- *  BUZZER_SINGLE_ON_MS cycles (100ms boundary) */
+ *  BUZZER_SINGLE_ON_TICKS calls (100ms boundary) */
 void test_Boundary_single_beep_exact_transition(void)
 {
     /* DEGRADED state triggers single beep when zone is CLEAR */
@@ -412,15 +394,15 @@ void test_Boundary_single_beep_exact_transition(void)
     mock_lidar_zone    = FZC_LIDAR_ZONE_CLEAR;
 
     /* Run exactly the ON period + 1 extra cycle */
-    run_cycles(BUZZER_SINGLE_ON_MS + 1u);
+    run_cycles(BUZZER_SINGLE_ON_TICKS + 1u);
 
-    /* First BUZZER_SINGLE_ON_MS samples should be mostly HIGH */
-    uint16 on_count = count_high_samples(0u, BUZZER_SINGLE_ON_MS);
-    TEST_ASSERT_TRUE(on_count >= (BUZZER_SINGLE_ON_MS - 5u));
+    /* First BUZZER_SINGLE_ON_TICKS samples should be mostly HIGH */
+    uint16 on_count = count_high_samples(0u, BUZZER_SINGLE_ON_TICKS);
+    TEST_ASSERT_EQUAL_UINT16(BUZZER_SINGLE_ON_TICKS, on_count);
 
     /* After single beep completes, rest should be LOW */
     run_cycles(200u);
-    uint16 tail_high = count_high_samples(BUZZER_SINGLE_ON_MS + 1u,
+    uint16 tail_high = count_high_samples(BUZZER_SINGLE_ON_TICKS + 1u,
                                           mock_dio_history_idx);
     TEST_ASSERT_EQUAL_UINT16(0u, tail_high);
 }
@@ -430,16 +412,13 @@ void test_Boundary_single_beep_exact_transition(void)
  *  second period starts HIGH again */
 void test_Boundary_slow_repeat_wraps(void)
 {
-    mock_lidar_zone    = FZC_LIDAR_ZONE_WARNING;
-    mock_vehicle_state = FZC_STATE_RUN;
+    uint16 full_period = BUZZER_SLOW_ON_TICKS + BUZZER_SLOW_OFF_TICKS;
 
-    /* Run for 1 full period + 50ms into the second period */
-    uint16 full_period = BUZZER_SLOW_ON_MS + BUZZER_SLOW_OFF_MS;
-    run_cycles(full_period + 50u);
+    mock_vehicle_state = FZC_STATE_LIMP;
+    run_cycles(full_period + BUZZER_SLOW_ON_TICKS);
 
-    /* Second period ON phase samples should be HIGH */
-    uint16 second_on_count = count_high_samples(full_period, full_period + 50u);
-    TEST_ASSERT_TRUE(second_on_count >= 45u);
+    TEST_ASSERT_EQUAL_UINT16(BUZZER_SLOW_ON_TICKS,
+                             count_high_samples(full_period, full_period + BUZZER_SLOW_ON_TICKS));
 }
 
 /** @verifies SWR-FZC-017
@@ -451,17 +430,16 @@ void test_Boundary_fast_repeat_wraps(void)
     mock_vehicle_state = FZC_STATE_RUN;
 
     /* Run for 1 full period + 20ms into the second period */
-    uint16 full_period = BUZZER_FAST_ON_MS + BUZZER_FAST_OFF_MS;
-    run_cycles(full_period + 20u);
+    uint16 full_period = BUZZER_FAST_ON_TICKS + BUZZER_FAST_OFF_TICKS;
+    run_cycles(full_period + BUZZER_FAST_ON_TICKS);
 
     /* Second period ON phase samples should be HIGH */
-    uint16 second_on_count = count_high_samples(full_period, full_period + 20u);
-    TEST_ASSERT_TRUE(second_on_count >= 15u);
+    uint16 second_on_count = count_high_samples(full_period, full_period + BUZZER_FAST_ON_TICKS);
+    TEST_ASSERT_EQUAL_UINT16(BUZZER_FAST_ON_TICKS, second_on_count);
 }
 
 /** @verifies SWR-FZC-018
- *  Fault injection: SHUTDOWN state drives continuous buzzer,
- *  same as SAFE_STOP (both are critical states) */
+ *  Fault injection: SHUTDOWN state drives continuous buzzer */
 void test_FaultInj_shutdown_continuous(void)
 {
     mock_vehicle_state = FZC_STATE_SHUTDOWN;
@@ -489,25 +467,21 @@ void test_FaultInj_degraded_single_beep(void)
     TEST_ASSERT_TRUE(high_count < mock_dio_history_idx);
 
     /* After the single beep period, buzzer should be silent */
-    uint16 tail_high = count_high_samples(BUZZER_SINGLE_ON_MS + 10u,
+    uint16 tail_high = count_high_samples(BUZZER_SINGLE_ON_TICKS + 10u,
                                           mock_dio_history_idx);
     TEST_ASSERT_EQUAL_UINT16(0u, tail_high);
 }
 
-/** @verifies SWR-FZC-018
- *  Fault injection: LIMP state has NO explicit override in source
- *  (default case = SILENT), so zone-based pattern should take effect */
-void test_FaultInj_limp_no_override(void)
+/** @verifies SWR-FZC-017, SSR-FZC-022, TSR-044 — LIMP state = slow repeat, above the single beep of a warning */
+void test_Limp_is_slow_repeat(void)
 {
     mock_vehicle_state = FZC_STATE_LIMP;
     mock_lidar_zone    = FZC_LIDAR_ZONE_WARNING;
 
-    run_cycles(BUZZER_SLOW_ON_MS + BUZZER_SLOW_OFF_MS);
+    run_cycles(BUZZER_SLOW_ON_TICKS + BUZZER_SLOW_OFF_TICKS);
 
-    /* Zone-based slow repeat should be active (LIMP = SILENT override,
-     * so zone pattern wins) */
-    uint16 on_count = count_high_samples(0u, BUZZER_SLOW_ON_MS);
-    TEST_ASSERT_TRUE(on_count >= (BUZZER_SLOW_ON_MS - 5u));
+    TEST_ASSERT_EQUAL_UINT16(BUZZER_SLOW_ON_TICKS, count_high_samples(0u, BUZZER_SLOW_ON_TICKS));
+    TEST_ASSERT_EQUAL_UINT16(0u, count_high_samples(BUZZER_SLOW_ON_TICKS, mock_dio_history_idx));
 }
 
 /** @verifies SWR-FZC-018
@@ -525,39 +499,30 @@ void test_Priority_emergency_overrides_degraded(void)
 }
 
 /** @verifies SWR-FZC-018
- *  Pattern priority: SAFE_STOP overrides lidar WARNING zone */
+ *  Pattern priority: SAFE_STOP (fast repeat) is above the single beep of the lidar warning */
 void test_Priority_safestop_overrides_warning(void)
 {
     mock_vehicle_state = FZC_STATE_SAFE_STOP;
     mock_lidar_zone    = FZC_LIDAR_ZONE_WARNING;
 
-    run_cycles(200u);
+    run_cycles(2u * (BUZZER_FAST_ON_TICKS + BUZZER_FAST_OFF_TICKS));
 
-    /* SAFE_STOP = CONTINUOUS should override WARNING = SLOW_REPEAT
-     * because state_pattern (CONTINUOUS) != SILENT, and zone_pattern
-     * (SLOW_REPEAT) is not CONTINUOUS, so state override wins */
-    uint16 high_count = count_high_samples(0u, mock_dio_history_idx);
-    TEST_ASSERT_EQUAL_UINT16(mock_dio_history_idx, high_count);
+    TEST_ASSERT_EQUAL_UINT16(2u * BUZZER_FAST_ON_TICKS, count_high_samples(0u, mock_dio_history_idx));
 }
 
 /** @verifies SWR-FZC-017
- *  Fault injection: pattern transition resets cycle counter —
- *  switching from fast to slow should start fresh ON phase */
+ *  Fault injection: a pattern change starts with a full ON phase */
 void test_FaultInj_pattern_transition_resets(void)
 {
-    /* Start with fast repeat (braking zone) */
-    mock_lidar_zone    = FZC_LIDAR_ZONE_BRAKING;
-    mock_vehicle_state = FZC_STATE_RUN;
-    run_cycles(50u);
+    mock_lidar_zone = FZC_LIDAR_ZONE_BRAKING;
+    run_cycles(BUZZER_FAST_ON_TICKS + 5u);
 
-    /* Switch to slow repeat (warning zone) */
     mock_dio_history_idx = 0u;
-    mock_lidar_zone = FZC_LIDAR_ZONE_WARNING;
-    run_cycles(BUZZER_SLOW_ON_MS);
+    mock_lidar_zone      = FZC_LIDAR_ZONE_CLEAR;
+    mock_vehicle_state   = FZC_STATE_LIMP;
+    run_cycles(BUZZER_SLOW_ON_TICKS);
 
-    /* After transition, slow repeat ON phase should be mostly HIGH */
-    uint16 on_count = count_high_samples(0u, mock_dio_history_idx);
-    TEST_ASSERT_TRUE(on_count >= (BUZZER_SLOW_ON_MS - 10u));
+    TEST_ASSERT_EQUAL_UINT16(BUZZER_SLOW_ON_TICKS, count_high_samples(0u, mock_dio_history_idx));
 }
 
 /** @verifies SWR-FZC-017
@@ -583,6 +548,16 @@ void test_FaultInj_double_init_resets(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies SWR-FZC-018 — the local lidar pattern wins over a lower state pattern */
+void test_Priority_braking_overrides_degraded(void)
+{
+    mock_vehicle_state = FZC_STATE_DEGRADED;
+    mock_lidar_zone    = FZC_LIDAR_ZONE_BRAKING;
+    run_cycles(BUZZER_FAST_ON_TICKS + BUZZER_FAST_OFF_TICKS + BUZZER_FAST_ON_TICKS);
+    TEST_ASSERT_TRUE(count_high_samples(BUZZER_FAST_ON_TICKS + BUZZER_FAST_OFF_TICKS,
+                                        mock_dio_history_idx) == BUZZER_FAST_ON_TICKS);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -592,7 +567,7 @@ int main(void)
 
     /* SWR-FZC-017: Zone-based patterns */
     RUN_TEST(test_Silent_in_clear_zone);
-    RUN_TEST(test_Slow_beep_in_warning);
+    RUN_TEST(test_Single_beep_in_warning);
     RUN_TEST(test_Fast_beep_in_braking);
     RUN_TEST(test_Continuous_in_emergency);
 
@@ -604,18 +579,19 @@ int main(void)
     RUN_TEST(test_MainFunction_uninit_safe);
 
     /* Hardened tests — ISO 26262 ASIL D TUV-grade */
-    RUN_TEST(test_Boundary_fault_zone_fast_repeat);
+    RUN_TEST(test_Boundary_fault_zone_continuous);
     RUN_TEST(test_Boundary_invalid_zone_silent);
     RUN_TEST(test_Boundary_single_beep_exact_transition);
     RUN_TEST(test_Boundary_slow_repeat_wraps);
     RUN_TEST(test_Boundary_fast_repeat_wraps);
     RUN_TEST(test_FaultInj_shutdown_continuous);
     RUN_TEST(test_FaultInj_degraded_single_beep);
-    RUN_TEST(test_FaultInj_limp_no_override);
+    RUN_TEST(test_Limp_is_slow_repeat);
     RUN_TEST(test_Priority_emergency_overrides_degraded);
     RUN_TEST(test_Priority_safestop_overrides_warning);
     RUN_TEST(test_FaultInj_pattern_transition_resets);
     RUN_TEST(test_FaultInj_double_init_resets);
+    RUN_TEST(test_Priority_braking_overrides_degraded);
 
     return UNITY_END();
 }

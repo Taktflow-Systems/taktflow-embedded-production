@@ -60,7 +60,7 @@ verdicts:
 
   - type: can_message
     can_id: 0x102
-    field: steer_angle
+    field: Steer_Command_SteerAngleCmd
     expected: 0
     description: "Steering command must be at center (0 deg) — servo de-energized"
 
@@ -76,7 +76,7 @@ verdicts:
 
   - type: can_message
     can_id: 0x001
-    field: estop_active
+    field: EStop_Broadcast_Active
     expected: 1
     description: "EStop_Broadcast confirms E-Stop is active"
 

@@ -45,4 +45,58 @@
   #define SC_PLAUS_DEBOUNCE_TICKS   5u
 #endif
 
+/** @brief  Bus silence: 200ms */
+#ifndef SC_BUS_SILENCE_TICKS
+  #define SC_BUS_SILENCE_TICKS      20u
+#endif
+
+/** @brief  Creep debounce: 20ms production (< 50ms FTTI), 800ms HIL (simulated motor) */
+#ifndef SC_CREEP_DEBOUNCE_CYCLES
+  #ifdef PLATFORM_HIL
+    #define SC_CREEP_DEBOUNCE_CYCLES 80u
+  #else
+    #define SC_CREEP_DEBOUNCE_CYCLES 2u
+  #endif
+#endif
+
+/** @brief  E2E failures in a row before the relay opens: 3 production, 100 HIL */
+#ifndef SC_E2E_MAX_CONSEC_FAIL
+  #ifdef PLATFORM_HIL
+    #define SC_E2E_MAX_CONSEC_FAIL  100u
+  #else
+    #define SC_E2E_MAX_CONSEC_FAIL  3u
+  #endif
+#endif
+
+/** @brief  E2E boot grace: 50ms production, 10s HIL */
+#ifndef SC_E2E_GRACE_TICKS
+  #ifdef PLATFORM_HIL
+    #define SC_E2E_GRACE_TICKS      1000u
+  #else
+    #define SC_E2E_GRACE_TICKS      5u
+  #endif
+#endif
+
+/* HIL: gs_usb and vECU jitter, so frames are taken and the alive counter is not judged */
+#ifndef SC_E2E_ACCEPT_ALL
+  #ifdef PLATFORM_HIL
+    #define SC_E2E_ACCEPT_ALL       TRUE
+  #else
+    #define SC_E2E_ACCEPT_ALL       FALSE
+  #endif
+#endif
+#ifndef SC_E2E_CHECK_ALIVE
+  #ifdef PLATFORM_HIL
+    #define SC_E2E_CHECK_ALIVE      FALSE
+  #else
+    #define SC_E2E_CHECK_ALIVE      TRUE
+  #endif
+#endif
+#ifndef SC_E2E_REPORT_FAILURE
+  #define SC_E2E_REPORT_FAILURE     TRUE
+#endif
+#ifndef SC_E2E_CLEAR_LATCH_ON_VALID
+  #define SC_E2E_CLEAR_LATCH_ON_VALID FALSE
+#endif
+
 #endif /* SC_CFG_PLATFORM_H */

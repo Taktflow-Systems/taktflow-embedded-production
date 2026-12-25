@@ -3,6 +3,11 @@
 # ============================================================
 
 # Routing overrides for multi-sender messages (DBC allows only one sender)
+# Value a receiver takes when the E2E check of the PDU fails for good (default 0).
+# An E-stop that cannot be read is active (SG-008).
+com_e2e_safe_values:
+  EStop_Broadcast_Active: 1
+
 message_routing:
   DTC_Broadcast:
     additional_tx_ecus: [fzc, rzc, sc, bcm, icu, tcu]
@@ -28,6 +33,7 @@ ecus:
   cvc:
     uds_rx_pdu_name: "UDS_Phys_Req_CVC"
     uds_tx_pdu_name: "UDS_Resp_CVC"
+    uds_func_pdu_name: "UDS_Func_Request"
     dtc_events:
       CVC_DTC_PEDAL_PLAUSIBILITY: 0
       CVC_DTC_PEDAL_STUCK: 1
@@ -127,6 +133,10 @@ ecus:
         period_ms: 10
         priority: 6
         wdgm_se_id: 0
+      Swc_CanMonitor_MainFunction:
+        period_ms: 10
+        priority: 5
+        wdgm_se_id: 0xFF
       Swc_VehicleState_MainFunction:
         period_ms: 10
         priority: 5
@@ -143,9 +153,10 @@ ecus:
         period_ms: 10
         priority: 2
         wdgm_se_id: 0xFF
+      # Above the CAN monitor: it must see the stopped controller before CanSM restarts it (SWR-CVC-024)
       Can_MainFunction_BusOff:
         period_ms: 10
-        priority: 1
+        priority: 6
         wdgm_se_id: 0xFF
 
     # OSEK OS config (S-OS-11). bsw_slot_periods = super-loop BSW slots
@@ -157,6 +168,7 @@ ecus:
   fzc:
     uds_rx_pdu_name: "UDS_Phys_Req_FZC"
     uds_tx_pdu_name: "UDS_Resp_FZC"
+    uds_func_pdu_name: "UDS_Func_Request"
     dtc_events:
       FZC_DTC_STEER_PLAUSIBILITY: 0
       FZC_DTC_STEER_RANGE: 1
@@ -217,6 +229,7 @@ ecus:
       - SAFETY_STATUS
       - HEARTBEAT_ALIVE
       - FAULT_MASK
+      - CAN_LOSS
 
     rte_aliases:
       FZC_SIG_STEER_CMD:          Steer_Command_SteerAngleCmd
@@ -246,6 +259,11 @@ ecus:
       Can_MainFunction_Read:
         period_ms: 10
         priority: 14
+        wdgm_se_id: 0xFF
+      # Hands waiting frames to the controller and frees confirmed places (R19)
+      Can_MainFunction_Write:
+        period_ms: 1
+        priority: 13
         wdgm_se_id: 0xFF
       Com_MainFunction_Rx:
         period_ms: 10
@@ -291,16 +309,22 @@ ecus:
         wdgm_se_id: 5
       Swc_FzcCanMonitor_Check:
         period_ms: 10
+        priority: 3
+        wdgm_se_id: 0xFF
+      # Sends the event messages 0x210 and 0x211 (SWR-FZC-010, -012); periodic messages use the TX auto-pull.
+      Swc_FzcCom_TransmitSchedule:
+        period_ms: 10
         priority: 4
         wdgm_se_id: 0xFF
-      # Swc_FzcCom_TransmitSchedule: REMOVED — TX auto-pull handles all signal packing
+        keep: true
       Com_MainFunction_Tx:
         period_ms: 10
         priority: 2
         wdgm_se_id: 0xFF
+      # Above the CAN monitor: it must see the stopped controller before CanSM restarts it
       Can_MainFunction_BusOff:
         period_ms: 10
-        priority: 1
+        priority: 4
         wdgm_se_id: 0xFF
 
     # OSEK OS config (S-OS-11): STM32 super-loop BSW slots (main.c).
@@ -310,6 +334,7 @@ ecus:
   rzc:
     uds_rx_pdu_name: "UDS_Phys_Req_RZC"
     uds_tx_pdu_name: "UDS_Resp_RZC"
+    uds_func_pdu_name: "UDS_Func_Request"
     dtc_events:
       RZC_DTC_OVERCURRENT: 0
       RZC_DTC_OVERTEMP: 1
@@ -374,6 +399,11 @@ ecus:
       - ENCODER_DIR
       - ENCODER_STALL
       - TEMP_FAULT
+      - ENCODER_DIR_FAULT
+      # Own slots: these must not share with a received or sent signal
+      - SELF_TEST_RESULT
+      - FAULT_MASK
+      - SAFETY_STATUS
 
     # RTE signal aliases — maps application-level names to DBC signal names.
     # Codegen emits: #define RZC_SIG_BATTERY_MV  RZC_SIG_BATTERY_STATUS_BATTERY_VOLTAGE_M_V
@@ -393,10 +423,7 @@ ecus:
       RZC_SIG_BATTERY_STATUS:   Battery_Status_Level
       RZC_SIG_VEHICLE_STATE:    Vehicle_State_Mode
       RZC_SIG_ESTOP_ACTIVE:     EStop_Broadcast_Active
-      RZC_SIG_FAULT_MASK:       Vehicle_State_FaultMask
-      RZC_SIG_SELF_TEST_RESULT: RZC_Heartbeat_FaultStatus
       RZC_SIG_HEARTBEAT_ALIVE:  RZC_Heartbeat_E2E_AliveCounter
-      RZC_SIG_SAFETY_STATUS:    SC_Status_RelayEnergized
       RZC_SIG_CMD_TIMEOUT:      Torque_Request_PedalFault
       RZC_SIG_BATTERY_SOC:      Battery_Status_Level
 
@@ -417,13 +444,19 @@ ecus:
         period_ms: 1
         priority: 9
         wdgm_se_id: 0xFF
+      # Hands waiting frames to the controller and frees confirmed places (R19)
+      Can_MainFunction_Write:
+        period_ms: 1
+        priority: 8
+        wdgm_se_id: 0xFF
       Com_MainFunction_Rx:
         period_ms: 10
         priority: 8
         wdgm_se_id: 0xFF
       # Swc_RzcCom_Receive: REMOVED — RX auto-push handles all signal bridging
+      # 1 ms like the ADC it stands for: a 10 ms feeder made the reported current one cycle too old for the SC
       Swc_RzcSensorFeeder_MainFunction:
-        period_ms: 10
+        period_ms: 1
         priority: 6
         wdgm_se_id: 0xFF
       # Swc_RzcCom_TransmitSchedule: REMOVED — TX auto-pull handles all signal packing
@@ -448,7 +481,7 @@ ecus:
         priority: 2
         wdgm_se_id: 0xFF
       Swc_RzcSafety_MainFunction:
-        period_ms: 100
+        period_ms: 10   # SWR-RZC-024: CAN silence is counted in 10 ms cycles
         priority: 2
         wdgm_se_id: 6
 
@@ -472,7 +505,7 @@ ecus:
       BCM_VSTATE_FAULT: 5
 
     thresholds:
-      BCM_RTE_PERIOD_MS: 50  # QM — 50ms tick sufficient for body control
+      BCM_RTE_PERIOD_MS: 10  # SWR-BCM-012: 10 ms main loop
       BCM_COMM_TIMEOUT: 200
       BCM_INDICATOR_BLINK_MS: 500
       BCM_INDICATOR_FLASH_ON: 33
@@ -482,9 +515,9 @@ ecus:
 
     # OSEK OS config (S-OS-11). POSIX slot structure (bcm_main.c): the
     # every-tick BSW slot (period 1) and the heartbeat slot at
-    # 500ms / BCM_RTE_PERIOD_MS = 10 ticks.
+    # 500ms / BCM_RTE_PERIOD_MS = 50 ticks.
     os:
-      bsw_slot_periods: [1, 10]
+      bsw_slot_periods: [1, 50]
 
   icu:
     e2e_data_ids:
@@ -520,6 +553,7 @@ ecus:
   tcu:
     uds_rx_pdu_name: "UDS_Phys_Req_TCU"
     uds_tx_pdu_name: "UDS_Resp_TCU"
+    uds_func_pdu_name: "UDS_Func_Request"
     dtc_events:
       TCU_DTC_AGING_CLEAR_CYCLES: 0
 
@@ -539,14 +573,14 @@ ecus:
       TCU_SIG_DTC_BROADCAST:      DTC_Broadcast_Number
 
     thresholds:
-      TCU_RTE_PERIOD_MS: 50  # QM — 50ms tick sufficient for diagnostics
+      TCU_RTE_PERIOD_MS: 10  # SWR-TCU-015: 10 ms main loop
       TCU_COMM_TIMEOUT: 200
 
     # OSEK OS config (S-OS-11). POSIX slot structure (tcu_main.c): the
     # every-tick BSW slot (period 1) and the heartbeat slot at
-    # 500ms / TCU_RTE_PERIOD_MS = 10 ticks.
+    # 500ms / TCU_RTE_PERIOD_MS = 50 ticks.
     os:
-      bsw_slot_periods: [1, 10]
+      bsw_slot_periods: [1, 50]
 
 # ============================================================
 # Explicit Signal-to-SWC strict mapping (SM6-STRICT-001)
@@ -1152,6 +1186,13 @@ swc_signal_mapping:
             signal: FZC_Virtual_Sensors_BrakeCurrent_mA
             interface: SRI_FZC_Virtual_Sensors_BrakeCurrent_mA
             sharing_group: sm3-cvc-provided-FZC_Virtual_Sensors-FZC_Virtual_Sensors_BrakeCurrent_mA
+            write_owner: false
+          - name: PP_FZC_Virtual_Sensors_LidarDistance_cm
+            direction: provided
+            message: FZC_Virtual_Sensors
+            signal: FZC_Virtual_Sensors_LidarDistance_cm
+            interface: SRI_FZC_Virtual_Sensors_LidarDistance_cm
+            sharing_group: sm3-cvc-provided-FZC_Virtual_Sensors-FZC_Virtual_Sensors_LidarDistance_cm
             write_owner: false
           - name: PP_FZC_Virtual_Sensors_BrakePos_ADC
             direction: provided
@@ -2265,6 +2306,13 @@ swc_signal_mapping:
             signal: FZC_Virtual_Sensors_BrakeCurrent_mA
             interface: SRI_FZC_Virtual_Sensors_BrakeCurrent_mA
             sharing_group: sm3-cvc-provided-FZC_Virtual_Sensors-FZC_Virtual_Sensors_BrakeCurrent_mA
+            write_owner: true
+          - name: PP_FZC_Virtual_Sensors_LidarDistance_cm
+            direction: provided
+            message: FZC_Virtual_Sensors
+            signal: FZC_Virtual_Sensors_LidarDistance_cm
+            interface: SRI_FZC_Virtual_Sensors_LidarDistance_cm
+            sharing_group: sm3-cvc-provided-FZC_Virtual_Sensors-FZC_Virtual_Sensors_LidarDistance_cm
             write_owner: true
           - name: PP_FZC_Virtual_Sensors_BrakePos_ADC
             direction: provided
@@ -3954,6 +4002,12 @@ swc_signal_mapping:
             signal: FZC_Virtual_Sensors_BrakeCurrent_mA
             interface: SRI_FZC_Virtual_Sensors_BrakeCurrent_mA
             sharing_group: sm3-fzc-required-FZC_Virtual_Sensors-FZC_Virtual_Sensors_BrakeCurrent_mA
+          - name: RP_FZC_Virtual_Sensors_LidarDistance_cm
+            direction: required
+            message: FZC_Virtual_Sensors
+            signal: FZC_Virtual_Sensors_LidarDistance_cm
+            interface: SRI_FZC_Virtual_Sensors_LidarDistance_cm
+            sharing_group: sm3-fzc-required-FZC_Virtual_Sensors-FZC_Virtual_Sensors_LidarDistance_cm
           - name: RP_FZC_Virtual_Sensors_BrakePos_ADC
             direction: required
             message: FZC_Virtual_Sensors
@@ -4436,6 +4490,12 @@ swc_signal_mapping:
             signal: FZC_Virtual_Sensors_BrakeCurrent_mA
             interface: SRI_FZC_Virtual_Sensors_BrakeCurrent_mA
             sharing_group: sm3-fzc-required-FZC_Virtual_Sensors-FZC_Virtual_Sensors_BrakeCurrent_mA
+          - name: RP_FZC_Virtual_Sensors_LidarDistance_cm
+            direction: required
+            message: FZC_Virtual_Sensors
+            signal: FZC_Virtual_Sensors_LidarDistance_cm
+            interface: SRI_FZC_Virtual_Sensors_LidarDistance_cm
+            sharing_group: sm3-fzc-required-FZC_Virtual_Sensors-FZC_Virtual_Sensors_LidarDistance_cm
           - name: RP_FZC_Virtual_Sensors_BrakePos_ADC
             direction: required
             message: FZC_Virtual_Sensors
@@ -5063,6 +5123,12 @@ swc_signal_mapping:
             signal: FZC_Virtual_Sensors_BrakeCurrent_mA
             interface: SRI_FZC_Virtual_Sensors_BrakeCurrent_mA
             sharing_group: sm3-fzc-required-FZC_Virtual_Sensors-FZC_Virtual_Sensors_BrakeCurrent_mA
+          - name: RP_FZC_Virtual_Sensors_LidarDistance_cm
+            direction: required
+            message: FZC_Virtual_Sensors
+            signal: FZC_Virtual_Sensors_LidarDistance_cm
+            interface: SRI_FZC_Virtual_Sensors_LidarDistance_cm
+            sharing_group: sm3-fzc-required-FZC_Virtual_Sensors-FZC_Virtual_Sensors_LidarDistance_cm
           - name: RP_FZC_Virtual_Sensors_BrakePos_ADC
             direction: required
             message: FZC_Virtual_Sensors
@@ -7535,7 +7601,7 @@ swc_signal_mapping:
             trigger: init
           - function: Swc_RzcSensorFeeder_MainFunction
             trigger: periodic
-            period_ms: 10
+            period_ms: 1
         Swc_TempMonitor:
           arxml_short_name: RZC_Swc_TempMonitor
           runnables:

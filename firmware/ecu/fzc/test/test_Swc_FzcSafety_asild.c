@@ -26,6 +26,7 @@ typedef unsigned short  uint16;
 typedef unsigned int   uint32;
 typedef signed short    sint16;
 typedef uint8           Std_ReturnType;
+typedef uint8           boolean;
 
 #define E_OK        0u
 #define E_NOT_OK    1u
@@ -52,6 +53,12 @@ typedef enum {
 #define FZC_SIG_STEER_FAULT        159u  /* FZC_SIG_STEERING_STATUS_STEER_FAULT_STATUS */
 #define FZC_SIG_VEHICLE_STATE      187u  /* FZC_SIG_VEHICLE_STATE_MODE */
 #define FZC_SIG_SELF_TEST_RESULT   201u
+#define FZC_SIG_LIDAR_ZONE          95u
+#define FZC_SIG_MOTOR_CUTOFF_REQ_REASON 117u
+#define FZC_LIDAR_ZONE_EMERGENCY     3u
+#define FZC_LIDAR_ZONE_CLEAR         0u
+#define FZC_LIDAR_ZONE_BRAKING       2u
+#define FZC_LIDAR_ZONE_FAULT         4u
 #define FZC_SIG_SAFETY_STATUS      202u
 #define FZC_SIG_FAULT_MASK         204u
 #define FZC_SIG_COUNT              205u
@@ -306,17 +313,16 @@ void test_Watchdog_feed_normal(void)
     TEST_ASSERT_EQUAL_UINT8(FZC_DIO_WATCHDOG_CH, mock_dio_last_channel);
 }
 
-/** @verifies SWR-FZC-025 — No watchdog toggle when any fault is active */
-void test_Watchdog_suppressed_on_fault(void)
+/** @verifies SWR-FZC-023, TSR-013 — a reset would clear the latch of a steering fault */
+void test_Watchdog_fed_with_a_steering_fault(void)
 {
-    /* Set a steering fault */
     mock_steer_fault = 1u;
 
     mock_dio_toggle_count = 0u;
     run_cycles(10u);
 
-    /* Watchdog should NOT toggle when a fault is present */
-    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_toggle_count);
+    TEST_ASSERT_TRUE(mock_dio_toggle_count >= 9u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[FZC_SIG_FAULT_MASK] & FZC_FAULT_WATCHDOG);
 }
 
 /* ==================================================================
@@ -360,8 +366,8 @@ void test_No_faults_clean_mask(void)
 /** @verifies SWR-FZC-025 — DTC reported if watchdog feed conditions fail */
 void test_DTC_on_watchdog_fail(void)
 {
-    /* Trigger a fault that suppresses watchdog feed */
-    mock_brake_fault = 1u;
+    /* SHUTDOWN suppresses the watchdog feed */
+    mock_rte_signals[FZC_SIG_VEHICLE_STATE] = FZC_STATE_SHUTDOWN;
 
     run_cycles(5u);
 
@@ -492,8 +498,8 @@ void test_Fault_single_lidar_only(void)
 }
 
 /** @verifies SWR-FZC-025
- *  Fault injection: watchdog suppressed on brake fault only */
-void test_FaultInj_watchdog_suppressed_brake_fault(void)
+ *  Fault injection: watchdog still fed with a brake fault, whose latch a reset would clear (SWR-FZC-023) */
+void test_FaultInj_watchdog_fed_brake_fault(void)
 {
     mock_steer_fault = 0u;
     mock_brake_fault = 1u;
@@ -502,8 +508,7 @@ void test_FaultInj_watchdog_suppressed_brake_fault(void)
     mock_dio_toggle_count = 0u;
     run_cycles(10u);
 
-    /* Watchdog should NOT toggle (brake is critical) */
-    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_toggle_count);
+    TEST_ASSERT_TRUE(mock_dio_toggle_count >= 9u);
 }
 
 /** @verifies SWR-FZC-025
@@ -572,11 +577,11 @@ void test_Watchdog_dio_alternates(void)
 
 /** @verifies SWR-FZC-025
  *  Fault injection: DTC reported when watchdog feed suppressed */
-void test_FaultInj_DTC_on_all_critical_faults(void)
+void test_FaultInj_DTC_when_the_feed_stops_in_shutdown(void)
 {
-    /* Both critical faults active */
     mock_steer_fault = 1u;
     mock_brake_fault = 1u;
+    mock_rte_signals[FZC_SIG_VEHICLE_STATE] = FZC_STATE_SHUTDOWN;
 
     run_cycles(3u);
 
@@ -666,19 +671,56 @@ void test_RxQuality_timed_out_after_grace_raises_bus_off(void)
 }
 
 /* ==================================================================
+ * SSR-FZC-012: motor cutoff request of the lidar
+ * ================================================================== */
+
+/** @verifies SSR-FZC-012 — emergency and fault zone ask for motor cutoff, reason lidar */
+void test_Lidar_emergency_requests_cutoff(void)
+{
+    mock_rte_signals[FZC_SIG_LIDAR_ZONE] = FZC_LIDAR_ZONE_EMERGENCY;
+    run_cycles(FZC_POST_INIT_GRACE_CYCLES + 1u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[FZC_SIG_MOTOR_CUTOFF]);
+    TEST_ASSERT_EQUAL_UINT32(2u, mock_rte_signals[FZC_SIG_MOTOR_CUTOFF_REQ_REASON]);
+    mock_rte_signals[FZC_SIG_LIDAR_ZONE] = FZC_LIDAR_ZONE_FAULT;
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[FZC_SIG_MOTOR_CUTOFF]);
+}
+
+/** @verifies SSR-FZC-012 — braking zone does not cut the motor, and the request ends with the zone */
+void test_Lidar_braking_no_cutoff(void)
+{
+    mock_rte_signals[FZC_SIG_LIDAR_ZONE] = FZC_LIDAR_ZONE_EMERGENCY;
+    run_cycles(FZC_POST_INIT_GRACE_CYCLES + 1u);
+    mock_rte_signals[FZC_SIG_LIDAR_ZONE] = FZC_LIDAR_ZONE_BRAKING;
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[FZC_SIG_MOTOR_CUTOFF]);
+}
+
+/** @verifies SSR-FZC-012 — the request does not stop the watchdog */
+void test_Lidar_emergency_keeps_watchdog(void)
+{
+    mock_rte_signals[FZC_SIG_LIDAR_ZONE] = FZC_LIDAR_ZONE_EMERGENCY;
+    run_cycles(FZC_POST_INIT_GRACE_CYCLES + 1u);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[FZC_DTC_WATCHDOG_FAIL]);
+}
+
+/* ==================================================================
  * Test runner
  * ================================================================== */
 
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_Lidar_emergency_requests_cutoff);
+    RUN_TEST(test_Lidar_braking_no_cutoff);
+    RUN_TEST(test_Lidar_emergency_keeps_watchdog);
 
     /* SWR-FZC-023: Initialization */
     RUN_TEST(test_Init);
 
     /* SWR-FZC-025: Watchdog feed */
     RUN_TEST(test_Watchdog_feed_normal);
-    RUN_TEST(test_Watchdog_suppressed_on_fault);
+    RUN_TEST(test_Watchdog_fed_with_a_steering_fault);
 
     /* SWR-FZC-023: Fault aggregation */
     RUN_TEST(test_Fault_aggregation);
@@ -695,12 +737,12 @@ int main(void)
     RUN_TEST(test_Fault_single_steer_only);
     RUN_TEST(test_Fault_single_brake_only);
     RUN_TEST(test_Fault_single_lidar_only);
-    RUN_TEST(test_FaultInj_watchdog_suppressed_brake_fault);
+    RUN_TEST(test_FaultInj_watchdog_fed_brake_fault);
     RUN_TEST(test_FaultInj_watchdog_feeds_with_lidar_fault_only);
     RUN_TEST(test_Safety_status_fault_on_steer);
     RUN_TEST(test_Safety_status_recovers_to_ok);
     RUN_TEST(test_Watchdog_dio_alternates);
-    RUN_TEST(test_FaultInj_DTC_on_all_critical_faults);
+    RUN_TEST(test_FaultInj_DTC_when_the_feed_stops_in_shutdown);
     RUN_TEST(test_FaultInj_double_init_resets_status);
 
     /* SWR-FZC-023: RX-quality-based bus-off detection */
@@ -723,5 +765,17 @@ int main(void)
 #define IOHWAB_H
 #define COM_H
 #define DEM_H
+#define WDGM_H
+
+/* WdgM gate: a permitted cycle is recorded like the WDI toggle WdgM makes for it */
+void WdgM_SetTriggerCondition(boolean allowed)
+{
+    if (allowed != FALSE) {
+        mock_dio_write_count++;
+        mock_dio_toggle_count++;
+        mock_dio_last_channel = FZC_DIO_WATCHDOG_CH;
+        mock_dio_last_level   = (uint8)(mock_dio_last_level ^ 1u);
+    }
+}
 
 #include "../src/Swc_FzcSafety.c"

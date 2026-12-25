@@ -13,6 +13,7 @@
  * @standard AUTOSAR, ISO 26262 Part 6
  * @copyright Taktflow Systems 2026
  */
+#include "Main_Tick.h"
 #include "Std_Types.h"
 #include "Cvc_Cfg.h"
 #ifdef SIL_DIAG
@@ -223,17 +224,19 @@ static const Swc_Pedal_ConfigType pedal_config = {
 
 /** WdgM supervised entity configuration */
 static const WdgM_SupervisedEntityConfigType wdgm_se_config[] = {
-    { 0u, 1u, 1u, 3u },   /* SE 0: Swc_Pedal         — 1 checkpoint/cycle, 3 failures tolerated */
-    { 1u, 1u, 1u, 3u },   /* SE 1: Swc_VehicleState  */
-    { 2u, 1u, 1u, 3u },   /* SE 2: Swc_EStop         */
-    { 3u, 1u, 3u, 3u },   /* SE 3: Swc_Heartbeat     — 1-3 checkpoints per 100ms WdgM cycle */
-    { 4u, 1u, 1u, 5u },   /* SE 4: Swc_Dashboard     — more tolerant (QM) */
+    /* id, min, max checkpoints per 100 ms cycle (100 ms / runnable period), failed cycles tolerated */
+    { 0u, 9u, 11u, 3u },   /* SE 0: Swc_Pedal, 10 ms */
+    { 1u, 9u, 11u, 3u },   /* SE 1: Swc_VehicleState, 10 ms */
+    { 2u, 9u, 11u, 3u },   /* SE 2: Swc_EStop, 10 ms */
+    { 3u, 1u, 3u, 3u },   /* SE 3: Swc_Heartbeat, 50 ms and its own checkpoint at TX */
+    { 4u, 9u, 11u, 5u },   /* SE 4: Swc_Dashboard, 10 ms (QM) */
 };
 
 static const WdgM_ConfigType wdgm_config = {
     .seConfig      = wdgm_se_config,
     .seCount       = (uint8)(sizeof(wdgm_se_config) / sizeof(wdgm_se_config[0])),
     .wdtDioChannel = 6u,
+    .expiredDemEventId = (uint8)CVC_DTC_WATCHDOG_FAULT,
 };
 
 /* ==================================================================
@@ -604,7 +607,7 @@ int main(void)
          * If these ran after RTE, PERIODIC TX would send stale/zero values. */
         if ((tick_us - last_10ms_us) >= 10000u)
         {
-            last_10ms_us = tick_us;
+            last_10ms_us = Main_TickAdvance(last_10ms_us, tick_us, 10000u);
             Spi_Hw_PollUdp();  /* Drain UDP pedal/E-Stop override socket */
             Swc_CvcCom_BridgeRxToRte();
             Swc_CvcCom_TransmitSchedule(tick_us / 1000u);
@@ -617,16 +620,16 @@ int main(void)
 
         /* 1ms task: RTE scheduler (dispatches runnables internally)
          * Main_Hw_GetTick() returns microseconds; 1ms = 1000us */
-        if ((tick_us - last_1ms_us) >= 1000u)
+        while ((tick_us - last_1ms_us) >= 1000u)
         {
-            last_1ms_us = tick_us;
+            last_1ms_us = Main_TickAdvance(last_1ms_us, tick_us, 1000u);
             Rte_MainFunction();
         }
 
         /* 100ms tasks: WdgM, Dem (DTC broadcast) */
         if ((tick_us - last_100ms_us) >= 100000u)
         {
-            last_100ms_us = tick_us;
+            last_100ms_us = Main_TickSupervision(last_100ms_us, tick_us, 100000u);
             WdgM_MainFunction();
             Dem_MainFunction();
             FiM_MainFunction();
@@ -635,7 +638,7 @@ int main(void)
         /* 5s debug task */
         if ((tick_us - last_5s_us) >= 5000000u)
         {
-            last_5s_us = tick_us;
+            last_5s_us = Main_TickAdvance(last_5s_us, tick_us, 5000000u);
             Main_Hw_DebugPrintStatus(tick_us);
 #ifdef SIL_DIAG
             (void)fprintf(stderr, "[MAIN] t=%us com_tx_calls=%u hb_sends=%u vs_sends=%u\n",

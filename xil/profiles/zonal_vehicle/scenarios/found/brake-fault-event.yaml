@@ -1,0 +1,10 @@
+schema: xil.scenario/1
+name: found-brake-fault-event
+notes: >-
+  Campaign 001, 5732942d1d28b4c0. The CVC took 59 ms from the Brake_Fault event to SAFE_STOP, SG-004 gives 50
+  (drive-chain.md R27).
+verifies: [SG-004, TSR-016]
+duration_ms: 12000
+steps:
+  - {at_ms: 9920, do: plant.brake_stuck, with: {pct: 40}}
+expect: []

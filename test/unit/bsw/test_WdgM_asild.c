@@ -442,6 +442,26 @@ void test_WdgM_GetLocalStatus_invalid_se(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies SWR-BSW-021 -- WdgM is the only WDI writer and the safety gate stops its trigger */
+void test_WdgM_trigger_condition_gates_feed(void)
+{
+    /* Run two consecutive OK cycles */
+    for (uint8 i = 0u; i < 5u; i++) {
+        WdgM_CheckpointReached(0u);
+    }
+    WdgM_CheckpointReached(1u);
+    WdgM_SetTriggerCondition(FALSE);
+    WdgM_MainFunction();
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_flip_count);
+    WdgM_SetTriggerCondition(TRUE);
+    for (uint8 i = 0u; i < 5u; i++) {
+        WdgM_CheckpointReached(0u);
+    }
+    WdgM_CheckpointReached(1u);
+    WdgM_MainFunction();
+    TEST_ASSERT_EQUAL_UINT8(1u, mock_dio_flip_count);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -465,6 +485,7 @@ int main(void)
     RUN_TEST(test_WdgM_MultipleSE_one_fails);
     RUN_TEST(test_WdgM_DioFlip_exactly_one_per_ok_cycle);
     RUN_TEST(test_WdgM_DioFlip_not_on_failure);
+    RUN_TEST(test_WdgM_trigger_condition_gates_feed);
     RUN_TEST(test_WdgM_Recovery_failed_to_ok);
     RUN_TEST(test_WdgM_DemIntegration_error_on_expiry);
     RUN_TEST(test_WdgM_Zero_checkpoints_all_fail);

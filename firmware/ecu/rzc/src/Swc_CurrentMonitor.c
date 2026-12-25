@@ -104,9 +104,10 @@ static void CM_DisableMotor(void)
 void Swc_CurrentMonitor_Init(void)
 {
     uint32 sum;
-    uint16 raw_mA;
+    uint16 counts;
     uint16 avg;
     uint8  i;
+    uint8  read_ok;
 
     /* Zero all state */
     CM_Initialized       = FALSE;
@@ -123,22 +124,29 @@ void Swc_CurrentMonitor_Init(void)
     }
 
     /* ----------------------------------------------------------
-     * Zero-cal: read 64 samples, compute average, validate range
+     * Zero-cal (SWR-RZC-008): motor disabled, 64 raw ADC samples
      * ---------------------------------------------------------- */
-    sum = 0u;
+    CM_DisableMotor();
+
+    sum     = 0u;
+    read_ok = TRUE;
     for (i = 0u; i < RZC_CURRENT_ZEROCAL_SAMPLES; i++) {
-        raw_mA = 0u;
-        (void)IoHwAb_ReadMotorCurrent(&raw_mA);
-        sum += (uint32)raw_mA;
+        counts = 0u;
+        if (IoHwAb_ReadMotorCurrentRaw(&counts) != E_OK) {
+            read_ok = FALSE;
+        }
+        sum += (uint32)counts;
     }
 
     avg = (uint16)(sum / (uint32)RZC_CURRENT_ZEROCAL_SAMPLES);
 
     /* Validate within center +/- range */
-    if ((avg >= (RZC_CURRENT_ZEROCAL_CENTER - RZC_CURRENT_ZEROCAL_RANGE)) &&
+    if ((read_ok == TRUE) &&
+        (avg >= (RZC_CURRENT_ZEROCAL_CENTER - RZC_CURRENT_ZEROCAL_RANGE)) &&
         (avg <= (RZC_CURRENT_ZEROCAL_CENTER + RZC_CURRENT_ZEROCAL_RANGE))) {
         CM_ZeroOffset  = avg;
         CM_ZeroCalDone = TRUE;
+        IoHwAb_SetMotorCurrentZero(avg);
     } else {
         /* Out of range: report DTC, zero-cal failed */
         Dem_ReportErrorStatus((uint8)RZC_DTC_ZERO_CAL, DEM_EVENT_STATUS_FAILED);
@@ -244,6 +252,15 @@ void Swc_CurrentMonitor_MainFunction(void)
                 }
             }
         }
+    }
+
+    /* SWR-RZC-008: without a calibration the threshold is 0, so the motor stays off */
+    if (CM_ZeroCalDone != TRUE) {
+        CM_OvercurrentActive = TRUE;
+        CM_RecoveryCycles    = 0u;
+        CM_DisableMotor();
+        /* Every cycle, so the Dem debounce confirms the DTC */
+        Dem_ReportErrorStatus((uint8)RZC_DTC_ZERO_CAL, DEM_EVENT_STATUS_FAILED);
     }
 
     /* -------------------------------------------------------

@@ -71,6 +71,40 @@ void SC_Relay_Energize(void)
     gioSetBit(SC_GIO_PORT_A, SC_PIN_RELAY, 1u);
 }
 
+void SC_Relay_TryEnergize(void)
+{
+    uint8 data[SC_CAN_DLC] = { 0u };
+    uint8 dlc;
+    uint16 current_ma;
+
+    if ((relay_killed == TRUE) || (relay_commanded == TRUE) ||
+        (SC_SelfTest_IsHealthy() == FALSE) || (SC_Heartbeat_IsAllAlive() == FALSE) ||
+        (SC_CAN_GetMessage(SC_MB_IDX_MOTOR_CURRENT, data, &dlc) == FALSE)) {
+        return;
+    }
+    current_ma = (uint16)(((uint16)data[3] << 8u) | (uint16)data[2]);
+    if (current_ma > SC_CREEP_CURRENT_THRESH) {
+        return;
+    }
+    SC_Relay_Energize();
+    SC_Plausibility_EndStartupGrace();
+    SC_Heartbeat_EndStartupGrace();
+}
+
+void SC_Relay_LatchAfterReset(void)
+{
+    relay_killed    = TRUE;
+    relay_commanded = FALSE;
+    kill_reason     = SC_KILL_REASON_RESET;
+    gioSetBit(SC_GIO_PORT_A, SC_PIN_RELAY, 0u);
+    gioSetBit(SC_PORT_LED_SYS, SC_PIN_LED_SYS, 1u);
+}
+
+boolean SC_Relay_IsEnergized(void)
+{
+    return ((relay_commanded == TRUE) && (relay_killed == FALSE)) ? TRUE : FALSE;
+}
+
 void SC_Relay_DeEnergize(void)
 {
 #ifdef PLATFORM_HIL
@@ -205,31 +239,6 @@ void SC_Relay_CheckTriggers(void)
 
 boolean SC_Relay_IsKilled(void)
 {
-#if defined(PLATFORM_POSIX) || defined(PLATFORM_HIL)
-    /* SIL/HIL: only CREEP_GUARD and ESTOP kills propagate to CVC. Others
-     * (HB_TIMEOUT, PLAUSIBILITY, E2E_FAIL, BUSOFF, BUS_SILENCE, READBACK,
-     * SELFTEST, ESM) get suppressed because:
-     *   - HB_TIMEOUT: boot-phase false kills before CVC finishes INIT
-     *     (chicken-and-egg on HIL where relay powers the CAN transceiver).
-     *   - PLAUSIBILITY: plant-sim's motor model does not match SC's
-     *     lockstep expected-current lookup closely enough in fault
-     *     scenarios, so overcurrent/stall tests spuriously trip SC and
-     *     drive CVC to SHUTDOWN via EVT_SC_KILL instead of the intended
-     *     SAFE_STOP path.
-     * CREEP_GUARD is the only SC-only detection the scenario set
-     * actually needs, and ESTOP is a hard safety override that must
-     * always propagate. */
-    if (relay_killed == TRUE) {
-        if (kill_reason == SC_KILL_REASON_CREEP_GUARD) {
-            return TRUE;
-        }
-        /* ESTOP also propagates via SC, but CVC already transitions to
-         * SAFE_STOP from its own 0x010 E-Stop_Command RX path — reporting
-         * via RelayEnergized here additionally fires EVT_SC_KILL which
-         * maps to SHUTDOWN, overshooting the intended SAFE_STOP verdict. */
-        return FALSE;
-    }
-#endif
     return relay_killed;
 }
 

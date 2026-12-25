@@ -1,0 +1,24 @@
+schema: xil.scenario/1
+name: legacy-hil-054-rzc-uds-ecu-reset
+seed: 1
+duration_ms: 9000
+steps:
+- at_ms: 6000
+  do: bus.inject
+  with:
+    id: 2018
+    data: '0211010000000000'
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: RZC_Heartbeat
+  after_ms: 8000
+  within_ms: 1000
+verifies:
+- SWR-RZC-DCM-002
+notes: 'Imported from test/hil/scenarios/hil_054_rzc_uds_ecu_reset.yaml, old id HIL-054.
+
+  Lost: check 1 (heartbeat): period 50 ms within 15 percent; only the standing cycle
+  time rule judges it.'

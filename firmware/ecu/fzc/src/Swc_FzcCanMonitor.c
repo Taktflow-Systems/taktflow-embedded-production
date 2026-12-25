@@ -46,6 +46,7 @@ static uint8   CanMon_Status;
 /** Silence counter: cycles since last RX notification */
 static uint16  CanMon_SilenceCount;
 static uint16  CanMon_GraceCycles;    /**< Boot grace period — suppress monitoring */
+static uint8   CanMon_FrameSeen;      /**< First frame ends the grace period early */
 
 /** Grace period: 500 cycles × 10ms = 5 seconds.
  *  Allows other ECUs time to boot and start sending CAN frames
@@ -69,6 +70,7 @@ void Swc_FzcCanMonitor_Init(void)
     CanMon_ErrWarnCount = 0u;
     CanMon_SafeLatched  = FALSE;
     CanMon_GraceCycles  = 0u;
+    CanMon_FrameSeen    = FALSE;
     CanMon_Initialized  = TRUE;
 }
 
@@ -89,6 +91,7 @@ static void CanMon_ApplySafeState(void)
 
     /* Continuous buzzer */
     (void)Rte_Write(FZC_SIG_BUZZER_PATTERN, (uint32)FZC_BUZZER_CONTINUOUS);
+    (void)Rte_Write(FZC_SIG_CAN_LOSS, 1u);
 
     /* Report CAN bus-off DTC */
     Dem_ReportErrorStatus(FZC_DTC_CAN_BUS_OFF, DEM_EVENT_STATUS_FAILED);
@@ -108,36 +111,16 @@ void Swc_FzcCanMonitor_Check(void)
         return;
     }
 
-    /* Safe state recovery: in production, safe-state latches forever
-     * (fail-closed). In HIL mode, allow recovery so transient boot
-     * errors don't permanently disable the ECU. */
-#ifdef PLATFORM_HIL
-    if (CanMon_SafeLatched == TRUE) {
-        /* Check if condition cleared — if so, unlatch */
-        Can_StateType cm = Can_GetControllerMode(0u);
-        uint8 t = 0u, r = 0u;
-        (void)Can_GetErrorCounters(0u, &t, &r);
-        if ((cm == CAN_CS_STARTED) && (t < 96u) && (r < 96u)) {
-            CanMon_SafeLatched = FALSE;
-            CanMon_Status = FZC_CAN_OK;
-            CanMon_SilenceCount = 0u;
-            CanMon_ErrWarnCount = 0u;
-        } else {
-            CanMon_ApplySafeState();
-            return;
-        }
-    }
-#else
+    /* SWR-FZC-024: the safe state holds until a power cycle, in every build */
     if (CanMon_SafeLatched == TRUE) {
         CanMon_ApplySafeState();
         return;
     }
-#endif
 
     /* Boot grace period — don't monitor until other ECUs have time to start.
      * In HIL, ECUs boot at different times (flash order, reset timing).
      * Without this, the silence counter latches before CVC/RZC come online. */
-    if (CanMon_GraceCycles < FZC_CAN_GRACE_CYCLES) {
+    if ((CanMon_FrameSeen == FALSE) && (CanMon_GraceCycles < FZC_CAN_GRACE_CYCLES)) {
         CanMon_GraceCycles++;
         CanMon_SilenceCount = 0u;
         return;
@@ -196,5 +179,6 @@ uint8 Swc_FzcCanMonitor_GetStatus(void)
 
 void Swc_FzcCanMonitor_NotifyRx(void)
 {
+    CanMon_FrameSeen    = TRUE;
     CanMon_SilenceCount = 0u;
 }

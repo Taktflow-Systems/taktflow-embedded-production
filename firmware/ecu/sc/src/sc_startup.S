@@ -134,6 +134,13 @@ _preamble_mem_wait:
     tst  r1, #0x100
     beq  _preamble_mem_wait
 
+    /* Keep SYSESR: getResetSource() in the HALCoGen startup clears it before main() */
+    mvn  r0, #0x1B                 @ r0 = 0xFFFFFFE4 (SYSESR)
+    ldr  r1, [r0]
+    movw r0, #:lower16:sc_reset_sysesr
+    movt r0, #:upper16:sc_reset_sysesr
+    str  r1, [r0]
+
     mvn  r0, #0xA3                 @ r0 = 0xFFFFFF5C (MINITGCR)
     mov  r1, #5
     str  r1, [r0]
@@ -585,6 +592,9 @@ _esmCcmErrorsClear_:
 /* --- _memInit_: hardware RAM initialization --- */
     .global _memInit_
 _memInit_:
+    movw r2, #:lower16:sc_reset_sysesr   @ the RAM init clears the kept cause: carry it over in r3
+    movt r2, #:upper16:sc_reset_sysesr
+    ldr r3, [r2]
     ldr r12, .LMINITGCR
     mov r4, #0xA
     str r4, [r12]
@@ -602,6 +612,7 @@ _memInit_:
 .Lmskip:
     mov r4, #5
     str r4, [r12]
+    str r3, [r2]
     bx  lr
 
     .global _checkMemInitOn_
@@ -1069,5 +1080,12 @@ _pmuGetOverflow_:
     sub r1, r1, #1
     mcr p15, #0, r1, c9, c12, #3
     bx  lr
+
+/* Reset cause for hw_reset_is_power_on(); no-init, so __TI_auto_init leaves it */
+    .section .TI.noinit,"aw",%nobits
+    .balign 4
+    .global sc_reset_sysesr
+sc_reset_sysesr:
+    .space 4
 
     .end

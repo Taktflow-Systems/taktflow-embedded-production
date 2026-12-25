@@ -25,6 +25,7 @@
  * @standard AUTOSAR, ISO 26262 Part 6
  * @copyright Taktflow Systems 2026
  */
+#include "Main_Tick.h"
 #include "Std_Types.h"
 #include "Rzc_Cfg.h"
 
@@ -44,6 +45,8 @@
 #include "CanTp.h"
 #include "Dcm.h"
 #include "Rte.h"
+#include "Pwm.h"
+#include "Dio.h"
 #include "IoHwAb.h"
 #include "CanSM.h"
 #include "Xcp.h"
@@ -140,6 +143,16 @@ static const Adc_ConfigType adc_config = {
     .resolution = 12u,
 };
 
+/** PWM driver configuration */
+static const Pwm_ChannelConfigType pwm_channels[] = {
+    { .frequency = 20000u, .defaultDuty = 0u, .polarity = PWM_HIGH, .idleState = PWM_LOW },  /* Ch 0: motor bridge */
+};
+
+static const Pwm_ConfigType pwm_config = {
+    .numChannels = 1u,
+    .channels    = pwm_channels,
+};
+
 /** IoHwAb channel mapping for RZC */
 static const IoHwAb_ConfigType iohwab_config = {
     .MotorCurrentAdcGroup = 0u,  /* ADC group for motor current (ACS723)    */
@@ -151,6 +164,8 @@ static const IoHwAb_ConfigType iohwab_config = {
     .MotorTempAdcCh  = 1u,   /* ADC1_CH1 (PA1) — NTC thermistor           */
     .BatteryAdcCh    = 2u,   /* ADC1_CH2 (PA2) — voltage divider          */
     .EncoderTimCh    = 0u,   /* TIM4 encoder mode — PB6/PB7               */
+    .MotorDirAChannel = 1u,  /* forward: its own logical output */
+    .MotorDirBChannel = 2u,  /* reverse: its own logical output */
     .EStopDioChannel = 3u,
     .WdiDioChannel   = RZC_SAFETY_WDI_CHANNEL,  /* PB4 TPS3823 WDI */
     .MotorREnChannel = RZC_MOTOR_R_EN_CHANNEL,   /* R_EN GPIO       */
@@ -159,19 +174,21 @@ static const IoHwAb_ConfigType iohwab_config = {
 
 /** WdgM supervised entity configuration */
 static const WdgM_SupervisedEntityConfigType wdgm_se_config[] = {
-    { 0u, 1u, 1u, 3u },   /* SE 0: Swc_Motor           — ASIL D, 3 failures tolerated */
-    { 1u, 1u, 1u, 3u },   /* SE 1: Swc_CurrentMonitor  — ASIL A */
-    { 2u, 1u, 1u, 3u },   /* SE 2: Swc_Encoder         — ASIL C */
-    { 3u, 1u, 1u, 5u },   /* SE 3: Swc_TempMonitor     — ASIL A, more tolerant */
-    { 4u, 1u, 1u, 5u },   /* SE 4: Swc_Battery         — QM, more tolerant */
-    { 5u, 1u, 1u, 3u },   /* SE 5: Swc_Heartbeat       — ASIL C */
-    { 6u, 1u, 1u, 3u },   /* SE 6: Swc_RzcSafety       — ASIL D */
+    /* id, min, max checkpoints per 100 ms cycle (100 ms / runnable period), failed cycles tolerated */
+    { 0u, 90u, 110u, 3u },   /* SE 0: Swc_CurrentMonitor, 1 ms */
+    { 1u, 9u, 11u, 3u },   /* SE 1: Swc_Motor, 10 ms */
+    { 2u, 9u, 11u, 3u },   /* SE 2: Swc_Encoder, 10 ms */
+    { 3u, 1u, 1u, 5u },   /* SE 3: Swc_TempMonitor, 100 ms */
+    { 4u, 1u, 1u, 5u },   /* SE 4: Swc_Battery, 100 ms */
+    { 5u, 1u, 3u, 3u },   /* SE 5: Swc_Heartbeat, 50 ms */
+    { 6u, 9u, 11u, 3u },  /* SE 6: Swc_RzcSafety, 10 ms */
 };
 
 static const WdgM_ConfigType wdgm_config = {
     .seConfig      = wdgm_se_config,
     .seCount       = (uint8)(sizeof(wdgm_se_config) / sizeof(wdgm_se_config[0])),
     .wdtDioChannel = RZC_SAFETY_WDI_CHANNEL,  /* PB4 — TPS3823 WDI */
+    .expiredDemEventId = (uint8)RZC_DTC_WATCHDOG_FAIL,
 };
 
 /* ==================================================================
@@ -425,6 +442,8 @@ int main(void)
     CanTp_Init(&rzc_cantp_config);
     Dcm_Init(&rzc_dcm_config);
     Adc_Init(&adc_config);
+    Pwm_Init(&pwm_config);   /* without these two the drivers refuse every output write */
+    Dio_Init();
     IoHwAb_Init(&iohwab_config);
     Rte_Init(&rzc_rte_config);
 
@@ -465,8 +484,6 @@ int main(void)
 #endif
     (void)Can_SetControllerMode(0u, CAN_CS_STARTED);
     Det_ReportRuntimeError(DET_MODULE_RZC_MAIN, 0u, MAIN_API_INIT, DET_E_DBG_CAN_STARTED);
-
-    Main_Hw_CanTxDiagTest();
 
     /* ---- Step 6: Request BSW RUN mode (if self-test passed) ---- */
     if (self_test_result == RZC_SELF_TEST_PASS)
@@ -524,16 +541,16 @@ int main(void)
 
         /* 1ms task: RTE scheduler (dispatches runnables internally)
          * Main_Hw_GetTick() returns microseconds; 1ms = 1000us */
-        if ((tick_us - last_1ms_us) >= 1000u)
+        while ((tick_us - last_1ms_us) >= 1000u)
         {
-            last_1ms_us = tick_us;
+            last_1ms_us = Main_TickAdvance(last_1ms_us, tick_us, 1000u);
             Rte_MainFunction();
         }
 
         /* 10ms tasks: CanTp, Dcm, BswM */
         if ((tick_us - last_10ms_us) >= 10000u)
         {
-            last_10ms_us = tick_us;
+            last_10ms_us = Main_TickAdvance(last_10ms_us, tick_us, 10000u);
             CanTp_MainFunction();
             Dcm_MainFunction();
             BswM_MainFunction();
@@ -543,7 +560,7 @@ int main(void)
         /* 100ms tasks: WdgM, Dem (DTC broadcast) */
         if ((tick_us - last_100ms_us) >= 100000u)
         {
-            last_100ms_us = tick_us;
+            last_100ms_us = Main_TickSupervision(last_100ms_us, tick_us, 100000u);
             WdgM_MainFunction();
             Dem_MainFunction();
         }
@@ -551,7 +568,7 @@ int main(void)
         /* 5s debug task: platform-specific status print (UART on STM32, no-op on POSIX) */
         if ((tick_us - last_5s_us) >= 5000000u)
         {
-            last_5s_us = tick_us;
+            last_5s_us = Main_TickAdvance(last_5s_us, tick_us, 5000000u);
             Main_Hw_DebugPrintStatus(tick_us);
         }
     }

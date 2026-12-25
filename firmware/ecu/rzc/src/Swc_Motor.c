@@ -13,7 +13,7 @@
  *           3.  If SAFE_STOP -> force torque to 0
  *           4.  Apply mode-based torque limiting (RUN/DEGRADED/LIMP)
  *           5.  Apply thermal derating
- *           6.  Command timeout detection (10 cycles = 100ms at 10ms period)
+ *           6.  Command timeout: no valid command for 100ms (Com reception status)
  *           7.  Determine direction from torque sign
  *           8.  Dead-time sequencing on direction change
  *           9.  Shoot-through protection (software check)
@@ -41,6 +41,7 @@
 #include <stdio.h>
 #endif
 #include "Rte.h"
+#include "Com.h"
 #include "Dem.h"
 
 /* ==================================================================
@@ -49,6 +50,12 @@
 
 /** Command timeout threshold in cycles: 100ms / 10ms = 10 cycles */
 #define MOTOR_CMD_TIMEOUT_CYCLES   10u
+
+/** Cycles of those that pass before Com reports TIMED_OUT (30 ms deadline of Torque_Request) */
+#define MOTOR_CMD_COM_DEADLINE_CYCLES  3u
+/* No command ever: 1 s for the peers to boot, as the CAN silence arming of Swc_RzcSafety */
+#define MOTOR_CMD_NEVER_CYCLES       100u
+#define MOTOR_ALIVE_STALL_LIMIT        2u  /* 10 ms jitter between sender and this task */
 
 /* ==================================================================
  * Module State (all static file-scope -- ASIL D: no dynamic memory)
@@ -75,6 +82,12 @@ static uint8   Motor_FaultLatched;
 /** Shoot-through fault latch (permanent until power cycle) */
 static uint8   Motor_ShootThroughLatched;
 
+/** CAN bus loss seen: motor off until a power cycle (SWR-RZC-024) */
+static uint8   Motor_CanLossLatched;
+
+/** Cycles with a fresh PDU but an alive counter that did not advance */
+static uint8   Motor_AliveStallCycles;
+
 /** Command timeout counter (cycles since last new command) */
 static uint16  Motor_CmdTimeoutCycles;
 
@@ -90,8 +103,13 @@ static uint8   Motor_DeadtimeActive;
 /** Previous torque command value (for new-command detection) */
 static sint16  Motor_PrevTorqueCmd;
 
-/** Previous torque command raw uint32 (for timeout comparison) */
-static uint32  Motor_PrevTorqueCmdRaw;
+/** E2E alive counter of the last command seen: a change is a new valid message */
+static uint32  Motor_CmdAlive;
+
+/** A command was received since start-up: only then can it be lost */
+static uint8   Motor_CmdSeen;
+static uint8   Motor_CmdEverReceived;  /* in any vehicle state */
+static uint8   Motor_CmdNeverCycles;
 
 /* ==================================================================
  * Private Helper: Absolute value of sint16
@@ -159,6 +177,23 @@ static uint8 Motor_GetModeTorqueLimit(uint8 state)
     return limit;
 }
 
+/**
+ * @brief  Publish the motor state to Motor_Status (0x300) and Motor_Current (0x301).
+ * @note   Com sends these RTE slots; a slot nobody writes is sent as 0 (SWR-RZC-007).
+ */
+static void Motor_WriteOutputs(uint16 torque_echo, uint8 direction, uint8 enable, uint8 fault)
+{
+    uint32 reverse = (direction == RZC_DIR_REVERSE) ? 1u : 0u;
+
+    (void)Rte_Write(RZC_SIG_TORQUE_ECHO, (uint32)torque_echo);
+    (void)Rte_Write(RZC_SIG_MOTOR_STATUS_TORQUE_ECHO, (uint32)torque_echo);
+    (void)Rte_Write(RZC_SIG_MOTOR_DIR, (uint32)direction);
+    (void)Rte_Write(RZC_SIG_MOTOR_CURRENT_DIR_IS_REVERSE, reverse);
+    (void)Rte_Write(RZC_SIG_MOTOR_ENABLE, (uint32)enable);
+    (void)Rte_Write(RZC_SIG_MOTOR_CURRENT_MOTOR_ENABLE, (uint32)enable);
+    (void)Rte_Write(RZC_SIG_MOTOR_FAULT, (uint32)fault);
+}
+
 /* ==================================================================
  * API: Swc_Motor_Init
  * ================================================================== */
@@ -171,12 +206,17 @@ void Swc_Motor_Init(void)
     Motor_Fault              = RZC_MOTOR_NO_FAULT;
     Motor_FaultLatched       = FALSE;
     Motor_ShootThroughLatched = FALSE;
+    Motor_CanLossLatched     = FALSE;
+    Motor_AliveStallCycles   = 0u;
     Motor_CmdTimeoutCycles   = 0u;
     Motor_CmdTimedOut        = FALSE;
     Motor_RecoveryCount      = 0u;
     Motor_DeadtimeActive     = FALSE;
     Motor_PrevTorqueCmd      = 0;
-    Motor_PrevTorqueCmdRaw   = 0u;
+    Motor_CmdAlive           = 0u;
+    Motor_CmdSeen            = FALSE;
+    Motor_CmdEverReceived    = FALSE;
+    Motor_CmdNeverCycles     = 0u;
 
     /* Ensure motor outputs are in safe state on init */
     Motor_DisableOutputs();
@@ -208,6 +248,10 @@ void Swc_Motor_MainFunction(void)
     uint16 duty_hw;
     uint8  enable_motor;
     uint8  new_cmd_received;
+    uint32 cmd_alive;
+    uint32 battery_status;
+    uint32 safety_faults;
+    Com_SignalQualityType cmd_quality;
 
     /* ----------------------------------------------------------
      * Guard: not initialized -> safe state
@@ -240,21 +284,53 @@ void Swc_Motor_MainFunction(void)
         derating_pct = 100u;
     }
 
+    /* SWR-RZC-024: the safety component reports CAN loss; off until power cycle */
+    safety_faults = 0u;
+    (void)Rte_Read(RZC_SIG_FAULT_MASK, &safety_faults);
+    if ((safety_faults & (uint32)RZC_FAULT_CAN) != 0u) {
+        Motor_CanLossLatched = TRUE;
+    }
+    if (Motor_CanLossLatched == TRUE) {
+        Motor_DisableOutputs();
+        Motor_Direction      = RZC_DIR_STOP;
+        Motor_DutyPct        = 0u;
+        Motor_DeadtimeActive = FALSE;
+        Motor_RecoveryCount  = 0u;
+        Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)Motor_Fault);
+        return;
+    }
+
+    /* SWR-RZC-016: a CVC that never sends leaves the torque at 0 and gets a trouble code */
+    if (Com_GetRxPduQuality(RZC_COM_RX_TORQUE_REQUEST) == COM_SIGNAL_QUALITY_FRESH) {
+        Motor_CmdEverReceived = TRUE;
+    }
+    if (Motor_CmdEverReceived == FALSE) {
+        if (Motor_CmdNeverCycles < MOTOR_CMD_NEVER_CYCLES) {
+            Motor_CmdNeverCycles++;
+        } else {
+            Dem_ReportErrorStatus(RZC_DTC_CMD_TIMEOUT, DEM_EVENT_STATUS_FAILED);
+        }
+    }
+
+    /* SWR-RZC-018: critical under or overvoltage disables the motor */
+    battery_status = RZC_BATT_STATUS_NORMAL;
+    (void)Rte_Read(RZC_SIG_BATTERY_STATUS, &battery_status);
+
     /* ----------------------------------------------------------
      * Step 2: If ESTOP or INIT or SHUTDOWN -> immediate disable
      * ---------------------------------------------------------- */
     if ((estop_active != 0u) ||
         (vehicle_state == RZC_STATE_INIT) ||
-        (vehicle_state == RZC_STATE_SHUTDOWN)) {
+        (vehicle_state == RZC_STATE_SHUTDOWN) ||
+        (battery_status == RZC_BATT_STATUS_DISABLE_LOW) ||
+        (battery_status == RZC_BATT_STATUS_DISABLE_HIGH)) {
         Motor_DisableOutputs();
         Motor_Direction = RZC_DIR_STOP;
         Motor_DutyPct   = 0u;
+        Motor_RecoveryCount = 0u;
 
         /* Write safe outputs to RTE */
-        (void)Rte_Write(RZC_SIG_TORQUE_ECHO, 0u);
-        (void)Rte_Write(RZC_SIG_MOTOR_DIR, (uint32)RZC_DIR_STOP);
-        (void)Rte_Write(RZC_SIG_MOTOR_ENABLE, 0u);
-        (void)Rte_Write(RZC_SIG_MOTOR_FAULT, (uint32)Motor_Fault);
+        Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)Motor_Fault);
         return;
     }
 
@@ -291,37 +367,47 @@ void Swc_Motor_MainFunction(void)
      * ---------------------------------------------------------- */
     derated_torque = (sint16)(((sint32)limited_torque * (sint32)derating_pct) / (sint32)100);
 
-    /* ----------------------------------------------------------
-     * Step 6: Command timeout detection
-     *         If torque command unchanged for 10 cycles -> timeout
-     *         After timeout, require 5 valid (changed) commands
-     * ---------------------------------------------------------- */
+    /* Step 6 (SWR-RZC-016): no valid Torque_Request for 100ms -> timeout, judged by
+     * Com's reception status. A steady value is not a lost command. */
     new_cmd_received = FALSE;
 
-    if ((rte_torque_raw != Motor_PrevTorqueCmdRaw) || (rte_torque_raw == 0u)) {
-        /* Value changed → CVC is alive.
-         * Zero torque → intentional idle; don't flag CVC loss even if
-         * the value stays at 0 for many cycles (motor is safely off). */
-        new_cmd_received   = TRUE;
-        Motor_PrevTorqueCmdRaw = rte_torque_raw;
+    cmd_quality = Com_GetRxPduQuality(RZC_COM_RX_TORQUE_REQUEST);
+    if (cmd_quality == COM_SIGNAL_QUALITY_FRESH) {
+        cmd_alive = 0u;
+        (void)Rte_Read(RZC_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER, &cmd_alive);
+        new_cmd_received       = (cmd_alive != Motor_CmdAlive) ? TRUE : FALSE;
+        Motor_CmdAlive         = cmd_alive;
+        Motor_CmdSeen          = TRUE;
         Motor_CmdTimeoutCycles = 0u;
+        /* Recovery needs consecutive commands: a counter that stands still breaks the run */
+        if (new_cmd_received == TRUE) {
+            Motor_AliveStallCycles = 0u;
+        } else if (Motor_AliveStallCycles < MOTOR_ALIVE_STALL_LIMIT) {
+            Motor_AliveStallCycles++;
+        } else {
+            Motor_RecoveryCount = 0u;
+        }
     } else {
-        if (Motor_CmdTimeoutCycles < 0xFFFFu) {
+        Motor_RecoveryCount = 0u;   /* recovery needs consecutive valid commands */
+        if ((Motor_CmdSeen == TRUE) && (Motor_CmdTimeoutCycles < 0xFFFFu)) {
             Motor_CmdTimeoutCycles++;
         }
     }
 
     Motor_PrevTorqueCmd = torque_cmd;
 
+    /* TSR-024: three failed E2E checks ask for the safe default now, not after the timeout */
+    if ((cmd_quality == COM_SIGNAL_QUALITY_E2E_FAIL) && (Motor_CmdSeen == TRUE)) {
+        Motor_CmdTimeoutCycles = MOTOR_CMD_TIMEOUT_CYCLES;
+    }
+
     if (Motor_CmdTimedOut == FALSE) {
         /* Check for timeout condition */
-        if (Motor_CmdTimeoutCycles >= MOTOR_CMD_TIMEOUT_CYCLES) {
+        if (Motor_CmdTimeoutCycles >= (MOTOR_CMD_TIMEOUT_CYCLES - MOTOR_CMD_COM_DEADLINE_CYCLES)) {
             Motor_CmdTimedOut = TRUE;
             Motor_RecoveryCount = 0u;
 
-            /* Report DTC */
             Motor_Fault = RZC_MOTOR_CMD_TIMEOUT;
-            Dem_ReportErrorStatus(RZC_DTC_CMD_TIMEOUT, DEM_EVENT_STATUS_FAILED);
         }
     } else {
         /* In timeout state: count valid changed commands for recovery */
@@ -339,8 +425,9 @@ void Swc_Motor_MainFunction(void)
         }
     }
 
-    /* If timed out, force torque to 0 */
+    /* If timed out, force torque to 0; report each cycle so that Dem confirms */
     if (Motor_CmdTimedOut == TRUE) {
+        Dem_ReportErrorStatus(RZC_DTC_CMD_TIMEOUT, DEM_EVENT_STATUS_FAILED);
         derated_torque = 0;
     }
 
@@ -377,10 +464,7 @@ void Swc_Motor_MainFunction(void)
             Motor_Direction = RZC_DIR_STOP;
             Motor_DutyPct   = 0u;
 
-            (void)Rte_Write(RZC_SIG_TORQUE_ECHO, 0u);
-            (void)Rte_Write(RZC_SIG_MOTOR_DIR, (uint32)RZC_DIR_STOP);
-            (void)Rte_Write(RZC_SIG_MOTOR_ENABLE, 0u);
-            (void)Rte_Write(RZC_SIG_MOTOR_FAULT, (uint32)Motor_Fault);
+            Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)Motor_Fault);
             return;
         }
     } else if ((new_direction != Motor_Direction) &&
@@ -396,10 +480,7 @@ void Swc_Motor_MainFunction(void)
         Motor_DutyPct   = 0u;
 
         /* Write outputs to RTE */
-        (void)Rte_Write(RZC_SIG_TORQUE_ECHO, 0u);
-        (void)Rte_Write(RZC_SIG_MOTOR_DIR, (uint32)RZC_DIR_STOP);
-        (void)Rte_Write(RZC_SIG_MOTOR_ENABLE, 0u);
-        (void)Rte_Write(RZC_SIG_MOTOR_FAULT, (uint32)Motor_Fault);
+        Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)Motor_Fault);
         return;
     } else {
         /* No direction change, or transitioning to/from STOP */
@@ -419,10 +500,7 @@ void Swc_Motor_MainFunction(void)
         Motor_DutyPct   = 0u;
         Motor_Direction = RZC_DIR_STOP;
 
-        (void)Rte_Write(RZC_SIG_TORQUE_ECHO, 0u);
-        (void)Rte_Write(RZC_SIG_MOTOR_DIR, (uint32)RZC_DIR_STOP);
-        (void)Rte_Write(RZC_SIG_MOTOR_ENABLE, 0u);
-        (void)Rte_Write(RZC_SIG_MOTOR_FAULT, (uint32)RZC_MOTOR_SHOOT_THROUGH);
+        Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)RZC_MOTOR_SHOOT_THROUGH);
         return;
     }
 
@@ -520,8 +598,6 @@ void Swc_Motor_MainFunction(void)
     /* ----------------------------------------------------------
      * Step 15: Write outputs to RTE
      * ---------------------------------------------------------- */
-    (void)Rte_Write(RZC_SIG_TORQUE_ECHO, (uint32)((uint16)Motor_AbsSint16(derated_torque)));
-    (void)Rte_Write(RZC_SIG_MOTOR_DIR, (uint32)Motor_Direction);
-    (void)Rte_Write(RZC_SIG_MOTOR_ENABLE, (uint32)enable_motor);
-    (void)Rte_Write(RZC_SIG_MOTOR_FAULT, (uint32)Motor_Fault);
+    Motor_WriteOutputs(Motor_AbsSint16(derated_torque), (uint8)Motor_Direction,
+                       enable_motor, (uint8)Motor_Fault);
 }

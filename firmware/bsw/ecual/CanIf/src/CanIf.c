@@ -70,6 +70,14 @@ Std_ReturnType CanIf_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr)
     return (result == CAN_OK) ? E_OK : E_NOT_OK;
 }
 
+Std_ReturnType CanIf_CancelTransmit(PduIdType TxPduId)
+{
+    if ((canif_initialized == FALSE) || (canif_config == NULL_PTR) || (TxPduId >= canif_config->txPduCount)) {
+        return E_NOT_OK;
+    }
+    return (Can_CancelPending(canif_config->txPduConfig[TxPduId].CanId) == TRUE) ? E_OK : E_NOT_OK;
+}
+
 void CanIf_RxIndication(Can_IdType CanId, const uint8* SduPtr, uint8 Dlc)
 {
     PduInfoType pdu_info;

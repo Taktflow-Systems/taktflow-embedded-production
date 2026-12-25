@@ -31,8 +31,9 @@ steps:
 verdicts:
   - type: signal_range
     can_id: 0x301
+    field: Motor_Current_Phase_mA
     min: 100
-    description: "Motor current non-zero (min 100 counts)"
+    description: "Motor current non-zero (min 100 mA)"
 
 teardown:
   - action: inject_can

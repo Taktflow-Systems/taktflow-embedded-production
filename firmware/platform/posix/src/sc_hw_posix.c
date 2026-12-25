@@ -37,6 +37,11 @@
 #include <stdlib.h>
 #include <time.h>
 #include <stdio.h>
+
+/* SIL time service (Sil_Time.c). Sil_Time.h cannot be included: Platform_Types.h clashes with sc_types.h */
+extern void   Sil_Time_Init(void);
+extern void   Sil_Time_Sleep(uint32 period_us);
+extern uint32 Sil_Time_GetTickUs(void);
 #endif
 
 /* ==================================================================
@@ -47,9 +52,12 @@
 static uint8 gio_pin_state[2u][8u];
 static uint8 gio_pin_dir[2u][8u];
 
-/** RTI tick tracking */
+/** RTI tick period in virtual microseconds (SIL_TIME_SCALE aware) */
+#define SC_RTI_PERIOD_US  10000u
+
+/** RTI tick tracking: virtual time of the last tick boundary */
 #ifndef PLATFORM_POSIX_TEST
-static struct timespec rti_last_tick;
+static uint32 rti_last_tick_us;
 #endif
 static boolean rti_running = FALSE;
 
@@ -70,15 +78,23 @@ static const uint32 mb_can_id[6u] = {
 };
 
 #ifndef PLATFORM_POSIX_TEST
-/** Per-mailbox RX buffer — filled once per tick, served per mailbox query */
-static struct {
+/* Frames kept per mailbox: a late simulated SC gets them in order, as a target that polls between them */
+#define SC_RX_FIFO_DEPTH  4u
+
+/** One received frame waiting to be read */
+typedef struct {
     uint8 data[8];
     uint8 dlc;
     boolean valid;
-} rx_slot[6u];
+} sc_rx_slot_t;
 
-/** Flag: buffer has been drained for this tick */
-static boolean rx_drained = FALSE;
+/** Per-mailbox RX buffer, oldest first */
+static sc_rx_slot_t rx_fifo[6u][SC_RX_FIFO_DEPTH];
+
+#ifdef PLATFORM_HIL
+/** UDS request mailbox: newest frame, kept until read */
+static sc_rx_slot_t diag_slot;
+#endif
 #endif
 
 /* ==================================================================
@@ -114,7 +130,8 @@ void gioInit(void)
 void rtiInit(void)
 {
 #ifndef PLATFORM_POSIX_TEST
-    clock_gettime(CLOCK_MONOTONIC, &rti_last_tick);
+    Sil_Time_Init();
+    rti_last_tick_us = Sil_Time_GetTickUs();
 #endif
 }
 
@@ -125,13 +142,17 @@ void rtiStartCounter(void)
 {
     rti_running = TRUE;
 #ifndef PLATFORM_POSIX_TEST
-    clock_gettime(CLOCK_MONOTONIC, &rti_last_tick);
+    rti_last_tick_us = Sil_Time_GetTickUs();
 #endif
 }
 
 /**
- * @brief  Check if RTI tick flag is set (10ms elapsed)
- * @return TRUE if 10ms has elapsed since last clear
+ * @brief  Check if RTI tick flag is set (10ms of virtual time elapsed)
+ *
+ * Sleeps until the next tick boundary when none is due, so the main loop
+ * does not burn a CPU core by polling.
+ *
+ * @return TRUE if 10ms has elapsed since the last tick boundary
  */
 boolean rtiIsTickPending(void)
 {
@@ -140,31 +161,27 @@ boolean rtiIsTickPending(void)
     }
 
 #ifndef PLATFORM_POSIX_TEST
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
+    uint32 elapsed_us = Sil_Time_GetTickUs() - rti_last_tick_us;
 
-    uint32 elapsed_us = (uint32)(
-        ((now.tv_sec - rti_last_tick.tv_sec) * 1000000u) +
-        ((now.tv_nsec - rti_last_tick.tv_nsec) / 1000u)
-    );
-
-    if (elapsed_us >= 10000u) {  /* 10ms = 10000us */
+    if (elapsed_us >= SC_RTI_PERIOD_US) {
         return TRUE;
     }
+    Sil_Time_Sleep(SC_RTI_PERIOD_US - elapsed_us);
 #endif
 
     return FALSE;
 }
 
 /**
- * @brief  Clear RTI tick flag — update last-tick timestamp
+ * @brief  Clear RTI tick flag — advance by whole periods so the tick does not drift
+ * @note   As on the RTI compare unit, missed periods leave one pending flag, not a burst.
  */
 void rtiClearTick(void)
 {
 #ifndef PLATFORM_POSIX_TEST
-    clock_gettime(CLOCK_MONOTONIC, &rti_last_tick);
-    /* Reset per-tick CAN RX buffer so next SC_CAN_Receive() drains fresh */
-    rx_drained = FALSE;
+    uint32 elapsed_us = Sil_Time_GetTickUs() - rti_last_tick_us;
+
+    rti_last_tick_us += elapsed_us - (elapsed_us % SC_RTI_PERIOD_US);
 #endif
 }
 
@@ -267,6 +284,69 @@ static void sc_posix_can_init(void)
 #endif
 }
 
+#ifndef PLATFORM_POSIX_TEST
+static void sc_slot_store(sc_rx_slot_t* slot, const struct can_frame* frame)
+{
+    uint8 j;
+    uint8 rx_dlc = frame->can_dlc;
+
+    if (rx_dlc > 8u) {
+        rx_dlc = 8u;
+    }
+    for (j = 0u; j < rx_dlc; j++) {
+        slot->data[j] = frame->data[j];
+    }
+    slot->dlc   = rx_dlc;
+    slot->valid = TRUE;
+}
+
+static boolean sc_slot_take(sc_rx_slot_t* slot, uint8* data, uint8* dlc)
+{
+    uint8 i;
+
+    if (slot->valid == FALSE) {
+        return FALSE;
+    }
+    for (i = 0u; i < slot->dlc; i++) {
+        data[i] = slot->data[i];
+    }
+    *dlc = slot->dlc;
+    slot->valid = FALSE;
+    return TRUE;
+}
+
+/* Append to a mailbox; when it is full the oldest frame goes, the newest data survives */
+static void sc_fifo_store(sc_rx_slot_t* fifo, const struct can_frame* frame)
+{
+    uint8 i = 0u;
+
+    while ((i < SC_RX_FIFO_DEPTH) && (fifo[i].valid == TRUE)) {
+        i++;
+    }
+    if (i == SC_RX_FIFO_DEPTH) {
+        for (i = 1u; i < SC_RX_FIFO_DEPTH; i++) {
+            fifo[i - 1u] = fifo[i];
+        }
+        i = SC_RX_FIFO_DEPTH - 1u;
+    }
+    sc_slot_store(&fifo[i], frame);
+}
+
+static boolean sc_fifo_take(sc_rx_slot_t* fifo, uint8* data, uint8* dlc)
+{
+    uint8 i;
+
+    if (sc_slot_take(&fifo[0], data, dlc) == FALSE) {
+        return FALSE;
+    }
+    for (i = 1u; i < SC_RX_FIFO_DEPTH; i++) {
+        fifo[i - 1u] = fifo[i];
+    }
+    fifo[SC_RX_FIFO_DEPTH - 1u].valid = FALSE;
+    return TRUE;
+}
+#endif
+
 /**
  * @brief  Read DCAN1 register (POSIX: return simulated values)
  * @param  offset  Register offset
@@ -329,17 +409,11 @@ boolean dcan1_get_mailbox_data(uint8 mbIndex, uint8* data, uint8* dlc)
         return FALSE;
     }
 
-    /* Drain socket into per-mailbox buffer on first call per tick.
-     * This avoids the bug where earlier mailbox queries consume and
-     * discard frames that belong to later mailboxes. */
-    if (rx_drained == FALSE) {
+    /* Drain the socket into the mailbox buffers: frames of other mailboxes are kept, not discarded */
+    {
         struct can_frame frame;
         uint8 s;
         int max_reads = 4096;  /* drain aggressively — 1400 msg/s × 10ms = ~14 frames, but buffer backlog can be thousands */
-
-        for (s = 0u; s < 6u; s++) {
-            rx_slot[s].valid = FALSE;
-        }
 
         while (max_reads > 0) {
             max_reads--;
@@ -349,6 +423,13 @@ boolean dcan1_get_mailbox_data(uint8 mbIndex, uint8* data, uint8* dlc)
             }
 
             uint32 rx_id = frame.can_id & 0x7FFu;
+
+#ifdef PLATFORM_HIL
+            if (rx_id == SC_CAN_ID_UDS_REQUEST) {
+                sc_slot_store(&diag_slot, &frame);
+                continue;
+            }
+#endif
 
             /* Software filter — skip IDs not in our mailbox list.
              * This is critical on busy buses (1400 msg/s) where
@@ -376,41 +457,36 @@ boolean dcan1_get_mailbox_data(uint8 mbIndex, uint8* data, uint8* dlc)
 #endif
             for (s = 0u; s < 6u; s++) {
                 if (rx_id == mb_can_id[s]) {
-                    uint8 j;
-                    uint8 rx_dlc = frame.can_dlc;
-                    if (rx_dlc > 8u) {
-                        rx_dlc = 8u;
-                    }
-                    for (j = 0u; j < rx_dlc; j++) {
-                        rx_slot[s].data[j] = frame.data[j];
-                    }
-                    rx_slot[s].dlc   = rx_dlc;
-                    rx_slot[s].valid = TRUE;
+                    sc_fifo_store(rx_fifo[s], &frame);
                     break;
                 }
             }
         }
-
-        rx_drained = TRUE;
     }
 
-    /* Serve from buffer */
-    if (rx_slot[mbIndex].valid == FALSE) {
-        return FALSE;
-    }
-
-    {
-        uint8 i;
-        for (i = 0u; i < rx_slot[mbIndex].dlc; i++) {
-            data[i] = rx_slot[mbIndex].data[i];
-        }
-        *dlc = rx_slot[mbIndex].dlc;
-        rx_slot[mbIndex].valid = FALSE;
-    }
-
-    return TRUE;
+    return sc_fifo_take(rx_fifo[mbIndex], data, dlc);
 #else
     (void)mbIndex;
+    (void)data;
+    (void)dlc;
+    return FALSE;
+#endif
+}
+
+/**
+ * @brief  Read the UDS request mailbox (mailbox 8, configured in HIL builds only)
+ * @param  data  Output buffer (minimum 8 bytes)
+ * @param  dlc   Output: data length code
+ * @return TRUE once for the newest unread request frame
+ */
+boolean dcan1_get_diag_request(uint8* data, uint8* dlc)
+{
+#if defined(PLATFORM_HIL) && !defined(PLATFORM_POSIX_TEST)
+    if ((data == NULL) || (dlc == NULL)) {
+        return FALSE;
+    }
+    return sc_slot_take(&diag_slot, data, dlc);
+#else
     (void)data;
     (void)dlc;
     return FALSE;
@@ -463,20 +539,24 @@ void sc_posix_can_send(uint32 can_id, const uint8 *data, uint8 dlc)
 /**
  * @brief  Transmit a CAN frame on DCAN1 via SocketCAN
  *
- * Delegates to sc_posix_can_send() using the SC_Status CAN ID (0x013).
- * mbIndex must be SC_MB_TX_STATUS (7) — only one TX mailbox exists.
+ * Mailbox SC_MB_TX_STATUS sends SC_Status (0x013); in HIL builds
+ * SC_MB_TX_UDS_RESPONSE sends the diagnostic response (0x7EB).
  *
- * @param  mbIndex  Mailbox index — must be SC_MB_TX_STATUS (7)
+ * @param  mbIndex  TX mailbox index
  * @param  data     Payload bytes (non-NULL, length >= dlc)
  * @param  dlc      Data length code (0-8)
  * @note   SWR-SC-030: SC_Status broadcast (SIL implementation).
  */
 void dcan1_transmit(uint8 mbIndex, const uint8* data, uint8 dlc)
 {
-    if (mbIndex != SC_MB_TX_STATUS) {
-        return;
+    if (mbIndex == SC_MB_TX_STATUS) {
+        sc_posix_can_send(SC_CAN_ID_RELAY_STATUS, data, dlc);
     }
-    sc_posix_can_send(SC_CAN_ID_RELAY_STATUS, data, dlc);
+#ifdef PLATFORM_HIL
+    if (mbIndex == SC_MB_TX_UDS_RESPONSE) {
+        sc_posix_can_send(SC_CAN_ID_UDS_RESPONSE, data, dlc);
+    }
+#endif
 }
 
 /* ==================================================================
@@ -487,6 +567,32 @@ void dcan1_transmit(uint8 mbIndex, const uint8* data, uint8 dlc)
  * @brief  Lockstep CPU BIST — always passes in SIL
  * @return TRUE
  */
+/* The simulation states a reset that is no power cycle; nothing said means power-on */
+static boolean sc_posix_is_power_on_text(const char* text)
+{
+    return ((text[0] == '\0') || (strncmp(text, "power-on", 8u) == 0)) ? TRUE : FALSE;
+}
+
+boolean hw_reset_is_power_on(void)
+{
+    const char* cause = getenv("SC_RESET_CAUSE");
+    const char* path  = getenv("SC_RESET_CAUSE_FILE");
+    char line[32] = { 0 };
+    FILE* file;
+
+    if (cause != NULL) {
+        return sc_posix_is_power_on_text(cause);
+    }
+    file = (path != NULL) ? fopen(path, "r") : NULL;
+    if (file != NULL) {
+        if (fgets(line, (int)sizeof(line), file) == NULL) {
+            line[0] = '\0';
+        }
+        (void)fclose(file);
+    }
+    return sc_posix_is_power_on_text(line);
+}
+
 boolean hw_lockstep_bist(void)
 {
     return TRUE;

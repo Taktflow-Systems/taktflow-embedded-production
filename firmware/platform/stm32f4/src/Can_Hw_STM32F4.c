@@ -217,6 +217,10 @@ void Can_Hw_Stop(void)
     while (((CAN1->MSR & MSR_INAK) == 0u) && (timeout > 0u)) { timeout--; }
 }
 
+/** Identifier each mailbox holds; a mailbox is used again only after Can_Hw_TxDone reported it */
+static Can_IdType can_hw_tx_id[3];
+static uint8      can_hw_tx_busy = 0u;
+
 /* ==================================================================
  * Transmit
  * ================================================================== */
@@ -236,9 +240,9 @@ Std_ReturnType Can_Hw_Transmit(Can_IdType id, const uint8* data, uint8 dlc)
     for (retry = 0u; retry < 5000u; retry++)
     {
         tsr = CAN1->TSR;
-        if (tsr & TSR_TME0)      { mailbox = 0u; break; }
-        else if (tsr & TSR_TME1) { mailbox = 1u; break; }
-        else if (tsr & TSR_TME2) { mailbox = 2u; break; }
+        if ((tsr & TSR_TME0) && !(can_hw_tx_busy & 1u))      { mailbox = 0u; break; }
+        else if ((tsr & TSR_TME1) && !(can_hw_tx_busy & 2u)) { mailbox = 1u; break; }
+        else if ((tsr & TSR_TME2) && !(can_hw_tx_busy & 4u)) { mailbox = 2u; break; }
     }
     if (retry >= 5000u)
     {
@@ -269,8 +273,56 @@ Std_ReturnType Can_Hw_Transmit(Can_IdType id, const uint8* data, uint8 dlc)
 
     /* Request transmission */
     CAN1->sTxMailBox[mailbox].TIR |= TIR_TXRQ;
+    can_hw_tx_id[mailbox] = id;
+    can_hw_tx_busy |= (uint8)(1u << mailbox);
 
     return E_OK;
+}
+
+boolean Can_Hw_TxKeepsOrder(void)
+{
+    return FALSE;
+}
+
+uint8 Can_Hw_TxPlaces(void)
+{
+    return 3u;
+}
+
+/* TSR: per mailbox n the byte n holds RQCP (bit 0), TXOK (bit 1) and ABRQ (bit 7) */
+boolean Can_Hw_TxDone(Can_IdType* id, boolean* sent)
+{
+    uint8 n;
+
+    if ((id == NULL_PTR) || (sent == NULL_PTR))
+    {
+        return FALSE;
+    }
+    for (n = 0u; n < 3u; n++)
+    {
+        uint32_t tsr = CAN1->TSR;
+        if ((can_hw_tx_busy & (1u << n)) && (tsr & (1uL << (8u * n))))
+        {
+            *id = can_hw_tx_id[n];
+            *sent = (tsr & (2uL << (8u * n))) ? TRUE : FALSE;
+            CAN1->TSR = (1uL << (8u * n));  /* write 1 clears the completion flags */
+            can_hw_tx_busy &= (uint8)~(1u << n);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+void Can_Hw_TxAbort(Can_IdType id)
+{
+    uint8 n;
+    for (n = 0u; n < 3u; n++)
+    {
+        if ((can_hw_tx_busy & (1u << n)) && (can_hw_tx_id[n] == id))
+        {
+            CAN1->TSR = (0x80uL << (8u * n));
+        }
+    }
 }
 
 /* ==================================================================

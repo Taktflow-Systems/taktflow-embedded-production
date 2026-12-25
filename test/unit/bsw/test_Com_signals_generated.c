@@ -19,8 +19,18 @@ extern uint8 com_rx_pdu_buf[][8];
 /* Forward declarations for Com init with CVC config */
 extern const Com_ConfigType cvc_com_config;
 
+/* Signal packing only: the injected frames carry no E2E header, which Com now rejects */
+static Com_RxPduConfigType rx_pdus[COM_MAX_PDUS];
+static Com_ConfigType      pack_config;
+
 void setUp(void) {
-    Com_Init(&cvc_com_config);
+    pack_config = cvc_com_config;
+    for (int i = 0; i < cvc_com_config.rxPduCount; i++) {
+        rx_pdus[i] = cvc_com_config.rxPduConfig[i];
+        rx_pdus[i].E2eProtected = FALSE;
+    }
+    pack_config.rxPduConfig = rx_pdus;
+    Com_Init(&pack_config);
     /* Clear all PDU buffers */
     for (int i = 0; i < COM_MAX_PDUS; i++) {
         for (int j = 0; j < 8; j++) {
@@ -3435,6 +3445,39 @@ void test_Signal_FZC_Virtual_Sensors_BrakeCurrent_mA_zero(void)
     TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_FZC_VIRTUAL_SENSORS][5] & 0xFFu);
 }
 
+void test_Signal_FZC_Virtual_Sensors_LidarDistance_cm_normal(void)
+{
+    uint16 val = 32767u;
+    Std_ReturnType ret = Com_SendSignal(CVC_COM_SIG_FZC_VIRTUAL_SENSORS_LIDAR_DISTANCE_CM, &val);
+    TEST_ASSERT_EQUAL_UINT8(E_OK, ret);
+
+    /* 16-bit signal at bit 48 spanning bytes 6-7 (LE) */
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, com_tx_pdu_buf[CVC_COM_TX_FZC_VIRTUAL_SENSORS][6] & 0xFFu);
+    TEST_ASSERT_EQUAL_HEX8(0x7Fu, com_tx_pdu_buf[CVC_COM_TX_FZC_VIRTUAL_SENSORS][7] & 0xFFu);
+}
+
+void test_Signal_FZC_Virtual_Sensors_LidarDistance_cm_max(void)
+{
+    uint16 val = 65535u;
+    Std_ReturnType ret = Com_SendSignal(CVC_COM_SIG_FZC_VIRTUAL_SENSORS_LIDAR_DISTANCE_CM, &val);
+    TEST_ASSERT_EQUAL_UINT8(E_OK, ret);
+
+    /* 16-bit signal at bit 48 spanning bytes 6-7 (LE) */
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, com_tx_pdu_buf[CVC_COM_TX_FZC_VIRTUAL_SENSORS][6] & 0xFFu);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, com_tx_pdu_buf[CVC_COM_TX_FZC_VIRTUAL_SENSORS][7] & 0xFFu);
+}
+
+void test_Signal_FZC_Virtual_Sensors_LidarDistance_cm_zero(void)
+{
+    uint16 val = 0u;
+    Std_ReturnType ret = Com_SendSignal(CVC_COM_SIG_FZC_VIRTUAL_SENSORS_LIDAR_DISTANCE_CM, &val);
+    TEST_ASSERT_EQUAL_UINT8(E_OK, ret);
+
+    /* 16-bit signal at bit 48 spanning bytes 6-7 (LE) */
+    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_FZC_VIRTUAL_SENSORS][6] & 0xFFu);
+    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_FZC_VIRTUAL_SENSORS][7] & 0xFFu);
+}
+
 void test_Signal_RZC_Virtual_Sensors_MotorCurrent_mA_normal(void)
 {
     uint16 val = 32767u;
@@ -3833,6 +3876,9 @@ int main(void)
     RUN_TEST(test_Signal_FZC_Virtual_Sensors_BrakeCurrent_mA_normal);
     RUN_TEST(test_Signal_FZC_Virtual_Sensors_BrakeCurrent_mA_max);
     RUN_TEST(test_Signal_FZC_Virtual_Sensors_BrakeCurrent_mA_zero);
+    RUN_TEST(test_Signal_FZC_Virtual_Sensors_LidarDistance_cm_normal);
+    RUN_TEST(test_Signal_FZC_Virtual_Sensors_LidarDistance_cm_max);
+    RUN_TEST(test_Signal_FZC_Virtual_Sensors_LidarDistance_cm_zero);
     RUN_TEST(test_Signal_RZC_Virtual_Sensors_MotorCurrent_mA_normal);
     RUN_TEST(test_Signal_RZC_Virtual_Sensors_MotorCurrent_mA_max);
     RUN_TEST(test_Signal_RZC_Virtual_Sensors_MotorCurrent_mA_zero);

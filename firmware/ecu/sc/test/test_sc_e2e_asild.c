@@ -48,18 +48,10 @@ typedef uint8               Std_ReturnType;
  * Include source under test
  * ================================================================== */
 
-/* Unit tests verify TARGET hardware behavior; the POSIX/SIL overrides are
- * SIL-runtime accommodations and must not leak into the harness.
- * Specifically, sc_e2e.c makes SC_E2E_IsAnyCriticalFailed() return FALSE
- * unconditionally under PLATFORM_POSIX (Docker jitter tolerance), clears
- * the e2e_failed latch on any valid frame, and stretches the boot grace
- * window to 1000 ticks. Undefine both platform macros so the included
- * source compiles with the production TMS570 logic (SWR-SC-003):
- * strict alive-counter checking and the 5-tick (50ms) boot grace.
- * The strict target value for SC_E2E_MAX_CONSEC_FAIL is pre-defined
- * above and honoured by the #ifndef guard in Sc_Hw_Cfg.h. */
-#undef PLATFORM_POSIX
+/* Unit tests verify the target reactions (SWR-SC-002, SWR-SC-003): the TMS570
+ * timing header comes first and the HIL tolerances are off. */
 #undef PLATFORM_HIL
+#include "../../../platform/tms570/include/Sc_Cfg_Platform.h"
 
 #include "../src/sc_e2e.c"
 
@@ -466,6 +458,39 @@ void test_e2e_alive_zero_first_message(void)
     TEST_ASSERT_TRUE(result);
 }
 
+/** @verifies SWR-SC-003, TSR-024 -- one lost frame is one failure: the next check compares with the received counter */
+void test_e2e_one_lost_frame_does_not_kill(void)
+{
+    uint8 msg[8];
+    uint8 payload[6] = {0x10u, 0x20u, 0x30u, 0x40u, 0x50u, 0x60u};
+    uint8 alive;
+
+    for (alive = 0u; alive < 12u; alive++) {
+        if (alive == 4u) {
+            continue;   /* lost on the bus */
+        }
+        build_valid_msg(msg, SC_E2E_CVC_HB_DATA_ID, alive, payload);
+        TEST_ASSERT_EQUAL((alive == 5u) ? FALSE : TRUE,
+                          SC_E2E_Check(msg, 8u, SC_E2E_CVC_HB_DATA_ID, SC_MB_IDX_CVC_HB));
+    }
+    TEST_ASSERT_FALSE(SC_E2E_IsMsgFailed(SC_MB_IDX_CVC_HB));
+}
+
+/** @verifies SWR-SC-003, TSR-024 -- a corrupted frame is no reference for the counter */
+void test_e2e_corrupted_frame_does_not_move_the_counter(void)
+{
+    uint8 msg[8];
+    uint8 payload[6] = {0x10u, 0x20u, 0x30u, 0x40u, 0x50u, 0x60u};
+
+    build_valid_msg(msg, SC_E2E_CVC_HB_DATA_ID, 1u, payload);
+    TEST_ASSERT_TRUE(SC_E2E_Check(msg, 8u, SC_E2E_CVC_HB_DATA_ID, SC_MB_IDX_CVC_HB));
+    build_valid_msg(msg, SC_E2E_CVC_HB_DATA_ID, 9u, payload);
+    msg[3] ^= 0x01u;
+    TEST_ASSERT_FALSE(SC_E2E_Check(msg, 8u, SC_E2E_CVC_HB_DATA_ID, SC_MB_IDX_CVC_HB));
+    build_valid_msg(msg, SC_E2E_CVC_HB_DATA_ID, 2u, payload);
+    TEST_ASSERT_TRUE(SC_E2E_Check(msg, 8u, SC_E2E_CVC_HB_DATA_ID, SC_MB_IDX_CVC_HB));
+}
+
 /* ==================================================================
  * Test runner
  * ================================================================== */
@@ -503,6 +528,8 @@ int main(void)
     RUN_TEST(test_crc8_single_byte);
     RUN_TEST(test_crc8_all_ones);
     RUN_TEST(test_e2e_alive_skip_by_2);
+    RUN_TEST(test_e2e_one_lost_frame_does_not_kill);
+    RUN_TEST(test_e2e_corrupted_frame_does_not_move_the_counter);
     RUN_TEST(test_e2e_2_failures_not_persistent);
     RUN_TEST(test_e2e_short_dlc);
     RUN_TEST(test_e2e_corrupt_single_payload_byte);

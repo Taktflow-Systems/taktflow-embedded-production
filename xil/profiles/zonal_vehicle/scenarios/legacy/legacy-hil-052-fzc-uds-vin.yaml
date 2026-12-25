@@ -1,0 +1,24 @@
+schema: xil.scenario/1
+name: legacy-hil-052-fzc-uds-vin
+seed: 1
+duration_ms: 11000
+steps:
+- at_ms: 6000
+  do: bus.inject
+  with:
+    id: 2017
+    data: 0322f19000000000
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: UDS_Resp_FZC
+  after_ms: 6000
+  within_ms: 5000
+verifies:
+- SWR-FZC-DCM-001
+notes: 'Imported from test/hil/scenarios/hil_052_fzc_uds_vin.yaml, old id HIL-052.
+
+  Lost: the VIN content and its multi-frame transfer (only the first response frame
+  is checked).'
