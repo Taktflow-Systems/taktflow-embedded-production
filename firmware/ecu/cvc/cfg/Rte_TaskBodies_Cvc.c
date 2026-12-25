@@ -43,9 +43,9 @@ extern void Can_MainFunction_BusOff(void);
 extern void Swc_Pedal_MainFunction(void);
 extern void Swc_CanMonitor_MainFunction(void);
 extern void Swc_VehicleState_MainFunction(void);
+extern void Swc_Heartbeat_MainFunction(void);
 extern void Swc_Dashboard_MainFunction(void);
 extern void Com_MainFunction_Tx(void);
-extern void Swc_Heartbeat_MainFunction(void);
 
 /**
  * @brief   1 ms period-group task (2 runnables)
@@ -62,7 +62,7 @@ void Os_Task_Cvc_1ms(void)
 }
 
 /**
- * @brief   10 ms period-group task (8 runnables)
+ * @brief   10 ms period-group task (9 runnables)
  * @note    Activated by schedule table OS_TABLE_CVC_10MS at every
  *          counter tick with tick % 10 == 0.
  */
@@ -79,23 +79,11 @@ void Os_Task_Cvc_10ms(void)
     Swc_CanMonitor_MainFunction();
     Swc_VehicleState_MainFunction();
     (void)WdgM_CheckpointReached(0x01u);
+    Swc_Heartbeat_MainFunction();
+    (void)WdgM_CheckpointReached(0x03u);
     Swc_Dashboard_MainFunction();
     (void)WdgM_CheckpointReached(0x04u);
     Com_MainFunction_Tx();
-    (void)TerminateTask();
-}
-
-/**
- * @brief   50 ms period-group task (1 runnable)
- * @note    Activated by schedule table OS_TABLE_CVC_50MS at every
- *          counter tick with tick % 50 == 0.
- */
-void Os_Task_Cvc_50ms(void)
-{
-    Os_TaskMap_RunMappedFunctions(OS_TASK_CVC_50MS);
-
-    Swc_Heartbeat_MainFunction();
-    (void)WdgM_CheckpointReached(0x03u);
     (void)TerminateTask();
 }
 

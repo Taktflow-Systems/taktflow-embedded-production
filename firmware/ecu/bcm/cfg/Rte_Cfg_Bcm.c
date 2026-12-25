@@ -220,7 +220,7 @@ static const Rte_SignalConfigType bcm_signal_config[BCM_SIG_COUNT] = {
     { BCM_SIG_VEHICLE_STATE_FAULT_MASK, 0u },   /* 187: Vehicle_State_FaultMask */
     { BCM_SIG_VEHICLE_STATE_MODE, 0u },   /* 188: Vehicle_State_Mode */
     { BCM_SIG_VEHICLE_STATE_SPEED_LIMIT, 0u },   /* 189: Vehicle_State_SpeedLimit */
-    { BCM_SIG_VEHICLE_STATE_TORQUE_LIMIT, 0u },   /* 190: Vehicle_State_TorqueLimit */
+    { BCM_SIG_VEHICLE_STATE_TORQUE_REQUEST, 0u },   /* 190: Vehicle_State_TorqueRequest */
     { BCM_SIG_XCP_REQ_CVC_DATA, 0u },   /* 191: XCP_Req_CVC_Data */
     { BCM_SIG_XCP_REQ_FZC_DATA, 0u },   /* 192: XCP_Req_FZC_Data */
     { BCM_SIG_XCP_REQ_RZC_DATA, 0u },   /* 193: XCP_Req_RZC_Data */

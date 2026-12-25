@@ -189,7 +189,7 @@
 #define FZC_SIG_VEHICLE_STATE_FAULT_MASK   187u
 #define FZC_SIG_VEHICLE_STATE_MODE   188u
 #define FZC_SIG_VEHICLE_STATE_SPEED_LIMIT   189u
-#define FZC_SIG_VEHICLE_STATE_TORQUE_LIMIT   190u
+#define FZC_SIG_VEHICLE_STATE_TORQUE_REQUEST   190u
 #define FZC_SIG_XCP_REQ_CVC_DATA   191u
 #define FZC_SIG_XCP_REQ_FZC_DATA   192u
 #define FZC_SIG_XCP_REQ_RZC_DATA   193u
@@ -258,14 +258,14 @@
 #define FZC_COM_RX_XCP_RESP_SC    26u   /* CAN 0x557 */
 #define FZC_COM_RX_FZC_VIRTUAL_SENSORS    27u   /* CAN 0x600 */
 #define FZC_COM_RX_RZC_VIRTUAL_SENSORS    28u   /* CAN 0x601 */
-#define FZC_COM_RX_UDS_RESP_TCU    29u   /* CAN 0x644 */
-#define FZC_COM_RX_UDS_FUNC_REQUEST    30u   /* CAN 0x7DF */
-#define FZC_COM_RX_UDS_PHYS_REQ_CVC    31u   /* CAN 0x7E0 */
-#define FZC_COM_RX_UDS_PHYS_REQ_FZC    32u   /* CAN 0x7E1 */
-#define FZC_COM_RX_UDS_PHYS_REQ_RZC    33u   /* CAN 0x7E2 */
-#define FZC_COM_RX_UDS_PHYS_REQ_TCU    34u   /* CAN 0x7E3 */
-#define FZC_COM_RX_UDS_RESP_CVC    35u   /* CAN 0x7E8 */
-#define FZC_COM_RX_UDS_RESP_RZC    36u   /* CAN 0x7EA */
+#define FZC_COM_RX_UDS_FUNC_REQUEST    29u   /* CAN 0x7DF */
+#define FZC_COM_RX_UDS_PHYS_REQ_CVC    30u   /* CAN 0x7E0 */
+#define FZC_COM_RX_UDS_PHYS_REQ_FZC    31u   /* CAN 0x7E1 */
+#define FZC_COM_RX_UDS_PHYS_REQ_RZC    32u   /* CAN 0x7E2 */
+#define FZC_COM_RX_UDS_PHYS_REQ_TCU    33u   /* CAN 0x7E3 */
+#define FZC_COM_RX_UDS_RESP_CVC    34u   /* CAN 0x7E8 */
+#define FZC_COM_RX_UDS_RESP_RZC    35u   /* CAN 0x7EA */
+#define FZC_COM_RX_UDS_RESP_TCU    36u   /* CAN 0x7EB */
 
 /* ====================================================================
  * Com Signal IDs (index into Com signal config table)
@@ -364,7 +364,7 @@
 #define FZC_COM_SIG_VEHICLE_STATE_E_2_E_CRC_8    89u   /* RX Vehicle_State */
 #define FZC_COM_SIG_VEHICLE_STATE_MODE    90u   /* RX Vehicle_State */
 #define FZC_COM_SIG_VEHICLE_STATE_FAULT_MASK    91u   /* RX Vehicle_State */
-#define FZC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT    92u   /* RX Vehicle_State */
+#define FZC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST    92u   /* RX Vehicle_State */
 #define FZC_COM_SIG_VEHICLE_STATE_SPEED_LIMIT    93u   /* RX Vehicle_State */
 #define FZC_COM_SIG_TORQUE_REQUEST_E_2_E_DATA_ID    94u   /* RX Torque_Request */
 #define FZC_COM_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER    95u   /* RX Torque_Request */
@@ -453,14 +453,14 @@
 #define FZC_COM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_TEMP_D_C   178u   /* RX RZC_Virtual_Sensors */
 #define FZC_COM_SIG_RZC_VIRTUAL_SENSORS_BATT_VOLTAGE_M_V   179u   /* RX RZC_Virtual_Sensors */
 #define FZC_COM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_SPEED_RPM   180u   /* RX RZC_Virtual_Sensors */
-#define FZC_COM_SIG_UDS_RESP_TCU_UDS_DATA   181u   /* RX UDS_Resp_TCU */
-#define FZC_COM_SIG_UDS_FUNC_REQUEST_UDS_DATA   182u   /* RX UDS_Func_Request */
-#define FZC_COM_SIG_UDS_PHYS_REQ_CVC_UDS_DATA   183u   /* RX UDS_Phys_Req_CVC */
-#define FZC_COM_SIG_UDS_PHYS_REQ_FZC_UDS_DATA   184u   /* RX UDS_Phys_Req_FZC */
-#define FZC_COM_SIG_UDS_PHYS_REQ_RZC_UDS_DATA   185u   /* RX UDS_Phys_Req_RZC */
-#define FZC_COM_SIG_UDS_PHYS_REQ_TCU_UDS_DATA   186u   /* RX UDS_Phys_Req_TCU */
-#define FZC_COM_SIG_UDS_RESP_CVC_UDS_DATA   187u   /* RX UDS_Resp_CVC */
-#define FZC_COM_SIG_UDS_RESP_RZC_UDS_DATA   188u   /* RX UDS_Resp_RZC */
+#define FZC_COM_SIG_UDS_FUNC_REQUEST_UDS_DATA   181u   /* RX UDS_Func_Request */
+#define FZC_COM_SIG_UDS_PHYS_REQ_CVC_UDS_DATA   182u   /* RX UDS_Phys_Req_CVC */
+#define FZC_COM_SIG_UDS_PHYS_REQ_FZC_UDS_DATA   183u   /* RX UDS_Phys_Req_FZC */
+#define FZC_COM_SIG_UDS_PHYS_REQ_RZC_UDS_DATA   184u   /* RX UDS_Phys_Req_RZC */
+#define FZC_COM_SIG_UDS_PHYS_REQ_TCU_UDS_DATA   185u   /* RX UDS_Phys_Req_TCU */
+#define FZC_COM_SIG_UDS_RESP_CVC_UDS_DATA   186u   /* RX UDS_Resp_CVC */
+#define FZC_COM_SIG_UDS_RESP_RZC_UDS_DATA   187u   /* RX UDS_Resp_RZC */
+#define FZC_COM_SIG_UDS_RESP_TCU_UDS_DATA   188u   /* RX UDS_Resp_TCU */
 #define FZC_COM_SIG_COUNT   189u
 
 /* ====================================================================

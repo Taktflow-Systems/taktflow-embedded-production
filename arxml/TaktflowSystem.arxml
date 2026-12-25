@@ -379,7 +379,7 @@
                   <FIBEX-ELEMENT-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Vehicle_State_FaultMask</FIBEX-ELEMENT-REF>
                 </FIBEX-ELEMENT-REF-CONDITIONAL>
                 <FIBEX-ELEMENT-REF-CONDITIONAL>
-                  <FIBEX-ELEMENT-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Vehicle_State_TorqueLimit</FIBEX-ELEMENT-REF>
+                  <FIBEX-ELEMENT-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Vehicle_State_TorqueRequest</FIBEX-ELEMENT-REF>
                 </FIBEX-ELEMENT-REF-CONDITIONAL>
                 <FIBEX-ELEMENT-REF-CONDITIONAL>
                   <FIBEX-ELEMENT-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Vehicle_State_SpeedLimit</FIBEX-ELEMENT-REF>
@@ -1413,7 +1413,7 @@
                           <CAN-ADDRESSING-MODE>STANDARD</CAN-ADDRESSING-MODE>
                           <CAN-FRAME-RX-BEHAVIOR>CAN-20</CAN-FRAME-RX-BEHAVIOR>
                           <CAN-FRAME-TX-BEHAVIOR>CAN-20</CAN-FRAME-TX-BEHAVIOR>
-                          <IDENTIFIER>1604</IDENTIFIER>
+                          <IDENTIFIER>2027</IDENTIFIER>
                         </CAN-FRAME-TRIGGERING>
                         <CAN-FRAME-TRIGGERING>
                           <SHORT-NAME>FT_UDS_Func_Request_Frame</SHORT-NAME>
@@ -1826,8 +1826,8 @@
                           <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Vehicle_State_FaultMask</I-SIGNAL-REF>
                         </I-SIGNAL-TRIGGERING>
                         <I-SIGNAL-TRIGGERING>
-                          <SHORT-NAME>ST_Vehicle_State_TorqueLimit</SHORT-NAME>
-                          <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Vehicle_State_TorqueLimit</I-SIGNAL-REF>
+                          <SHORT-NAME>ST_Vehicle_State_TorqueRequest</SHORT-NAME>
+                          <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Vehicle_State_TorqueRequest</I-SIGNAL-REF>
                         </I-SIGNAL-TRIGGERING>
                         <I-SIGNAL-TRIGGERING>
                           <SHORT-NAME>ST_Vehicle_State_SpeedLimit</SHORT-NAME>
@@ -2562,7 +2562,7 @@
                               <I-SIGNAL-TRIGGERING-REF DEST="I-SIGNAL-TRIGGERING">/Taktflow/Communication/CAN_500k/CAN_Physical/ST_Vehicle_State_FaultMask</I-SIGNAL-TRIGGERING-REF>
                             </I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
                             <I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
-                              <I-SIGNAL-TRIGGERING-REF DEST="I-SIGNAL-TRIGGERING">/Taktflow/Communication/CAN_500k/CAN_Physical/ST_Vehicle_State_TorqueLimit</I-SIGNAL-TRIGGERING-REF>
+                              <I-SIGNAL-TRIGGERING-REF DEST="I-SIGNAL-TRIGGERING">/Taktflow/Communication/CAN_500k/CAN_Physical/ST_Vehicle_State_TorqueRequest</I-SIGNAL-TRIGGERING-REF>
                             </I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
                             <I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
                               <I-SIGNAL-TRIGGERING-REF DEST="I-SIGNAL-TRIGGERING">/Taktflow/Communication/CAN_500k/CAN_Physical/ST_Vehicle_State_SpeedLimit</I-SIGNAL-TRIGGERING-REF>
@@ -3253,7 +3253,7 @@
                         <TRANSMISSION-MODE-TRUE-TIMING>
                           <CYCLIC-TIMING>
                             <TIME-PERIOD>
-                              <VALUE>0.05</VALUE>
+                              <VALUE>0.02</VALUE>
                             </TIME-PERIOD>
                           </CYCLIC-TIMING>
                         </TRANSMISSION-MODE-TRUE-TIMING>
@@ -3314,7 +3314,7 @@
                         <TRANSMISSION-MODE-TRUE-TIMING>
                           <CYCLIC-TIMING>
                             <TIME-PERIOD>
-                              <VALUE>0.05</VALUE>
+                              <VALUE>0.02</VALUE>
                             </TIME-PERIOD>
                           </CYCLIC-TIMING>
                         </TRANSMISSION-MODE-TRUE-TIMING>
@@ -3375,7 +3375,7 @@
                         <TRANSMISSION-MODE-TRUE-TIMING>
                           <CYCLIC-TIMING>
                             <TIME-PERIOD>
-                              <VALUE>0.05</VALUE>
+                              <VALUE>0.02</VALUE>
                             </TIME-PERIOD>
                           </CYCLIC-TIMING>
                         </TRANSMISSION-MODE-TRUE-TIMING>
@@ -3710,8 +3710,8 @@
                       <TRANSFER-PROPERTY>PENDING</TRANSFER-PROPERTY>
                     </I-SIGNAL-TO-I-PDU-MAPPING>
                     <I-SIGNAL-TO-I-PDU-MAPPING>
-                      <SHORT-NAME>Vehicle_State_TorqueLimit</SHORT-NAME>
-                      <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Vehicle_State_TorqueLimit</I-SIGNAL-REF>
+                      <SHORT-NAME>Vehicle_State_TorqueRequest</SHORT-NAME>
+                      <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Vehicle_State_TorqueRequest</I-SIGNAL-REF>
                       <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
                       <START-POSITION>32</START-POSITION>
                       <TRANSFER-PROPERTY>PENDING</TRANSFER-PROPERTY>
@@ -5372,10 +5372,10 @@
                   <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/Taktflow/Communication/SystemSignals/SS_Vehicle_State_FaultMask</SYSTEM-SIGNAL-REF>
                 </I-SIGNAL>
                 <I-SIGNAL>
-                  <SHORT-NAME>Vehicle_State_TorqueLimit</SHORT-NAME>
+                  <SHORT-NAME>Vehicle_State_TorqueRequest</SHORT-NAME>
                   <DATA-TYPE-POLICY>OVERRIDE</DATA-TYPE-POLICY>
                   <LENGTH>8</LENGTH>
-                  <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/Taktflow/Communication/SystemSignals/SS_Vehicle_State_TorqueLimit</SYSTEM-SIGNAL-REF>
+                  <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/Taktflow/Communication/SystemSignals/SS_Vehicle_State_TorqueRequest</SYSTEM-SIGNAL-REF>
                 </I-SIGNAL>
                 <I-SIGNAL>
                   <SHORT-NAME>Vehicle_State_SpeedLimit</SHORT-NAME>
@@ -5986,7 +5986,7 @@
                 <I-SIGNAL>
                   <SHORT-NAME>DTC_Broadcast_Number</SHORT-NAME>
                   <DATA-TYPE-POLICY>OVERRIDE</DATA-TYPE-POLICY>
-                  <LENGTH>16</LENGTH>
+                  <LENGTH>24</LENGTH>
                   <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/Taktflow/Communication/SystemSignals/SS_DTC_Broadcast_Number</SYSTEM-SIGNAL-REF>
                 </I-SIGNAL>
                 <I-SIGNAL>
@@ -6325,7 +6325,7 @@
                   <SHORT-NAME>SS_Vehicle_State_FaultMask</SHORT-NAME>
                 </SYSTEM-SIGNAL>
                 <SYSTEM-SIGNAL>
-                  <SHORT-NAME>SS_Vehicle_State_TorqueLimit</SHORT-NAME>
+                  <SHORT-NAME>SS_Vehicle_State_TorqueRequest</SHORT-NAME>
                 </SYSTEM-SIGNAL>
                 <SYSTEM-SIGNAL>
                   <SHORT-NAME>SS_Vehicle_State_SpeedLimit</SHORT-NAME>
@@ -8900,10 +8900,10 @@
               </DATA-ELEMENTS>
             </SENDER-RECEIVER-INTERFACE>
             <SENDER-RECEIVER-INTERFACE>
-              <SHORT-NAME>SRI_Vehicle_State_TorqueLimit</SHORT-NAME>
+              <SHORT-NAME>SRI_Vehicle_State_TorqueRequest</SHORT-NAME>
               <DATA-ELEMENTS>
                 <VARIABLE-DATA-PROTOTYPE>
-                  <SHORT-NAME>Vehicle_State_TorqueLimit</SHORT-NAME>
+                  <SHORT-NAME>Vehicle_State_TorqueRequest</SHORT-NAME>
                   <TYPE-TREF DEST="IMPLEMENTATION-DATA-TYPE">/AUTOSAR/Platform/ImplementationDataTypes/uint8_T</TYPE-TREF>
                 </VARIABLE-DATA-PROTOTYPE>
               </DATA-ELEMENTS>
@@ -9822,7 +9822,7 @@
               <DATA-ELEMENTS>
                 <VARIABLE-DATA-PROTOTYPE>
                   <SHORT-NAME>DTC_Broadcast_Number</SHORT-NAME>
-                  <TYPE-TREF DEST="IMPLEMENTATION-DATA-TYPE">/AUTOSAR/Platform/ImplementationDataTypes/uint16_T</TYPE-TREF>
+                  <TYPE-TREF DEST="IMPLEMENTATION-DATA-TYPE">/AUTOSAR/Platform/ImplementationDataTypes/uint32_T</TYPE-TREF>
                 </VARIABLE-DATA-PROTOTYPE>
               </DATA-ELEMENTS>
             </SENDER-RECEIVER-INTERFACE>
@@ -10142,7 +10142,7 @@
                         <SD GID="ASIL">C</SD>
                         <SD GID="SATISFIES">SG-008</SD>
                         <SD GID="CAN_ID">0x010</SD>
-                        <SD GID="CYCLE_MS">50</SD>
+                        <SD GID="CYCLE_MS">20</SD>
                         <SD GID="I-PDU-PATH">/Taktflow/Communication/IPdus/CVC_Heartbeat</SD>
                       </SDG>
                     </SDGS>
@@ -10171,7 +10171,7 @@
                         <SD GID="ASIL">C</SD>
                         <SD GID="SATISFIES">SG-008</SD>
                         <SD GID="CAN_ID">0x011</SD>
-                        <SD GID="CYCLE_MS">50</SD>
+                        <SD GID="CYCLE_MS">20</SD>
                         <SD GID="I-PDU-PATH">/Taktflow/Communication/IPdus/FZC_Heartbeat</SD>
                       </SDG>
                     </SDGS>
@@ -10200,7 +10200,7 @@
                         <SD GID="ASIL">C</SD>
                         <SD GID="SATISFIES">SG-008</SD>
                         <SD GID="CAN_ID">0x012</SD>
-                        <SD GID="CYCLE_MS">50</SD>
+                        <SD GID="CYCLE_MS">20</SD>
                         <SD GID="I-PDU-PATH">/Taktflow/Communication/IPdus/RZC_Heartbeat</SD>
                       </SDG>
                     </SDGS>
@@ -11244,8 +11244,8 @@
                       <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Vehicle_State_SpeedLimit</PROVIDED-INTERFACE-TREF>
                     </P-PORT-PROTOTYPE>
                     <P-PORT-PROTOTYPE>
-                      <SHORT-NAME>PP_Vehicle_State_TorqueLimit</SHORT-NAME>
-                      <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Vehicle_State_TorqueLimit</PROVIDED-INTERFACE-TREF>
+                      <SHORT-NAME>PP_Vehicle_State_TorqueRequest</SHORT-NAME>
+                      <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Vehicle_State_TorqueRequest</PROVIDED-INTERFACE-TREF>
                     </P-PORT-PROTOTYPE>
                     <P-PORT-PROTOTYPE>
                       <SHORT-NAME>PP_XCP_Resp_CVC_Data</SHORT-NAME>
@@ -11893,8 +11893,8 @@
                       <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Vehicle_State_SpeedLimit</PROVIDED-INTERFACE-TREF>
                     </P-PORT-PROTOTYPE>
                     <P-PORT-PROTOTYPE>
-                      <SHORT-NAME>PP_Vehicle_State_TorqueLimit</SHORT-NAME>
-                      <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Vehicle_State_TorqueLimit</PROVIDED-INTERFACE-TREF>
+                      <SHORT-NAME>PP_Vehicle_State_TorqueRequest</SHORT-NAME>
+                      <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Vehicle_State_TorqueRequest</PROVIDED-INTERFACE-TREF>
                     </P-PORT-PROTOTYPE>
                     <P-PORT-PROTOTYPE>
                       <SHORT-NAME>PP_XCP_Resp_CVC_Data</SHORT-NAME>
@@ -12759,8 +12759,8 @@
                       <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Vehicle_State_SpeedLimit</PROVIDED-INTERFACE-TREF>
                     </P-PORT-PROTOTYPE>
                     <P-PORT-PROTOTYPE>
-                      <SHORT-NAME>PP_Vehicle_State_TorqueLimit</SHORT-NAME>
-                      <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Vehicle_State_TorqueLimit</PROVIDED-INTERFACE-TREF>
+                      <SHORT-NAME>PP_Vehicle_State_TorqueRequest</SHORT-NAME>
+                      <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Vehicle_State_TorqueRequest</PROVIDED-INTERFACE-TREF>
                     </P-PORT-PROTOTYPE>
                   </PORTS>
                   <INTERNAL-BEHAVIORS>
@@ -13579,6 +13579,38 @@
                     <R-PORT-PROTOTYPE>
                       <SHORT-NAME>RP_FZC_Virtual_Sensors_SteerAngle_Raw</SHORT-NAME>
                       <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_FZC_Virtual_Sensors_SteerAngle_Raw</REQUIRED-INTERFACE-TREF>
+                    </R-PORT-PROTOTYPE>
+                    <R-PORT-PROTOTYPE>
+                      <SHORT-NAME>RP_Motor_Status_E2E_AliveCounter</SHORT-NAME>
+                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Motor_Status_E2E_AliveCounter</REQUIRED-INTERFACE-TREF>
+                    </R-PORT-PROTOTYPE>
+                    <R-PORT-PROTOTYPE>
+                      <SHORT-NAME>RP_Motor_Status_E2E_CRC8</SHORT-NAME>
+                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Motor_Status_E2E_CRC8</REQUIRED-INTERFACE-TREF>
+                    </R-PORT-PROTOTYPE>
+                    <R-PORT-PROTOTYPE>
+                      <SHORT-NAME>RP_Motor_Status_E2E_DataID</SHORT-NAME>
+                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Motor_Status_E2E_DataID</REQUIRED-INTERFACE-TREF>
+                    </R-PORT-PROTOTYPE>
+                    <R-PORT-PROTOTYPE>
+                      <SHORT-NAME>RP_Motor_Status_MotorDirection</SHORT-NAME>
+                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Motor_Status_MotorDirection</REQUIRED-INTERFACE-TREF>
+                    </R-PORT-PROTOTYPE>
+                    <R-PORT-PROTOTYPE>
+                      <SHORT-NAME>RP_Motor_Status_MotorEnable</SHORT-NAME>
+                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Motor_Status_MotorEnable</REQUIRED-INTERFACE-TREF>
+                    </R-PORT-PROTOTYPE>
+                    <R-PORT-PROTOTYPE>
+                      <SHORT-NAME>RP_Motor_Status_MotorFaultStatus</SHORT-NAME>
+                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Motor_Status_MotorFaultStatus</REQUIRED-INTERFACE-TREF>
+                    </R-PORT-PROTOTYPE>
+                    <R-PORT-PROTOTYPE>
+                      <SHORT-NAME>RP_Motor_Status_MotorSpeed_RPM</SHORT-NAME>
+                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Motor_Status_MotorSpeed_RPM</REQUIRED-INTERFACE-TREF>
+                    </R-PORT-PROTOTYPE>
+                    <R-PORT-PROTOTYPE>
+                      <SHORT-NAME>RP_Motor_Status_TorqueEcho</SHORT-NAME>
+                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Motor_Status_TorqueEcho</REQUIRED-INTERFACE-TREF>
                     </R-PORT-PROTOTYPE>
                     <R-PORT-PROTOTYPE>
                       <SHORT-NAME>RP_SC_Status_AliveCounter</SHORT-NAME>
@@ -14609,8 +14641,8 @@
                       <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Torque_Request_PedalPosition2</REQUIRED-INTERFACE-TREF>
                     </R-PORT-PROTOTYPE>
                     <R-PORT-PROTOTYPE>
-                      <SHORT-NAME>RP_Vehicle_State_TorqueLimit</SHORT-NAME>
-                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Vehicle_State_TorqueLimit</REQUIRED-INTERFACE-TREF>
+                      <SHORT-NAME>RP_Vehicle_State_TorqueRequest</SHORT-NAME>
+                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Vehicle_State_TorqueRequest</REQUIRED-INTERFACE-TREF>
                     </R-PORT-PROTOTYPE>
                   </PORTS>
                   <INTERNAL-BEHAVIORS>
@@ -14934,8 +14966,8 @@
                       <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Vehicle_State_SpeedLimit</REQUIRED-INTERFACE-TREF>
                     </R-PORT-PROTOTYPE>
                     <R-PORT-PROTOTYPE>
-                      <SHORT-NAME>RP_Vehicle_State_TorqueLimit</SHORT-NAME>
-                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Vehicle_State_TorqueLimit</REQUIRED-INTERFACE-TREF>
+                      <SHORT-NAME>RP_Vehicle_State_TorqueRequest</SHORT-NAME>
+                      <REQUIRED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Vehicle_State_TorqueRequest</REQUIRED-INTERFACE-TREF>
                     </R-PORT-PROTOTYPE>
                     <R-PORT-PROTOTYPE>
                       <SHORT-NAME>RP_XCP_Req_RZC_Data</SHORT-NAME>

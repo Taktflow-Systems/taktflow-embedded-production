@@ -20,7 +20,7 @@ static const CanIf_TxPduConfigType tcu_tx_pdu_config[] = {
     /* canId,       upperPduId,                                      dlc, hth */
     { 0x015u,  TCU_COM_TX_TCU_HEARTBEAT,  4u, 1u },
     { 0x500u,  TCU_COM_TX_DTC_BROADCAST,  8u, 2u },
-    { 0x644u,  TCU_COM_TX_UDS_RESP_TCU,  8u, 2u },
+    { 0x7EBu,  TCU_COM_TX_UDS_RESP_TCU,  8u, 2u },
 };
 
 #define TCU_CANIF_TX_PDU_COUNT  (sizeof(tcu_tx_pdu_config) / sizeof(tcu_tx_pdu_config[0]))

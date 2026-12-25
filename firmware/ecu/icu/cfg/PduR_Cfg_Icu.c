@@ -52,7 +52,6 @@ static const PduR_RoutingTableType icu_pdur_routing[] = {
     { ICU_COM_RX_XCP_RESP_SC,  PDUR_DEST_COM,  ICU_COM_RX_XCP_RESP_SC },   /* 0x557 XCP_Resp_SC */
     { ICU_COM_RX_FZC_VIRTUAL_SENSORS,  PDUR_DEST_COM,  ICU_COM_RX_FZC_VIRTUAL_SENSORS },   /* 0x600 FZC_Virtual_Sensors */
     { ICU_COM_RX_RZC_VIRTUAL_SENSORS,  PDUR_DEST_COM,  ICU_COM_RX_RZC_VIRTUAL_SENSORS },   /* 0x601 RZC_Virtual_Sensors */
-    { ICU_COM_RX_UDS_RESP_TCU,  PDUR_DEST_COM,  ICU_COM_RX_UDS_RESP_TCU },   /* 0x644 UDS_Resp_TCU */
     { ICU_COM_RX_UDS_FUNC_REQUEST,  PDUR_DEST_COM,  ICU_COM_RX_UDS_FUNC_REQUEST },   /* 0x7DF UDS_Func_Request */
     { ICU_COM_RX_UDS_PHYS_REQ_CVC,  PDUR_DEST_COM,  ICU_COM_RX_UDS_PHYS_REQ_CVC },   /* 0x7E0 UDS_Phys_Req_CVC */
     { ICU_COM_RX_UDS_PHYS_REQ_FZC,  PDUR_DEST_COM,  ICU_COM_RX_UDS_PHYS_REQ_FZC },   /* 0x7E1 UDS_Phys_Req_FZC */
@@ -61,6 +60,7 @@ static const PduR_RoutingTableType icu_pdur_routing[] = {
     { ICU_COM_RX_UDS_RESP_CVC,  PDUR_DEST_COM,  ICU_COM_RX_UDS_RESP_CVC },   /* 0x7E8 UDS_Resp_CVC */
     { ICU_COM_RX_UDS_RESP_FZC,  PDUR_DEST_COM,  ICU_COM_RX_UDS_RESP_FZC },   /* 0x7E9 UDS_Resp_FZC */
     { ICU_COM_RX_UDS_RESP_RZC,  PDUR_DEST_COM,  ICU_COM_RX_UDS_RESP_RZC },   /* 0x7EA UDS_Resp_RZC */
+    { ICU_COM_RX_UDS_RESP_TCU,  PDUR_DEST_COM,  ICU_COM_RX_UDS_RESP_TCU },   /* 0x7EB UDS_Resp_TCU */
 };
 
 /* ==================================================================

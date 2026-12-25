@@ -70,19 +70,13 @@ static inline Rte_StatusType Rte_Read_DTC_Broadcast_FreezeFrame1(uint8_t *data)
 }
 
 /**
- * @brief  Read DTC_Broadcast_Number (uint16_t)
+ * @brief  Read DTC_Broadcast_Number (uint32_t)
  * @param  data  Pointer to receive the signal value
  * @return Rte_StatusType (RTE_E_OK on success)
  */
-static inline Rte_StatusType Rte_Read_DTC_Broadcast_Number(uint16_t *data)
+static inline Rte_StatusType Rte_Read_DTC_Broadcast_Number(uint32_t *data)
 {
-    uint32_t tmp;
-    Rte_StatusType status = Rte_Read(TCU_SIG_DTC_BROADCAST_NUMBER, &tmp);
-    if (status == RTE_E_OK)
-    {
-        *data = (uint16_t)tmp;
-    }
-    return status;
+    return Rte_Read(TCU_SIG_DTC_BROADCAST_NUMBER, data);
 }
 
 /**

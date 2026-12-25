@@ -189,7 +189,7 @@
 #define TCU_SIG_VEHICLE_STATE_FAULT_MASK   187u
 #define TCU_SIG_VEHICLE_STATE_MODE   188u
 #define TCU_SIG_VEHICLE_STATE_SPEED_LIMIT   189u
-#define TCU_SIG_VEHICLE_STATE_TORQUE_LIMIT   190u
+#define TCU_SIG_VEHICLE_STATE_TORQUE_REQUEST   190u
 #define TCU_SIG_XCP_REQ_CVC_DATA   191u
 #define TCU_SIG_XCP_REQ_FZC_DATA   192u
 #define TCU_SIG_XCP_REQ_RZC_DATA   193u
@@ -207,7 +207,7 @@
 
 #define TCU_COM_TX_TCU_HEARTBEAT     0u   /* CAN 0x015 */
 #define TCU_COM_TX_DTC_BROADCAST     1u   /* CAN 0x500 */
-#define TCU_COM_TX_UDS_RESP_TCU     2u   /* CAN 0x644 */
+#define TCU_COM_TX_UDS_RESP_TCU     2u   /* CAN 0x7EB */
 
 /* ====================================================================
  * Com RX PDU IDs
@@ -319,7 +319,7 @@
 #define TCU_COM_SIG_VEHICLE_STATE_E_2_E_CRC_8    54u   /* RX Vehicle_State */
 #define TCU_COM_SIG_VEHICLE_STATE_MODE    55u   /* RX Vehicle_State */
 #define TCU_COM_SIG_VEHICLE_STATE_FAULT_MASK    56u   /* RX Vehicle_State */
-#define TCU_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT    57u   /* RX Vehicle_State */
+#define TCU_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST    57u   /* RX Vehicle_State */
 #define TCU_COM_SIG_VEHICLE_STATE_SPEED_LIMIT    58u   /* RX Vehicle_State */
 #define TCU_COM_SIG_TORQUE_REQUEST_E_2_E_DATA_ID    59u   /* RX Torque_Request */
 #define TCU_COM_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER    60u   /* RX Torque_Request */

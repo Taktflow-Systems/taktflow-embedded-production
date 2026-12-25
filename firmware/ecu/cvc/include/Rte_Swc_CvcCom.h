@@ -1772,11 +1772,11 @@ static inline Rte_StatusType Rte_Write_DTC_Broadcast_FreezeFrame1(uint8_t value)
 }
 
 /**
- * @brief  Write DTC_Broadcast_Number (uint16_t)
+ * @brief  Write DTC_Broadcast_Number (uint32_t)
  * @param  value  Signal value to transmit
  * @return Rte_StatusType (RTE_E_OK on success)
  */
-static inline Rte_StatusType Rte_Write_DTC_Broadcast_Number(uint16_t value)
+static inline Rte_StatusType Rte_Write_DTC_Broadcast_Number(uint32_t value)
 {
     return Rte_Write(CVC_SIG_DTC_BROADCAST_NUMBER, (uint32_t)value);
 }
@@ -2142,13 +2142,13 @@ static inline Rte_StatusType Rte_Write_Vehicle_State_SpeedLimit(uint8_t value)
 }
 
 /**
- * @brief  Write Vehicle_State_TorqueLimit (uint8_t)
+ * @brief  Write Vehicle_State_TorqueRequest (uint8_t)
  * @param  value  Signal value to transmit
  * @return Rte_StatusType (RTE_E_OK on success)
  */
-static inline Rte_StatusType Rte_Write_Vehicle_State_TorqueLimit(uint8_t value)
+static inline Rte_StatusType Rte_Write_Vehicle_State_TorqueRequest(uint8_t value)
 {
-    return Rte_Write(CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT, (uint32_t)value);
+    return Rte_Write(CVC_SIG_VEHICLE_STATE_TORQUE_REQUEST, (uint32_t)value);
 }
 
 /**

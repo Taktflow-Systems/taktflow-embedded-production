@@ -21,11 +21,10 @@
 
 #define OS_TASK_FZC_1MS               ((TaskType)0u)
 #define OS_TASK_FZC_10MS              ((TaskType)1u)
-#define OS_TASK_FZC_50MS              ((TaskType)2u)
-#define OS_TASK_FZC_100MS             ((TaskType)3u)
-#define OS_TASK_FZC_5000MS            ((TaskType)4u)
-#define OS_TASK_FZC_IDLE              ((TaskType)5u)
-#define OS_TASK_COUNT_FZC             ((uint8)6u)
+#define OS_TASK_FZC_100MS             ((TaskType)2u)
+#define OS_TASK_FZC_5000MS            ((TaskType)3u)
+#define OS_TASK_FZC_IDLE              ((TaskType)4u)
+#define OS_TASK_COUNT_FZC             ((uint8)5u)
 
 /* ==================================================================
  * Task priorities — shorter period = higher priority; numeric 0 is the
@@ -35,9 +34,8 @@
 
 #define OS_TASK_PRIO_FZC_1MS              ((uint8)0u)
 #define OS_TASK_PRIO_FZC_10MS             ((uint8)1u)
-#define OS_TASK_PRIO_FZC_50MS             ((uint8)2u)
-#define OS_TASK_PRIO_FZC_100MS            ((uint8)3u)
-#define OS_TASK_PRIO_FZC_5000MS           ((uint8)4u)
+#define OS_TASK_PRIO_FZC_100MS            ((uint8)2u)
+#define OS_TASK_PRIO_FZC_5000MS           ((uint8)3u)
 
 /* ==================================================================
  * Schedule table IDs — one repeating table per period group
@@ -45,10 +43,9 @@
 
 #define OS_TABLE_FZC_1MS              ((ScheduleTableType)0u)
 #define OS_TABLE_FZC_10MS             ((ScheduleTableType)1u)
-#define OS_TABLE_FZC_50MS             ((ScheduleTableType)2u)
-#define OS_TABLE_FZC_100MS            ((ScheduleTableType)3u)
-#define OS_TABLE_FZC_5000MS           ((ScheduleTableType)4u)
-#define OS_SCHED_TABLE_COUNT_FZC  ((uint8)5u)
+#define OS_TABLE_FZC_100MS            ((ScheduleTableType)2u)
+#define OS_TABLE_FZC_5000MS           ((ScheduleTableType)3u)
+#define OS_SCHED_TABLE_COUNT_FZC  ((uint8)4u)
 
 /* ==================================================================
  * System counter — 1 tick per legacy RTE dispatch tick.
@@ -68,7 +65,6 @@
 
 void Os_Task_Fzc_1ms(void);
 void Os_Task_Fzc_10ms(void);
-void Os_Task_Fzc_50ms(void);
 void Os_Task_Fzc_100ms(void);
 void Os_Task_Fzc_5000ms(void);
 void Os_Task_Fzc_Idle(void);

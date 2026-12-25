@@ -66,7 +66,6 @@ static const CanIf_RxPduConfigType sc_rx_pdu_config[] = {
     { 0x556u,  SC_COM_RX_XCP_REQ_SC,  8u, FALSE },
     { 0x600u,  SC_COM_RX_FZC_VIRTUAL_SENSORS,  8u, FALSE },
     { 0x601u,  SC_COM_RX_RZC_VIRTUAL_SENSORS,  8u, FALSE },
-    { 0x644u,  SC_COM_RX_UDS_RESP_TCU,  8u, FALSE },
     { 0x7DFu,  SC_COM_RX_UDS_FUNC_REQUEST,  8u, FALSE },
     { 0x7E0u,  SC_COM_RX_UDS_PHYS_REQ_CVC,  8u, FALSE },
     { 0x7E1u,  SC_COM_RX_UDS_PHYS_REQ_FZC,  8u, FALSE },
@@ -75,6 +74,7 @@ static const CanIf_RxPduConfigType sc_rx_pdu_config[] = {
     { 0x7E8u,  SC_COM_RX_UDS_RESP_CVC,  8u, FALSE },
     { 0x7E9u,  SC_COM_RX_UDS_RESP_FZC,  8u, FALSE },
     { 0x7EAu,  SC_COM_RX_UDS_RESP_RZC,  8u, FALSE },
+    { 0x7EBu,  SC_COM_RX_UDS_RESP_TCU,  8u, FALSE },
 };
 
 #define SC_CANIF_RX_PDU_COUNT  (sizeof(sc_rx_pdu_config) / sizeof(sc_rx_pdu_config[0]))

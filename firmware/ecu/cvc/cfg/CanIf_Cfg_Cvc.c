@@ -66,7 +66,6 @@ static const CanIf_RxPduConfigType cvc_rx_pdu_config[] = {
     { 0x555u,  CVC_COM_RX_XCP_RESP_RZC,  8u, FALSE },
     { 0x556u,  CVC_COM_RX_XCP_REQ_SC,  8u, FALSE },
     { 0x557u,  CVC_COM_RX_XCP_RESP_SC,  8u, FALSE },
-    { 0x644u,  CVC_COM_RX_UDS_RESP_TCU,  8u, FALSE },
     { 0x7DFu,  CVC_COM_RX_UDS_FUNC_REQUEST,  8u, FALSE },
     { 0x7E0u,  CVC_COM_RX_UDS_PHYS_REQ_CVC,  8u, FALSE },
     { 0x7E1u,  CVC_COM_RX_UDS_PHYS_REQ_FZC,  8u, FALSE },
@@ -74,6 +73,7 @@ static const CanIf_RxPduConfigType cvc_rx_pdu_config[] = {
     { 0x7E3u,  CVC_COM_RX_UDS_PHYS_REQ_TCU,  8u, FALSE },
     { 0x7E9u,  CVC_COM_RX_UDS_RESP_FZC,  8u, FALSE },
     { 0x7EAu,  CVC_COM_RX_UDS_RESP_RZC,  8u, FALSE },
+    { 0x7EBu,  CVC_COM_RX_UDS_RESP_TCU,  8u, FALSE },
 };
 
 #define CVC_CANIF_RX_PDU_COUNT  (sizeof(cvc_rx_pdu_config) / sizeof(cvc_rx_pdu_config[0]))

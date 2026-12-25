@@ -43,9 +43,9 @@ extern void Swc_Encoder_MainFunction(void);
 extern void Swc_Motor_MainFunction(void);
 extern void Com_MainFunction_Rx(void);
 extern void Com_MainFunction_Tx(void);
+extern void Swc_Heartbeat_MainFunction(void);
 extern void Can_MainFunction_BusOff(void);
 extern void Swc_RzcSafety_MainFunction(void);
-extern void Swc_Heartbeat_MainFunction(void);
 extern void Swc_Battery_MainFunction(void);
 extern void Swc_TempMonitor_MainFunction(void);
 
@@ -67,7 +67,7 @@ void Os_Task_Rzc_1ms(void)
 }
 
 /**
- * @brief   10 ms period-group task (6 runnables)
+ * @brief   10 ms period-group task (7 runnables)
  * @note    Activated by schedule table OS_TABLE_RZC_10MS at every
  *          counter tick with tick % 10 == 0.
  */
@@ -81,23 +81,11 @@ void Os_Task_Rzc_10ms(void)
     (void)WdgM_CheckpointReached(0x01u);
     Com_MainFunction_Rx();
     Com_MainFunction_Tx();
+    Swc_Heartbeat_MainFunction();
+    (void)WdgM_CheckpointReached(0x05u);
     Can_MainFunction_BusOff();
     Swc_RzcSafety_MainFunction();
     (void)WdgM_CheckpointReached(0x06u);
-    (void)TerminateTask();
-}
-
-/**
- * @brief   50 ms period-group task (1 runnable)
- * @note    Activated by schedule table OS_TABLE_RZC_50MS at every
- *          counter tick with tick % 50 == 0.
- */
-void Os_Task_Rzc_50ms(void)
-{
-    Os_TaskMap_RunMappedFunctions(OS_TASK_RZC_50MS);
-
-    Swc_Heartbeat_MainFunction();
-    (void)WdgM_CheckpointReached(0x05u);
     (void)TerminateTask();
 }
 
