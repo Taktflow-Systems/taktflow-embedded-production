@@ -19,7 +19,8 @@ DBC = Path(__file__).resolve().parents[3] / "gateway" / "taktflow_vehicle.dbc"
 # sensor frame -> (node that reads it, signal -> value of the plant)
 _SENSOR_FRAMES = {
     "FZC_Virtual_Sensors": ("fzc", {"SteerAngle_Raw": "steer_raw", "BrakePos_ADC": "brake_adc",
-                                    "BrakeCurrent_mA": "brake_current_ma"}),
+                                    "BrakeCurrent_mA": "brake_current_ma",
+                                    "LidarDistance_cm": "lidar_distance_cm"}),
     "RZC_Virtual_Sensors": ("rzc", {"MotorCurrent_mA": "motor_current_ma", "MotorTemp_dC": "motor_temp_dc",
                                     "BattVoltage_mV": "battery_mv", "MotorSpeed_RPM": "motor_rpm"}),
 }

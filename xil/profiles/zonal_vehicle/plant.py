@@ -12,7 +12,8 @@ releases. The speed sensor has no direction, a limit of this world.
 
 Actuators read: motor_duty_pct, motor_direction (1, -1, 0), motor_enabled, relay_closed, steer_cmd_deg,
 brake_cmd_pct. Sensors returned, in the units of the virtual sensor frames: motor_current_ma, motor_temp_dc,
-motor_rpm, battery_mv, steer_raw (14 bit, -45..45 deg), brake_adc (0..1000), brake_current_ma.
+motor_rpm, battery_mv, steer_raw (14 bit, -45..45 deg), brake_adc (0..1000), brake_current_ma, lidar_distance_cm.
+The lidar reads the obstacle of env.obstacle, which comes closer by the distance driven, else a far wall.
 A sensor_bias offset is in those units.
 Truth "drive_torque_nm" is the signed torque bridge or fault apply at the motor shaft before the speed
 limit of the motor takes it away: it is exactly 0 whenever nothing drives. Noise comes from one generator seeded by reset(); no host time.
@@ -32,7 +33,7 @@ GRAVITY = 9.81
 STEER_RAW_MAX = 16383
 _SENSOR_LIMITS = {"motor_current_ma": (0, 65535), "motor_temp_dc": (0, 2000), "motor_rpm": (0, 10000),
                   "battery_mv": (0, 20000), "steer_raw": (1, STEER_RAW_MAX), "brake_adc": (0, 1000),
-                  "brake_current_ma": (0, 3000)}
+                  "brake_current_ma": (0, 3000), "lidar_distance_cm": (0, 1200)}
 SENSORS = tuple(sorted(_SENSOR_LIMITS))
 _ARGUMENTS: dict[str, tuple[str, ...]] = {
     "env.grade": ("pct",), "env.obstacle": ("distance_m",), "plant.overcurrent": ("current_ma",),
@@ -76,6 +77,8 @@ class VehicleParameters:
     voltage_noise_mv: float = 20.0         # assumed
     steer_noise_raw: float = 8.0           # assumed; 8 counts are 0.04 deg, the FZC limit is 5 deg
     brake_noise_adc: float = 2.0           # assumed; the FZC limit is 2 % = 20 counts
+    lidar_clear_cm: float = 1000.0         # assumed: what the lidar sees with no obstacle, inside 12 m (TSR-020)
+    lidar_noise_cm: float = 1.5            # assumed; 50 equal readings are a stuck sensor (FSR-012)
 
 
 def _approach(value: float, target: float, step: float) -> float:
@@ -93,6 +96,7 @@ class VehiclePlant:
     def reset(self, seed: int) -> None:
         p = self.parameters
         self._random = random.Random(seed)
+        self._lidar_random = random.Random(f"lidar {seed}")  # its own, the other sensors keep their noise
         self._t_us = 0
         self._effects: dict[str, tuple[Any, int | None]] = {}
         self.speed = self.position = self.rpm = self.current_ma = 0.0
@@ -240,9 +244,13 @@ class VehiclePlant:
             "steer_raw": (steer_raw, p.steer_noise_raw),
             "brake_adc": (self.brake_pct * 10.0, p.brake_noise_adc),
             "brake_current_ma": (self._brake_error * p.brake_current_ma_per_pct, 0.0)}
+        seen_cm = p.lidar_clear_cm if self.obstacle_m is None else self.obstacle_m * 100.0
+        exact["lidar_distance_cm"] = (seen_cm, 0.0)
         out = {}
         for name, (value, sigma) in exact.items():
             low, high = _SENSOR_LIMITS[name]
+            if name == "lidar_distance_cm":
+                value += self._lidar_random.gauss(0.0, p.lidar_noise_cm)
             noisy = value + self._value(f"plant.sensor_bias:{name}", 0.0) + (self._random.gauss(0.0, sigma) if sigma else 0.0)
             out[name] = max(low, min(high, round(noisy)))
         return out
@@ -252,8 +260,8 @@ class VehiclePlant:
                  "motor_current_ma": self.current_ma, "motor_temp_c": self.temp_c, "battery_mv": self.battery_mv,
                  "steer_deg": self.steer_deg, "brake_pct": self.brake_pct, "relay_closed": float(self._relay),
                  "drive_torque_nm": self.drive_torque_nm}
-        if self.obstacle_m is not None:
-            state["obstacle_m"] = self.obstacle_m
+        clear = self.parameters.lidar_clear_cm / 100.0  # no obstacle: the far wall, so that a rule sees it go
+        state["obstacle_m"] = clear if self.obstacle_m is None else self.obstacle_m
         return {key: round(value, 3) for key, value in state.items()}
 
     def close(self) -> None:

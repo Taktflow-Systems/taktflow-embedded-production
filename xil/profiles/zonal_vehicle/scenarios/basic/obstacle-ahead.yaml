@@ -1,0 +1,15 @@
+schema: xil.scenario/1
+name: obstacle-ahead
+notes: >-
+  Drive towards an obstacle 3 m ahead with the pedal pressed. The FZC brakes from 50 cm (FSR-011, TSR-019) and the
+  car stops before it. Needs ECU programs whose FZC reads the lidar from FZC_Virtual_Sensors.
+verifies: [SG-007]
+duration_ms: 20000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 30}}
+  - {at_ms: 8000, do: env.obstacle, with: {distance_m: 3.0}}
+expect:
+  - {check: state_reached, state: RUN, after_ms: 0, within_ms: 7000}
+  - {check: signal_range, signal: truth.obstacle_m, min: 0.02}
+  - {check: signal_seen, signal: truth.brake_pct, min: 40, after_ms: 8000}
+  - {check: signal_range, signal: truth.speed_mps, max: 0.01, from_ms: 18000}

@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from xil.contract import Engine, Frame, Oracle, Plant, Probe, Stimulus, Unsupported
+from xil.contract import Engine, Frame, Oracle, Plant, Probe, Stimulus
 from xil.profiles.zonal_vehicle import actions, wiring
 from xil.profiles.zonal_vehicle.codec import Codec
 from xil.profiles.zonal_vehicle.features import Features
@@ -43,15 +43,13 @@ class ZonalVehicle:
             engine.send(BUS, can_id, data, to=(node,))
 
     def apply(self, engine: Engine, plant: Plant, stimulus: Stimulus) -> None:
-        if stimulus.action in actions.NOT_SUPPORTED:
-            raise Unsupported(stimulus.action, actions.NOT_SUPPORTED[stimulus.action])
         if stimulus.action.startswith("driver."):
             self._driver.apply(engine, stimulus)
         else:
             plant.apply(stimulus)
 
     def capabilities(self, engine: Engine, plant: Plant) -> frozenset[str]:
-        return actions.DRIVER_ACTIONS | (frozenset(plant.capabilities) - set(actions.NOT_SUPPORTED))
+        return actions.DRIVER_ACTIONS | (frozenset(plant.capabilities))
 
     def decode(self, frame: Frame) -> Mapping[str, float] | None:
         return self._codec.decode(frame)

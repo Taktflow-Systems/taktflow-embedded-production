@@ -156,16 +156,20 @@ def test_a_new_pedal_value_replaces_a_pending_release():
     (Stimulus("driver.pedal", {"pct": 101}), ValueError),
     (Stimulus("driver.estop"), ValueError),
     (Stimulus("driver.horn"), Unsupported),
-    (Stimulus("env.obstacle", {"distance_m": 1}), Unsupported),
+    (Stimulus("env.obstacle", {"distance": 1}), ValueError),
 ])
 def test_a_wrong_or_impossible_action_is_refused(stimulus, error):
     with pytest.raises(error):
         ZonalVehicle().apply(FakeEngine(), VehiclePlant(), stimulus)
 
 
-def test_the_obstacle_is_not_supported_because_the_lidar_has_no_input():
-    capabilities = ZonalVehicle().capabilities(FakeEngine(), VehiclePlant())
-    assert "env.obstacle" not in capabilities and {"driver.pedal", "env.grade", "plant.stall"} <= capabilities
+def test_the_obstacle_reaches_the_fzc_in_its_virtual_sensor_frame():
+    profile, engine, plant = ZonalVehicle(), FakeEngine(), VehiclePlant()
+    assert {"env.obstacle", "driver.pedal", "plant.stall"} <= profile.capabilities(engine, plant)
+    profile.apply(engine, plant, Stimulus("env.obstacle", {"distance_m": 3.0}))
+    profile.sensors(engine, 0, plant.step(0, {}))
+    got = Codec().decode(Frame(0, "can0", 0x600, engine.sent[0][2]))
+    assert got["FZC_Virtual_Sensors.LidarDistance_cm"] == pytest.approx(300, abs=6)
 
 
 def test_every_action_of_the_action_space_has_a_range_or_a_choice_list():
@@ -259,10 +263,10 @@ def test_every_basic_scenario_loads_runs_in_this_world_and_has_known_checks(path
     assert scenario.expect and profile.oracles(scenario.expect)
 
 
-def test_the_basic_scenarios_cover_the_five_cases():
+def test_the_basic_scenarios_cover_the_six_cases():
     names = sorted(path.stem for path in (FOLDER / "scenarios" / "basic").glob("*.yaml"))
     assert names == ["drive-and-coast", "estop-while-driving", "fzc-heartbeat-loss", "motor-overcurrent",
-                     "start-and-idle"]
+                     "obstacle-ahead", "start-and-idle"]
 
 
 def test_the_world_runs_the_vehicle_with_this_profile():

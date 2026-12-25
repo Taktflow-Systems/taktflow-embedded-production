@@ -26,7 +26,7 @@ from xil.profiles.zonal_vehicle.vsm import REPO, read_state_machine
 
 RULES = Path(__file__).with_name("rules.yaml")
 DBC = REPO / "gateway/taktflow_vehicle.dbc"
-_TOP = {"schema", "truth", "expectations", "conflicts", "rules", "startup", "tables"}
+_TOP = {"schema", "truth", "expectations", "conflicts", "rules", "startup", "tables", "faults"}
 _CONFLICT = {"subject", "requirement", "concept_ms", "analysis_ms", "pipeline_ms", "used_ms"}
 
 

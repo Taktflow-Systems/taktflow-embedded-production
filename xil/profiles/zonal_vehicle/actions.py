@@ -4,8 +4,7 @@
 The driver reaches the CVC as its two byte UDP command on port 9100 (Spi_Posix.c, as sent by
 gateway/fault_inject/pedal_udp.py): a 14 bit pedal angle, 0xE500 to press the emergency stop, 0xE5FF to
 release it. A for_ms ends a pedal value with pedal 0 and a pressed stop with its release.
-env.obstacle is not offered: in the POSIX build Swc_Lidar.c invents 500 cm itself and Uart_Posix.c has no
-input, so no value from outside can reach the FZC. The CVC has no steering or brake input.
+env.obstacle reaches the FZC lidar through FZC_Virtual_Sensors. The CVC has no steering or brake input.
 """
 
 from __future__ import annotations
@@ -21,7 +20,6 @@ from xil.profiles.zonal_vehicle.plant import SENSORS
 NODES = ("bcm", "cvc", "fzc", "icu", "rzc", "sc", "tcu")
 PEDAL_PORT = 9100
 DRIVER_ACTIONS = frozenset({"driver.pedal", "driver.estop"})
-NOT_SUPPORTED = {"env.obstacle": "the FZC lidar has no input in the POSIX build"}
 
 
 def _range(low: float, high: float, step: float) -> dict[str, float]:
@@ -40,6 +38,7 @@ def action_space() -> dict[str, dict[str, Any]]:
         "driver.pedal": {"pct": _range(0, 100, 5)},
         "driver.estop": {"active": {"choices": [True, False]}},
         "env.grade": {"pct": _range(-20, 20, 1)},
+        "env.obstacle": {"distance_m": _range(0.02, 12.0, 0.02)},  # the range of the TFMini-S, TSR-020
         "plant.overcurrent": {"current_ma": _range(26000, 40000, 500)},
         "plant.creep_current": {"current_ma": _range(100, 3000, 100)},
         "plant.stall": {},

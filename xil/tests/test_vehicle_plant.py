@@ -232,3 +232,15 @@ def test_a_servo_without_supply_or_command_holds_the_steering_and_releases_the_b
     after = run.go(1.0, command)
     assert moved["brake_pct"] == 100.0 and after["brake_pct"] == 0.0
     assert after["steer_deg"] == moved["steer_deg"] == 15.0
+
+
+def test_the_lidar_reads_the_obstacle_else_a_far_wall_and_never_stands_still():
+    plant = VehiclePlant()
+    clear = [plant.step(i * 10_000, {})["lidar_distance_cm"] for i in range(200)]
+    assert all(990 <= value <= 1010 for value in clear) and plant.truth()["obstacle_m"] == 10.0
+    runs = [len(set(clear[i:i + 50])) for i in range(150)]
+    assert min(runs) > 1, "50 equal readings would be a stuck sensor (FSR-012)"
+    plant.apply(Stimulus("env.obstacle", {"distance_m": 0.3}, for_ms=100))
+    assert plant.step(2_000_000, {})["lidar_distance_cm"] == pytest.approx(30, abs=6)
+    plant.step(2_200_000, {})
+    assert plant.truth()["obstacle_m"] == 10.0
