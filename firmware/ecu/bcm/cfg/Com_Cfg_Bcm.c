@@ -654,7 +654,7 @@ static const Com_RxPduConfigType bcm_rx_pdu_config[] = {
     { BCM_COM_RX_BRAKE_COMMAND,     8u,    30u, TRUE ,  8u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x103 @satisfies SG-004 */
     { BCM_COM_RX_STEERING_STATUS,     8u,   150u, TRUE ,  9u,  7u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x200 @satisfies SG-003 */
     { BCM_COM_RX_BRAKE_STATUS,     8u,   150u, TRUE , 10u,  7u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x201 @satisfies SG-004 */
-    { BCM_COM_RX_BRAKE_FAULT,     4u,     0u, TRUE , 11u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x210 @satisfies SG-004,SG-008 */
+    { BCM_COM_RX_BRAKE_FAULT,     4u,     0u, TRUE , 11u,  2u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x210 @satisfies SG-004,SG-008 */
     { BCM_COM_RX_MOTOR_CUTOFF_REQ,     4u,   150u, TRUE , 12u,  7u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x211 @satisfies SG-008 */
     { BCM_COM_RX_LIDAR_DISTANCE,     8u,    30u, TRUE , 13u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x220 @satisfies SG-007 */
     { BCM_COM_RX_MOTOR_STATUS,     8u,   300u, TRUE , 14u, 12u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x300 @satisfies SG-002,SG-006 */
