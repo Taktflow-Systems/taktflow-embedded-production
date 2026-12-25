@@ -21,21 +21,21 @@ setup:
 steps:
   - action: inject_mqtt
     topic: "taktflow/command/plant_inject"
-    payload: '{"fault":"overcurrent","current_ma":28000}'
+    payload: {type: overcurrent}
     description: "Inject overcurrent fault via MQTT"
   - action: wait
     seconds: 5
     description: "Wait for system to detect and react to overcurrent"
 
+# PLATFORM_HIL build: CVC (Swc_VehicleState.c) does not confirm motor cutoff, brake or
+# steering faults, so it stays in RUN and cannot meet this verdict. That is expected to FAIL.
 verdicts:
   - type: vehicle_state
-    can_id: 0x100
-    expected_state:
-      - RUN
+    expected:
       - DEGRADED
       - SAFE_STOP
-    timeout_ms: 5000
-    description: "Vehicle state is RUN (HIL), DEGRADED, or SAFE_STOP within 5s"
+    within_ms: 5000
+    description: "Vehicle state is DEGRADED or SAFE_STOP within 5s"
 
 teardown:
   - action: reset

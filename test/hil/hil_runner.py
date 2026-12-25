@@ -27,7 +27,6 @@ import argparse
 import json
 import logging
 import os
-import struct
 import sys
 import threading
 import time
@@ -37,7 +36,6 @@ from pathlib import Path
 from typing import Any, Optional
 
 import can
-import yaml
 
 try:
     from junit_xml import TestCase, TestSuite
@@ -49,6 +47,7 @@ try:
 except ImportError:
     paho_mqtt = None  # type: ignore[assignment]
 
+import hil_schema
 from can_helpers import (
     check_e2e,
     check_heartbeat,
@@ -446,8 +445,15 @@ class ScenarioExecutor:
 
     def execute_scenario(self, scenario_path: Path) -> ScenarioResult:
         """Execute a single scenario YAML file."""
-        with open(scenario_path, "r", encoding="utf-8") as fh:
-            scenario = yaml.safe_load(fh)
+        try:
+            scenario = hil_schema.load_scenario(scenario_path)
+        except hil_schema.ScenarioError as exc:
+            log.error("Scenario refused: %s", exc)
+            return ScenarioResult(
+                scenario_id=scenario_path.stem, scenario_name=scenario_path.stem,
+                description="", verifies=[], asil="QM", aspice="SWE.6",
+                passed=False, duration_sec=0, error=str(exc),
+            )
 
         sid = scenario.get("id", scenario_path.stem)
         name = scenario.get("name", scenario_path.stem)
@@ -600,7 +606,7 @@ class ScenarioExecutor:
                          [0] * 8)
 
         else:
-            log.warning("  Unknown step action: %s", action)
+            raise ValueError(f"Unknown step action: {action}")
 
     # --- Verdict evaluation ---
 
@@ -675,13 +681,9 @@ class ScenarioExecutor:
         msg = self._can.wait_for_can_message(can_id, timeout)
         if msg is None:
             # Check if already seen
-            if self._can.has_seen_can_id(can_id):
-                return VerdictEvidence(
-                    description=desc,
-                    expected=f"0x{can_id:03X} present",
-                    observed="seen in history",
-                    passed=True,
-                )
+            latest = self._can.get_latest_message(can_id)
+            msg = latest[1] if latest else None
+        if msg is None:
             return VerdictEvidence(
                 description=desc,
                 expected=f"0x{can_id:03X} present",
@@ -689,31 +691,24 @@ class ScenarioExecutor:
                 passed=False,
             )
 
-        # Optional value checks
-        min_val = vdef.get("min_value")
-        max_val = vdef.get("max_value")
-        byte_offset = vdef.get("byte_offset", 0)
-
-        if min_val is not None or max_val is not None:
-            value = struct.unpack_from("<H", msg.data, byte_offset)[0] \
-                if len(msg.data) >= byte_offset + 2 else 0
-            in_range = True
-            if min_val is not None and value < min_val:
-                in_range = False
-            if max_val is not None and value > max_val:
-                in_range = False
-            return VerdictEvidence(
-                description=desc,
-                expected=f"0x{can_id:03X} value in [{min_val}, {max_val}]",
-                observed=f"value={value}",
-                passed=in_range,
-            )
+        if "field" in vdef:
+            return self._judge_signal(vdef, desc, msg)
 
         return VerdictEvidence(
             description=desc,
             expected=f"0x{can_id:03X} present",
             observed=f"0x{can_id:03X} data={msg.data.hex()}",
             passed=True,
+        )
+
+    @staticmethod
+    def _judge_signal(vdef: dict, desc: str, msg: can.Message) -> VerdictEvidence:
+        passed, observed = hil_schema.value_in_range(vdef, bytes(msg.data))
+        return VerdictEvidence(
+            description=desc,
+            expected=f"{vdef['field']} in [{vdef.get('min', '-')}, {vdef.get('max', '-')}]",
+            observed=observed,
+            passed=passed,
         )
 
     def _verdict_can_absence(self, vdef: dict, desc: str) -> VerdictEvidence:
@@ -780,26 +775,14 @@ class ScenarioExecutor:
 
     def _verdict_signal_range(self, vdef: dict, desc: str) -> VerdictEvidence:
         can_id = vdef.get("can_id", 0)
-        byte_offset = vdef.get("byte_offset", 0)
-        min_val = vdef.get("min_value", 0)
-        max_val = vdef.get("max_value", 65535)
-
         msg = self._can.wait_for_can_message(can_id, timeout_sec=5.0)
         if msg is None:
             return VerdictEvidence(
                 description=desc,
-                expected=f"signal in [{min_val}, {max_val}]",
+                expected=f"0x{can_id:03X} {vdef.get('field')}",
                 observed="no message", passed=False,
             )
-        value = struct.unpack_from("<H", msg.data, byte_offset)[0] \
-            if len(msg.data) >= byte_offset + 2 else 0
-        passed = min_val <= value <= max_val
-        return VerdictEvidence(
-            description=desc,
-            expected=f"signal in [{min_val}, {max_val}]",
-            observed=f"value={value}",
-            passed=passed,
-        )
+        return self._judge_signal(vdef, desc, msg)
 
     def _verdict_motor_shutdown(self, vdef: dict, desc: str) -> VerdictEvidence:
         within_ms = vdef.get("within_ms", 5000)
@@ -825,9 +808,11 @@ class ScenarioExecutor:
         while time.monotonic() < deadline:
             history = self._can.get_message_history(CAN_DTC_BROADCAST)
             for _, msg in history:
-                if len(msg.data) >= 4:
-                    code = msg.data[0] | (msg.data[1] << 8)
-                    source = msg.data[2]
+                if len(msg.data) >= 6:
+                    decoded = hil_schema.DBC.decode_message(
+                        CAN_DTC_BROADCAST, bytes(msg.data), decode_choices=False)
+                    code = decoded["DTC_Broadcast_Number"]
+                    source = decoded["DTC_Broadcast_ECU_Source"]
                     if code == dtc_code:
                         if ecu_source is None or source == ecu_source:
                             return VerdictEvidence(

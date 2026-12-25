@@ -22,7 +22,7 @@ setup:
 steps:
   - action: inject_mqtt
     topic: "taktflow/command/plant_inject"
-    payload: '{"fault":"overtemp","temp_c":120}'
+    payload: {type: inject_temp, temp_c: 120}
     description: "Inject motor overtemperature fault via MQTT"
   - action: wait
     seconds: 5
@@ -31,7 +31,15 @@ steps:
 verdicts:
   - type: can_message
     can_id: 0x302
-    description: "Motor temperature frame present on bus after overtemp injection"
+    field: Motor_Temperature_WindingTemp1_C
+    min: 100.0
+    description: "RZC reports the winding temperature above the 100 degC limit"
+
+  - type: dtc_broadcast
+    dtc_code: 0xE302
+    ecu_source: 3
+    within_ms: 5000
+    description: "DTC 0xE302 (motor overtemperature) broadcast from RZC (source=3)"
 
 teardown:
   - action: reset

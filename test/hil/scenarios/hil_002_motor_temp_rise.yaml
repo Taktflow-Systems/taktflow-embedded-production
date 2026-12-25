@@ -34,9 +34,9 @@ verdicts:
     description: "Motor temperature frame present"
   - type: signal_range
     can_id: 0x302
-    byte_offset: 2
-    min: 250
-    description: "Motor temp above ambient (min 250 counts at byte 2)"
+    field: Motor_Temperature_WindingTemp1_C
+    min: 25.0
+    description: "Motor temp not below ambient (min 25.0 degC, DBC scale 0.1)"
 
 teardown:
   - action: inject_can

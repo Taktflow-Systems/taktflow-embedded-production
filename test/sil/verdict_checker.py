@@ -43,8 +43,12 @@ import can
 import cantools
 import paho.mqtt.client as paho_mqtt
 import requests
-import yaml
 from junit_xml import TestCase, TestSuite
+
+_SIL_DIR = str(Path(__file__).resolve().parent)
+if _SIL_DIR not in sys.path:
+    sys.path.insert(0, _SIL_DIR)
+import scenario_checks
 
 # ---------------------------------------------------------------------------
 # Compose file discovery
@@ -134,6 +138,8 @@ _SIL_SCALE = max(1, min(100, int(os.environ.get("SIL_TIME_SCALE", "1"))))
 # Default timeouts (virtual seconds — divided by SIL_TIME_SCALE for wall clock)
 DEFAULT_SCENARIO_TIMEOUT_SEC = 60
 DEFAULT_STATE_WAIT_TIMEOUT_SEC = 10
+# A heartbeat is "active" when its newest frame is at most this many periods old
+HEARTBEAT_MAX_MISSED = 5
 
 # Motor RPM is decoded from DBC signal Motor_Status_MotorSpeed_RPM
 
@@ -620,9 +626,21 @@ class ScenarioExecutor:
         Returns:
             ScenarioResult with pass/fail verdicts and evidence.
         """
-        # Load scenario YAML
-        with open(scenario_path, "r", encoding="utf-8") as fh:
-            scenario = yaml.safe_load(fh)
+        # Load scenario YAML, refusing anything this runner would ignore
+        try:
+            scenario = scenario_checks.load_scenario(scenario_path)
+        except scenario_checks.ScenarioError as exc:
+            log.error("Scenario refused: %s", exc)
+            return ScenarioResult(
+                scenario_id=scenario_path.stem,
+                scenario_name=scenario_path.stem,
+                description="",
+                verifies=[],
+                aspice="SWE.5",
+                passed=False,
+                duration_sec=0.0,
+                error=str(exc),
+            )
 
         scenario_id = scenario.get("id", scenario_path.stem)
         scenario_name = scenario.get("name", scenario_path.stem)
@@ -1302,6 +1320,9 @@ class ScenarioExecutor:
         state_acceptable = current_state in safe_states
         state_seen = any(s in safe_states for _, s in transitions)
         passed = reached or state_seen or state_acceptable
+        if vdef.get("continuous"):
+            # Held for the whole observation: no transition away, still there now
+            passed = state_acceptable and all(s in safe_states for _, s in transitions)
 
         return VerdictEvidence(
             description=description or f"Vehicle state = {expected_name}",
@@ -1322,32 +1343,17 @@ class ScenarioExecutor:
         within_ms: float,
         observation_start: float = 0.0,
     ) -> VerdictEvidence:
-        """Verify a specific CAN message was received with expected fields.
+        """Verify a specific CAN message was received with expected values.
 
         Checks:
             1. A CAN message with the specified ID was received (since
                observation_start OR as a new frame within within_ms).
-            2. Field checks (byte/mask/expected) all pass.
+            2. The signal named by ``field`` meets expected / expected_above /
+               expected_below, on the newest frame or (match: any) on any frame.
+            3. Raw ``field_checks`` (byte/mask/expected) all pass.
         """
         can_id = _parse_int(vdef.get("can_id", 0))
-        field_checks = vdef.get("field_checks", [])
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
-
-        # First check message history for frames received since
-        # observation_start (covers event bursts during steps phase).
-        result = None
-        if observation_start > 0:
-            history = self._can.get_message_history(can_id)
-            for ts, msg in reversed(history):
-                if ts >= observation_start:
-                    result = (ts, msg)
-                    break
-
-        # Fall back to waiting for a new frame if nothing in history.
-        if result is None:
-            result = self._can.wait_for_can_message(
-                can_id, timeout_sec=wait_sec
-            )
+        result = self._find_frame(vdef, can_id, within_ms, observation_start)
 
         if result is None:
             return VerdictEvidence(
@@ -1359,38 +1365,12 @@ class ScenarioExecutor:
                 timestamp=time.monotonic(),
             )
 
-        ts, msg = result
-        data = msg.data
-
-        # Evaluate field checks
-        all_checks_pass = True
-        check_details: list[str] = []
-
-        for fc in field_checks:
-            byte_idx = fc.get("byte", 0)
-            mask = _parse_int(fc.get("mask", 0xFF))
-            expected = _parse_int(fc.get("expected", 0))
-
-            if byte_idx >= len(data):
-                all_checks_pass = False
-                check_details.append(
-                    f"byte[{byte_idx}]: out of range "
-                    f"(message has {len(data)} bytes)"
-                )
-                continue
-
-            actual = data[byte_idx] & mask
-            if actual != expected:
-                all_checks_pass = False
-                check_details.append(
-                    f"byte[{byte_idx}] & 0x{mask:02X}: "
-                    f"expected=0x{expected:02X}, got=0x{actual:02X}"
-                )
-            else:
-                check_details.append(
-                    f"byte[{byte_idx}] & 0x{mask:02X}: "
-                    f"0x{actual:02X} OK"
-                )
+        data = result[1].data
+        all_checks_pass, check_details = _check_bytes(vdef.get("field_checks", []), data)
+        if "field" in vdef:
+            matched, detail = scenario_checks.value_matches(vdef, bytes(data))
+            all_checks_pass = all_checks_pass and matched
+            check_details.append(detail)
 
         return VerdictEvidence(
             description=description
@@ -1401,6 +1381,40 @@ class ScenarioExecutor:
             timestamp=time.monotonic(),
             details="; ".join(check_details),
         )
+
+    def _find_frame(
+        self,
+        vdef: dict[str, Any],
+        can_id: int,
+        within_ms: float,
+        observation_start: float,
+    ) -> Optional[tuple[float, can.Message]]:
+        """Frame to judge: the newest one, or with match: any the first that fits."""
+        history = []
+        if observation_start > 0:
+            history = [(ts, msg) for ts, msg in self._can.get_message_history(can_id)
+                       if ts >= observation_start]
+        if vdef.get("match") == "any":
+            for entry in history:
+                if scenario_checks.value_matches(vdef, bytes(entry[1].data))[0]:
+                    return entry
+        elif history:
+            return history[-1]
+
+        # Nothing usable yet: wait for new frames
+        deadline = time.monotonic() + within_ms / 1000.0 / _SIL_SCALE
+        newest = history[-1] if history else None
+        while time.monotonic() < deadline:
+            entry = self._can.wait_for_can_message(
+                can_id, timeout_sec=max(0.0, deadline - time.monotonic()))
+            if entry is None:
+                break
+            newest = entry
+            if vdef.get("match") != "any":
+                break
+            if scenario_checks.value_matches(vdef, bytes(entry[1].data))[0]:
+                break
+        return newest
 
     def _verdict_motor_shutdown(
         self,
@@ -2048,6 +2062,8 @@ class ScenarioExecutor:
         interval_ms = float(vdef.get("interval_ms", 50))
         wait_sec = within_ms / 1000.0 / _SIL_SCALE
 
+        max_age = HEARTBEAT_MAX_MISSED * interval_ms / 1000.0 / _SIL_SCALE
+
         # Wait briefly to collect messages
         time.sleep(min(wait_sec, 1.0))
 
@@ -2059,8 +2075,10 @@ class ScenarioExecutor:
             if result is None:
                 results.append(f"0x{can_id:03X}: NOT received")
                 all_active = False
+            elif time.monotonic() - result[0] > max_age:
+                results.append(f"0x{can_id:03X}: stopped")
+                all_active = False
             else:
-                ts, msg = result
                 results.append(f"0x{can_id:03X}: active")
 
         return VerdictEvidence(
@@ -2084,6 +2102,7 @@ class ScenarioExecutor:
         """
         can_id = _parse_int(vdef.get("can_id", CAN_BATTERY_STATUS))
         direction = vdef.get("direction", "decreasing")
+        field_name = vdef.get("field", "Battery_Status_Level")
 
         history = self._can.get_message_history(can_id)
         if not history:
@@ -2100,7 +2119,7 @@ class ScenarioExecutor:
         for _, msg in history:
             if len(msg.data) >= 5:
                 decoded = _dbc_decode(CAN_BATTERY_STATUS, msg.data)
-                raw = int(decoded.get("Battery_Status_Level", 0))
+                raw = int(decoded.get(field_name, 0))
                 if raw <= 100:
                     soc_values.append(raw)
 
@@ -2544,6 +2563,25 @@ class ScenarioExecutor:
             timestamp=time.monotonic(),
             details=output[:500] if not passed else "",
         )
+
+
+def _check_bytes(field_checks: list[dict[str, Any]], data: bytes) -> tuple[bool, list[str]]:
+    """Evaluate raw byte/mask/expected checks against one frame."""
+    passed = True
+    details: list[str] = []
+    for check in field_checks:
+        byte_idx = check.get("byte", 0)
+        mask = _parse_int(check.get("mask", 0xFF))
+        expected = _parse_int(check.get("expected", 0))
+        if byte_idx >= len(data):
+            passed = False
+            details.append(f"byte[{byte_idx}]: out of range (message has {len(data)} bytes)")
+            continue
+        actual = data[byte_idx] & mask
+        passed = passed and actual == expected
+        details.append(f"byte[{byte_idx}] & 0x{mask:02X}: expected=0x{expected:02X}, "
+                       f"got=0x{actual:02X}")
+    return passed, details
 
 
 # ---------------------------------------------------------------------------

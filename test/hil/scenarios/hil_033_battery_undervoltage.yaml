@@ -22,20 +22,21 @@ setup:
 steps:
   - action: inject_mqtt
     topic: "taktflow/command/plant_inject"
-    payload: '{"fault":"voltage","voltage_mv":9000,"soc_pct":5}'
+    payload: {type: voltage, mV: 9000, soc: 5}
     description: "Inject low battery voltage and SOC via MQTT"
   - action: wait
     seconds: 8
     description: "Wait for system to detect and react to undervoltage"
 
+# PLATFORM_HIL build: CVC (Swc_VehicleState.c) skips the battery state reaction,
+# so it stays in RUN and cannot meet this verdict. That is expected to FAIL.
 verdicts:
   - type: vehicle_state
-    can_id: 0x100
-    expected_state:
+    expected:
       - DEGRADED
       - LIMP
       - SAFE_STOP
-    timeout_ms: 8000
+    within_ms: 8000
     description: "Vehicle state transitions to DEGRADED, LIMP, or SAFE_STOP within 8s"
 
 teardown:

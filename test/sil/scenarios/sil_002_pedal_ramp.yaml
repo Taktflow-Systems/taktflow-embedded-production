@@ -63,7 +63,6 @@ verdicts:
   # until the pedal→torque chain is fixed.
   - type: can_message
     can_id: 0x101
-    required: false
     description: "Torque_Request (0x101) present on CAN bus [TODO: restore motor_tracking once pedal chain fixed]"
 
   - type: can_message

@@ -22,19 +22,19 @@ setup:
 steps:
   - action: inject_mqtt
     topic: "taktflow/command/plant_inject"
-    payload: '{"fault":"steer_fault"}'
+    payload: {type: steer_fault}
     description: "Inject steering fault via MQTT"
   - action: wait
     seconds: 5
     description: "Wait for system to detect and react to steering fault"
 
+# PLATFORM_HIL build: CVC (Swc_VehicleState.c) does not confirm motor cutoff, brake or
+# steering faults, so it stays in RUN and cannot meet this verdict. That is expected to FAIL.
 verdicts:
   - type: vehicle_state
-    can_id: 0x100
-    expected_state:
-      - RUN
+    expected:
       - SAFE_STOP
-    timeout_ms: 5000
+    within_ms: 5000
     description: "Vehicle state is SAFE_STOP within 5s"
 
 teardown:
