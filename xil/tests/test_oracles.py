@@ -274,6 +274,14 @@ def test_a_failure_names_the_rule_and_carries_no_time():
         assert verdict.evidence == {"from": INIT, "to": LIMP}
 
 
+def test_a_condition_shorter_than_the_settling_time_has_nothing_to_judge():
+    name, still = "no_torque_with_open_relay", {"drive_torque_nm": 1.0}
+    assert rule(name, [truth(100, relay_closed=0, **still), truth(110, relay_closed=1, **still)], 500) is NA
+    assert rule(name, [truth(100, relay_closed=0), truth(300, relay_closed=1)], 500) is OPEN  # long, but not seen
+    assert rule(name, [truth(490, relay_closed=0, **still)], 500) is OPEN  # the run ended too early
+    assert rule(name, [truth(100, relay_closed=0, **still), truth(130, relay_closed=0, **still)], 500) is FAIL
+
+
 def test_a_late_response_fails_and_an_early_one_is_measured():
     base = [mode(900, RUN), stimulus(1000, "driver.estop", active=True)]
     judge = build_rules([SPECS["emergency_stop_request"]], CTX)[0]

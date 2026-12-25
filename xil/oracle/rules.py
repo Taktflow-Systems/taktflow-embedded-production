@@ -326,6 +326,7 @@ class ForbiddenWhile(Rule):
         self.corrupted = Excuser(ctx, ("bus.corrupt",))
         self.faults = [check_keys(row, {"stimulus"}, set(), where)["stimulus"] for row in spec.get("excused_by", [])]
         self.faulted_until = 0
+        self.unseen = False
 
     def feed(self, item, signals):
         self.corrupted.feed(item)
@@ -345,6 +346,8 @@ class ForbiddenWhile(Rule):
             if holds and self.since is None:
                 self.since, self.entered, self.sampled = t, self.entered + 1, False
             elif holds is False:
+                if self.since is not None and not self.sampled and t - self.since > self.settle_us:
+                    self.unseen = True  # it lasted long enough, but nothing showed whether the other one held
                 self.since, self.broken = None, None
         if not sample(item, signals, self.require.watch, self.values):
             return
@@ -368,6 +371,8 @@ class ForbiddenWhile(Rule):
             return [self.verdict(Status.PASS, t_us, f"held in {self.checked} samples", evidence=self.values)]
         if not self.entered and all(key in self.values for key in self.trigger.watch):
             return [self.verdict(Status.NOT_APPLICABLE, t_us, "the condition never came")]
+        if self.entered and self.since is None and not self.unseen and not self.checked:
+            return [self.verdict(Status.NOT_APPLICABLE, t_us, "the condition never outlasted the settling time")]
         return [self.verdict(Status.INCONCLUSIVE, t_us, "not observed after the settling time", evidence=self.values)]
 
 

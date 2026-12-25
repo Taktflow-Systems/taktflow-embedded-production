@@ -2,8 +2,8 @@
 schema: xil.world/1
 name: sil-races
 profile: zonal_vehicle
-notes: all seven ECU programs, unmodified, on one bus in simulated time, with the vehicle physics
-engine: {kind: lockstep, start_offset_us: 10000}
+notes: as sil, every ECU starts up to 10 ms later, chosen by the scenario seed
+engine: {kind: lockstep, options: {start_offset_us: 10000}}
 plant: {kind: vehicle}
 nodes:
   cvc:

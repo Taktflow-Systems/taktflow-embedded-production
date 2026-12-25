@@ -228,6 +228,17 @@ def test_features_name_state_edges_faults_reactions_and_losses():
     assert all(name.count(":") >= 1 for name in got) and len(got) < 40
 
 
+@pytest.mark.parametrize("path", sorted((FOLDER / "worlds").glob("*.yaml")), ids=lambda p: p.stem)
+def test_every_world_file_is_a_valid_manifest(path):
+    assert load_manifest(path).name == path.stem
+
+
+def test_the_race_world_is_the_software_world_with_shifted_starts():
+    base, races = (load_manifest(FOLDER / "worlds" / f"{name}.yaml") for name in ("sil", "sil-races"))
+    assert races.nodes == base.nodes and races.plant == base.plant
+    assert races.engine_options == {"start_offset_us": 10000}
+
+
 def test_the_world_file_names_seven_software_nodes_on_one_bus():
     manifest = load_manifest(FOLDER / "worlds" / "sil.yaml")
     assert manifest.engine == "lockstep" and manifest.plant == "vehicle"
