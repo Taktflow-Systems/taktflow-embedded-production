@@ -55,7 +55,7 @@ jobs:
         run: |
           code=0
           python -m xil explore --world xil/profiles/zonal_vehicle/worlds/sil.yaml --state "$STATE" \
-            --minutes "$MINUTES" --settle-ms 6000 --seed "$GITHUB_RUN_NUMBER" || code=$?
+            --minutes "$MINUTES" --settle-ms 6000 --seed "$GITHUB_RUN_NUMBER" --max-state-mb 1024 || code=$?
           # 1 means findings: the report below decides whether they are known.
           if [ "$code" -ge 2 ]; then exit "$code"; fi
 

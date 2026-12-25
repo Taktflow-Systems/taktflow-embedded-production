@@ -99,7 +99,7 @@ def cmd_explore(args: argparse.Namespace) -> int:
     try:
         campaign = Campaign(args.world, args.state, workers=args.workers, seed=args.seed, minutes=args.minutes,
                             runs=args.runs, settle_ms=args.settle_ms, window_ms=args.window_ms, seeds=args.seeds,
-                            on_status=_progress())
+                            futures=args.futures, max_state_mb=args.max_state_mb, on_status=_progress())
         status = campaign.run()
     except CampaignError as exc:
         raise UsageError(str(exc)) from exc
@@ -199,6 +199,20 @@ def _positive(text: str) -> int:
     return value
 
 
+def _natural(text: str) -> int:
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be at least 0")
+    return value
+
+
+def _size(text: str) -> float:
+    value = float(text)
+    if not value > 0:
+        raise argparse.ArgumentTypeError("must be above 0")
+    return value
+
+
 def _explore_arguments(sub: argparse.ArgumentParser) -> None:
     sub.add_argument("--world", required=True)
     sub.add_argument("--state", required=True, help="folder of the campaign; a second call continues it")
@@ -211,6 +225,9 @@ def _explore_arguments(sub: argparse.ArgumentParser) -> None:
     sub.add_argument("--seeds", help="folder of scenario files to start from")
     sub.add_argument("--settle-ms", type=int, help="no action before this time; default: what the profile says")
     sub.add_argument("--window-ms", type=_positive, default=5000, help="time after settle in which actions happen")
+    sub.add_argument("--futures", type=_natural, default=0,
+                     help="scenarios continued from one kept world; 0 (default): every scenario from zero")
+    sub.add_argument("--max-state-mb", type=_size, help="size limit of the state folder; default: none")
 
 
 def parser() -> argparse.ArgumentParser:

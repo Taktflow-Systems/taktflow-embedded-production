@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import struct
 import time
@@ -98,6 +99,27 @@ def load_manifest(path: str | Path) -> Manifest:
         raise ManifestError(f"{path}: {exc}") from exc
 
 
+@dataclass(frozen=True)
+class Kept:
+    """A world kept at at_ms: the engine's number for it and a copy of everything the world itself holds."""
+
+    engine: int
+    at_ms: int
+    scenario: Scenario
+    state: tuple[Any, ...]
+
+    def refusal(self, scenario: Scenario) -> str:
+        """Why this scenario cannot go on from here; empty when it can."""
+        def before(item: Scenario) -> list[Any]:
+            return [step for step in item.steps if step.at_ms < self.at_ms]
+
+        if scenario.seed != self.scenario.seed or list(scenario.expect) != list(self.scenario.expect):
+            return "its start has another seed or other expectations"
+        if before(scenario) != before(self.scenario) or scenario.duration_ms < self.at_ms:
+            return f"its start differs before {self.at_ms} ms"
+        return ""
+
+
 def overall(verdicts: Iterable[Verdict]) -> Status:
     """fail beats inconclusive beats pass; a run in which nothing was judged is inconclusive."""
     seen = {verdict.status for verdict in verdicts}
@@ -116,6 +138,7 @@ class World:
         self.profile = registry.create("profile", manifest.profile)
         self.engine = registry.create("engine", manifest.engine, folder=manifest.folder, **manifest.engine_options)
         self.plant = registry.create("plant", manifest.plant, folder=manifest.folder, **manifest.plant_options)
+        self._own = (self.plant, self.profile)  # a branched run works on copies of these
         self._check_clock()
         self.now_us = 0
         self._next_plant_us = 0
@@ -135,6 +158,7 @@ class World:
         return sorted(scenario.actions - self.capabilities)
 
     def open(self, scenario: Scenario) -> None:
+        self.plant, self.profile = self._own
         self.now_us = self._next_plant_us = 0
         self._hash = hashlib.sha256()
         self._features = self.profile.features()
@@ -147,6 +171,9 @@ class World:
                 "reproducible": "clock.virtual" in self.engine.capabilities}
         for sink in self.sinks:
             sink.begin(info)
+        if self.manifest.nodes and self.manifest.engine != "replay":  # a replayed stream already says it
+            nodes = [node.name for node in self.manifest.nodes]
+            self._emit([Event(0, "world", self.manifest.name, {"nodes": nodes})])
 
     def _emit(self, items: Iterable[Frame | Event]) -> None:
         for item in items:
@@ -185,9 +212,20 @@ class World:
         verdicts = [verdict for judge in self._judges for verdict in judge.finish(self.now_us)]
         return self._result(scenario, verdicts, overall(verdicts))
 
+    def _edge_features(self) -> frozenset[str]:
+        """Code edges, where the programs of the running world carry them."""
+        if "edges" not in self.engine.capabilities:
+            return frozenset()
+        from xil.engine.lockstep.edges import features
+
+        try:
+            return features(self.engine.edges())
+        except RuntimeError:  # the engine has ended itself: a failed world has no edges to show
+            return frozenset()
+
     def _result(self, scenario: Scenario, verdicts: list[Verdict], status: Status) -> RunResult:
         result = RunResult(scenario.id, self.manifest.name, status, tuple(verdicts),
-                           self._features.finish(), self._hash.hexdigest()[:32], self.now_us,
+                           self._features.finish() | self._edge_features(), self._hash.hexdigest()[:32], self.now_us,
                            time.perf_counter() - self._started, "clock.virtual" in self.engine.capabilities,
                            {"name": scenario.name, "bindings": self.manifest.bindings})
         for sink in self.sinks:
@@ -201,8 +239,51 @@ class World:
             return RunResult(scenario.id, self.manifest.name, Status.NOT_APPLICABLE, (verdict,), frozenset(), "", 0,
                              0.0, False, {"name": scenario.name, "bindings": self.manifest.bindings})
         self.open(scenario)
+        return self._play(scenario, scenario.steps)
+
+    def keep(self, scenario: Scenario, at_ms: int) -> Kept:
+        """Run the scenario up to at_ms, without its actions from then on, and keep the whole world there."""
+        if "branch" not in self.engine.capabilities:
+            raise Unsupported("branch", "this engine cannot keep a world")
+        if self.sinks:
+            raise ValueError("a world with sinks cannot be kept: a branched run has no stream from zero for a sink")
+        if not 0 <= at_ms <= scenario.duration_ms:
+            raise ValueError(f"at_ms {at_ms} is not inside the scenario")
+        self.open(scenario)
+        for step in scenario.steps:
+            if step.at_ms < at_ms:
+                self.advance(step.at_ms * 1000)
+                self.apply(step.stimulus)
+        self.advance(at_ms * 1000)
+        state = self._copy_state((self._hash, self._features, self._judges, self.plant, self.profile,
+                                  self.now_us, self._next_plant_us))
+        return Kept(self.engine.snapshot(), at_ms, scenario, state)
+
+    def run_from(self, kept: Kept, scenario: Scenario) -> RunResult:
+        """The result `run` would give for this scenario, started from a kept world that shares its start."""
+        refusal = kept.refusal(scenario)
+        if refusal:
+            raise ValueError(f"scenario {scenario.name!r} cannot start here: {refusal}")
+        self.engine.restore(kept.engine)
+        (self._hash, self._features, self._judges, self.plant, self.profile,
+         self.now_us, self._next_plant_us) = self._copy_state(kept.state)
+        self._started = time.perf_counter()
+        return self._play(scenario, [step for step in scenario.steps if step.at_ms >= kept.at_ms])
+
+    def discard(self, kept: Kept) -> None:
+        self.engine.discard(kept.engine)
+
+    @staticmethod
+    def _copy_state(state: tuple[Any, ...]) -> tuple[Any, ...]:
+        digest, *rest = state
         try:
-            for step in scenario.steps:
+            return (digest.copy(), *copy.deepcopy(rest))
+        except (TypeError, copy.Error) as exc:
+            raise Unsupported("branch", f"the plant, the profile or a judge cannot be copied: {exc}") from exc
+
+    def _play(self, scenario: Scenario, steps: Iterable[Any]) -> RunResult:
+        try:
+            for step in steps:
                 self.advance(step.at_ms * 1000)
                 self.apply(step.stimulus)
             self.advance(scenario.duration_ms * 1000)

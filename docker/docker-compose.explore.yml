@@ -12,6 +12,8 @@ services:
         COMMIT: ${COMMIT:-}
     volumes:
       - explore-state:/state
+    # Old runs leave the run store above this size; one full trace per finding stays.
+    command: ["--forever", "--max-state-mb", "4096"]
     network_mode: none
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]

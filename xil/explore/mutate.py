@@ -55,15 +55,15 @@ class Mutator:
         self.duration_ms = min(settle_ms + window_ms, MAX_DURATION_MS)
         self.max_steps = max_steps
 
-    def _time(self) -> int:
-        return self.rng.randrange(self.settle_ms, self.duration_ms + 1, GRID_MS)
+    def _time(self, floor_ms: int = 0) -> int:
+        return self.rng.randrange(max(self.settle_ms, floor_ms), self.duration_ms + 1, GRID_MS)
 
-    def _step(self) -> Step:
+    def _step(self, floor_ms: int = 0) -> Step:
         action = self.rng.choice(list(self.space))
         spec = self.space[action]
         args = {name: draw(spec[name], self.rng) for name in sorted(spec) if name != FOR_MS}
         for_ms = int(draw(spec[FOR_MS], self.rng)) if FOR_MS in spec else 0
-        return Step(self._time(), Stimulus(action, args, for_ms))
+        return Step(self._time(floor_ms), Stimulus(action, args, for_ms))
 
     def _scenario(self, steps: list[Step], duration_ms: int, seed: int = 1) -> Scenario:
         kept = tuple(sorted(steps[: self.max_steps], key=lambda step: step.at_ms))
@@ -86,30 +86,48 @@ class Mutator:
             steps = [self._step()]
         return self._scenario(steps, max(parent.duration_ms, self.duration_ms), parent.seed)
 
+    def branch_point(self) -> int:
+        """An instant of the first three quarters of the window, so that a future has room to act."""
+        return self.rng.randrange(self.settle_ms, self.settle_ms + (self.duration_ms - self.settle_ms) * 3 // 4 + 1,
+                                  GRID_MS)
+
+    def future(self, parent: Scenario | None, at_ms: int) -> Scenario:
+        """A scenario that equals the parent before at_ms and is new from there on."""
+        steps = list(parent.steps) if parent else []
+        start = [step for step in steps if step.at_ms < at_ms][: self.max_steps - 1]
+        tail = [step for step in steps if step.at_ms >= at_ms]
+        if parent is None:
+            tail = [self._step(at_ms) for _ in range(self.rng.randint(1, min(5, self.max_steps)))]
+        else:
+            for _ in range(self.rng.randint(1, 3)):
+                self._change(tail, at_ms)
+        duration = max(self.duration_ms, parent.duration_ms if parent else 0)
+        return self._scenario(start + tail, duration, parent.seed if parent else 1)
+
     def _splice(self, first: list[Step], second: list[Step]) -> list[Step]:
         cut = self._time()
         return [s for s in first if s.at_ms < cut] + [s for s in second if s.at_ms >= cut]
 
-    def _change(self, steps: list[Step]) -> None:
+    def _change(self, steps: list[Step], floor_ms: int = 0) -> None:
         if not steps:
-            steps.append(self._step())
+            steps.append(self._step(floor_ms))
             return
         kind = self.rng.choice(["move", "add", "add", "drop", "duplicate", "value", "value", "for_ms"])
         index = self.rng.randrange(len(steps))
         step = steps[index]
         if kind == "add":
-            steps.append(self._step())
+            steps.append(self._step(floor_ms))
         elif kind == "drop" and len(steps) > 1:
             steps.pop(index)
         elif kind == "duplicate":
-            steps.append(Step(self._time(), step.stimulus))
+            steps.append(Step(self._time(floor_ms), step.stimulus))
         elif kind == "value" and self._revalue(steps, index):
             return
         elif kind == "for_ms" and FOR_MS in self.space.get(step.stimulus.action, {}):
             value = int(nudge(self.space[step.stimulus.action][FOR_MS], step.stimulus.for_ms, self.rng))
             steps[index] = Step(step.at_ms, Stimulus(step.stimulus.action, step.stimulus.args, value))
         else:
-            steps[index] = Step(self._time(), step.stimulus)
+            steps[index] = Step(self._time(floor_ms), step.stimulus)
 
     def _revalue(self, steps: list[Step], index: int) -> bool:
         step = steps[index]

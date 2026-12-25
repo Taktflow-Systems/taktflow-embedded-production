@@ -91,6 +91,22 @@ def test_explore_of_the_good_system_exits_zero(files, tmp_path):
                  "--workers", "2", "--window-ms", "1000"]) == 0
 
 
+def test_explore_keeps_its_state_folder_under_the_limit(files, tmp_path):
+    pytest.importorskip("xil.record.store")
+    state = tmp_path / "s"
+    args = ["explore", "--world", files["bad"], "--state", str(state), "--workers", "1", "--window-ms", "1500",
+            "--runs", "150"]
+    assert main([*args, "--max-state-mb", "0.3", "--futures", "4"]) == 1
+    status = json.loads((state / "status.json").read_text(encoding="utf-8"))
+    size = sum(path.stat().st_size for path in state.rglob("*") if path.is_file())
+    assert size <= 0.3 * 2**20 and status["state_limit_mb"] == 0.3 and not status["state_over_limit"]
+    assert status["branching"]["branched_runs"] > 0
+    traced = [json.loads((run / "run.json").read_text(encoding="utf-8")) for run in (state / "store" / "runs").iterdir()
+              if (run / "stream.jsonl.gz").exists()]
+    named = {v["signature"] for row in traced for v in row["result"]["verdicts"] if v["status"] == "fail"}
+    assert {row["signature"] for row in status["findings"] if row["kind"] == "failure"} <= named
+
+
 def test_shrink_writes_the_smallest_scenario(files, tmp_path):
     out = tmp_path / "small.yaml"
     assert main(["shrink", files["scenario"], "--world", files["bad"], "--out", str(out)]) == 1

@@ -23,6 +23,13 @@ class PoolError(RuntimeError):
     """Workers cannot be started."""
 
 
+def unfinished(job: dict[str, Any]) -> list[dict[str, Any]]:
+    """The scenarios of a job that have not given a result."""
+    if job["kind"] == "branch":
+        return [row for index, row in enumerate(job["scenarios"]) if index not in job["finished"]]
+    return [job["scenario"]] if job["kind"] == "run" else []
+
+
 def cpu_numbers() -> list[int]:
     if hasattr(os, "sched_getaffinity"):
         return sorted(os.sched_getaffinity(0))
@@ -46,7 +53,7 @@ class Slot:
             return "stopped"
         if self.job is None:
             return "idle" if self.ready else "starting"
-        return "running" if self.job["kind"] == "run" else "shrinking"
+        return "shrinking" if self.job["kind"] == "shrink" else "running"
 
 
 class Pool:
@@ -123,6 +130,16 @@ class Pool:
                 slot.ready, self._start_failures = True, 0
             elif kind == "beat":
                 slot.deadline = time.monotonic() + self._limit(slot.job)
+            elif kind == "part":
+                index, result = payload
+                slot.job["finished"].add(index)
+                slot.runs += 1
+                slot.deadline = time.monotonic() + self._limit(slot.job)
+                events.append(("done", {"kind": "run", "scenario": slot.job["scenarios"][index], "branched": True},
+                               result))
+            elif kind == "done" and slot.job["kind"] == "branch":
+                events.append(("rest", slot.job, {}))  # what a stop left unrun
+                slot.job = None
             else:
                 events.append((kind, slot.job, payload))
                 slot.runs += slot.job["kind"] == "run"

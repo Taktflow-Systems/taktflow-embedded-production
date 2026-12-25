@@ -54,6 +54,41 @@ def _run(world: World, job: Mapping[str, Any], beat: Callable[[], None]) -> dict
     return first
 
 
+def _branch(world: World, job: Mapping[str, Any], send: Callable[[tuple], None], stop: Any) -> None:
+    """Futures of one kept world, without sinks. A new failure is then run plain, from zero, and recorded."""
+    scenarios = [from_dict(row) for row in job["scenarios"]]
+    known = set(job["known"])
+    audited = len(scenarios) - 1 if job["verify"] else -1  # the last one: only it can show what earlier ones left behind
+    held = []
+    sinks, world.sinks = world.sinks, []
+    try:
+        send(("beat", None))
+        kept = world.keep(scenarios[0], job["at_ms"])
+        for index, scenario in enumerate(scenarios):
+            if stop.is_set():
+                break
+            first = outcome(world.run_from(kept, scenario))
+            if _new(first, known) or (index == audited):
+                held.append((index, first))  # the plain run ends the kept world, so it comes last
+            else:
+                send(("part", (index, first)))
+        world.discard(kept)
+    finally:
+        world.sinks = sinks
+    for index, first in held:
+        if stop.is_set():
+            return
+        send(("beat", None))
+        if _new(first, known) or (index == audited):
+            first["second"] = outcome(world.run(scenarios[index]))
+            known.update(row["signature"] for row in first["second"]["failures"])
+        send(("part", (index, first)))
+
+
+def _new(result: Mapping[str, Any], known: set[str]) -> bool:
+    return any(row["signature"] not in known for row in result["failures"])
+
+
 def _shrink(world: World, job: Mapping[str, Any], beat: Callable[[], None], stop: Any) -> dict[str, Any]:
     """The runs of the search are not recorded; the smallest failing scenario is, for replay and the console."""
     simulated = [0]
@@ -102,6 +137,9 @@ def _serve(pipe: Connection, stop: Any, build: Callable[[], World]) -> None:
             try:
                 if job["kind"] == "run":
                     pipe.send(("done", _run(world, job, lambda: pipe.send(("beat", None)))))
+                elif job["kind"] == "branch":
+                    _branch(world, job, pipe.send, stop)
+                    pipe.send(("done", None))
                 else:
                     pipe.send(("done", _shrink(world, job, lambda: pipe.send(("beat", None)), stop)))
             except Exception as exc:  # the scenario must not be lost, whatever the world raised

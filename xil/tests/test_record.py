@@ -230,3 +230,27 @@ def test_the_csv_export_holds_the_chosen_signals(store, tmp_path):
         rows = list(csv.reader(stream))
     assert rows[0] == ["t_ms", "Ctl.State", "Ctl.Duty"] and len(rows) == 101
     assert rows[1] == ["10.0", "0.0", "0.0"] and rows[-1] == ["1000.0", "1.0", "90.0"]
+
+
+def test_trim_keeps_one_full_trace_per_finding_and_fits_the_limit(store):
+    signature = "safe_on_loss:RUN"
+    other = {**SCENARIO, "duration_ms": 900}
+    first, again = (record(store, bug=True)[1] for _ in range(2))
+    shrunk = record(store, bug=True, raw=other)[1]
+    newest = record(store, bug=True)[1]
+    passing = [record(store)[1] for _ in range(3)]
+    (store.folder / ".tmp-running").mkdir()
+    findings = {signature: from_dict(other).id}
+    assert store.trim(store.size(), findings) == []
+    removed = store.trim(store.size() - 1, findings)
+    assert removed == [passing[0].name]
+    assert set(store.trim(0, findings)) == {passing[1].name, passing[2].name, first.name, again.name}
+    assert {row["run_id"] for row in store.list()} == {shrunk.name, newest.name}
+    assert load_run(shrunk).items() and load_run(newest).items() and not first.exists()
+    assert (store.folder / ".tmp-running").is_dir() and store.rebuild() == []
+
+
+def test_trim_keeps_the_trace_of_a_finding_no_verdict_names(store):
+    runs = [record(store, keep="all")[1] for _ in range(3)]
+    store.trim(0, {"not_reproducible:x": from_dict(SCENARIO).id})
+    assert [row["run_id"] for row in store.list()] == [runs[-1].name]

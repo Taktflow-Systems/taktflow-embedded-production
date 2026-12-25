@@ -19,7 +19,7 @@ Every night: `.github/workflows/explore-nightly.yml`.
 | Command | Does |
 |---|---|
 | `run <scenario...> --world <file> [--store dir] [--json]` | run scenarios and judge them |
-| `explore --world <file> --state <dir> --minutes n \| --runs n \| --forever` | search for failures; `--workers`, `--seed`, `--seeds <folder>`, `--settle-ms`, `--window-ms` |
+| `explore --world <file> --state <dir> --minutes n \| --runs n \| --forever` | search for failures; `--workers`, `--seed`, `--seeds <folder>`, `--settle-ms`, `--window-ms`, `--futures n`, `--max-state-mb n` |
 | `replay <run folder>` | judge a stored run again |
 | `compare <run a> <run b>` | first state difference and signals outside tolerance |
 | `shrink <scenario> --world <file>` | smallest scenario with the same failure |
@@ -42,6 +42,33 @@ Exit codes: 0 pass, 1 fail (or findings), 2 usage error, 3 inconclusive or not a
 - Ctrl-C or SIGTERM stops cleanly; the same command continues. A second signal does not wait for runs in flight.
 - The same seed with one worker gives the same sequence of scenarios, also across a stop and a continue.
 
+## Kept worlds (`--futures`)
+
+With `--futures n` a worker runs the system up to an instant, keeps the whole world (programs, plant, judges,
+features, trace hash) and continues `n` scenarios from there. They share their start: that of a corpus entry up to a
+random instant, or only the start-up time. It needs an engine with capability `branch`; without it every scenario
+runs from zero and `branching.off` in `status.json` says why. The default is 0 (off).
+
+- A run from a kept world gives the same trace hash, verdicts and features as a run from zero.
+- A failure from a kept world whose signature is not yet a finding runs again from zero; only that plain run is
+  recorded, and a finding is a plain scenario. A repeat of a known finding is only counted. The last run of every 5th
+  kept world is also run from zero (`branching.verified`, `branching.mismatches`); a different result is a finding
+  of kind `not_reproducible`.
+- Runs from a kept world are not written to the run store.
+- A kept world that fails gives its scenarios back to run from zero; after 5 in a row branching is switched off.
+- The same seed need not give the same scenarios across a stop and a continue.
+
+Programs built with code edges (`make -f xil/engine/lockstep/Makefile ecus-edges`) add one feature per edge and
+hit count class (`edge:<node>:<index>:<class>`); point `XIL_ECUS` at them.
+
+## Size of the state folder (`--max-state-mb`)
+
+With a limit the campaign trims every 30 s and when it ends: `history.jsonl` is thinned and the oldest
+`unconfirmed/` files go (each may use a tenth of the limit), then whole runs leave `store/`, those without a stream
+first, then the oldest. Each finding keeps the trace of its scenario and its newest trace. `corpus/`, `coverage.json`
+and `findings/` are never removed; if they alone pass the limit, `state_over_limit` in `status.json` is true. Between
+two checks the folder may grow past the limit. Without the option it grows without bound.
+
 ## State folder (contract)
 
 Files are replaced atomically; readers may read them at any time.
@@ -63,7 +90,8 @@ Files are replaced atomically; readers may read them at any time.
 `status.json`: `schema`, `state` (`running`, `stopping`, `stopped`), `world`, `manifest`, `seed`, `started`,
 `updated`, `runs`, `runs_per_minute` and `speed` (simulated seconds per second, both of this session),
 `simulated_hours`, `recording`, `corpus` (entries), `counts` (`pass`, `fail`, `inconclusive`, `not_applicable`,
-`unconfirmed`, `engine`), `workers` (list of `id`, `pid`, `cpu`, `state`, `scenario`, `since_s`, `runs`),
+`unconfirmed`, `engine`), `branching` (`futures`, `off`, `kept_states`, `branched_runs`, `verified`, `mismatches`,
+`failures`), `state_limit_mb`, `state_mb` (0 without a limit), `state_over_limit`, `workers` (list of `id`, `pid`, `cpu`, `state`, `scenario`, `since_s`, `runs`),
 `coverage` (`features`, `groups`, last 200 `growth` points), `findings` (list of `id`, `signature`, `kind`, `count`,
 `first_run`, `shrunk`, `steps`).
 

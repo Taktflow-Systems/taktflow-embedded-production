@@ -69,6 +69,10 @@ class Findings:
         return [(signature, load(self.folder / row["id"] / "scenario.yaml"))
                 for signature, row in self.rows.items() if row["kind"] == "failure" and not row["shrunk"]]
 
+    def traced(self) -> dict[str, str]:
+        """Signature to the id of the scenario that shows it: what a trimmed run store has to keep."""
+        return {signature: row["scenario_id"] for signature, row in self.rows.items() if row["kind"] != "engine"}
+
     def summary(self) -> list[dict[str, Any]]:
         keys = ("id", "signature", "kind", "count", "first_run", "shrunk", "steps")
         return [{key: row[key] for key in keys} for row in self.rows.values()]

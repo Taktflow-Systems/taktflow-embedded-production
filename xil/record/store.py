@@ -7,6 +7,7 @@ import gzip
 import json
 import os
 import secrets
+import shutil
 import sqlite3
 import time
 import zlib
@@ -26,6 +27,7 @@ RUN_FILE = "run.json"
 STREAM_FILE = "stream.jsonl.gz"
 INDEX_FILE = "index.sqlite"
 BUSY_S = 30.0
+STALE_S = 3600.0
 _COLUMNS = ("run_id", "scenario_id", "world", "status", "signatures", "trace_hash", "started", "simulated_ms", "kept")
 _TABLE = (f"CREATE TABLE IF NOT EXISTS runs ({_COLUMNS[0]} TEXT PRIMARY KEY, scenario_id TEXT, world TEXT, status TEXT, "
           "signatures TEXT, trace_hash TEXT, started REAL, simulated_ms INTEGER, kept INTEGER)")
@@ -232,6 +234,41 @@ class RunStore:
                 pruned.append(row["run_id"])
         return pruned
 
+    def trim(self, keep_bytes: int, findings: Mapping[str, str]) -> list[str]:
+        """Remove runs, streamless first, then oldest. Each finding (signature: scenario id) keeps a trace."""
+        self._drop_stale()
+        excess = self.size() - keep_bytes
+        if excess <= 0:
+            return []
+        rows = self.list()
+        kept = [row for row in rows if row["kept"]]
+        needed = set()
+        for signature, scenario_id in findings.items():
+            named = [row for row in kept if signature in row["signatures"]]
+            own = [row for row in named or kept if row["scenario_id"] == scenario_id]
+            needed.update(rows_of[-1]["run_id"] for rows_of in (own, named) if rows_of)
+        removed = []
+        for row in [row for row in rows if not row["kept"]] + [row for row in kept if row["run_id"] not in needed]:
+            if excess <= 0:
+                break
+            excess -= _remove_run(self.folder / row["run_id"])
+            removed.append(row["run_id"])
+        if removed:
+            with self._index() as db:
+                db.executemany("DELETE FROM runs WHERE run_id = ?", [(run_id,) for run_id in removed])
+            with closing(sqlite3.connect(self.root / INDEX_FILE, timeout=BUSY_S)) as db:
+                db.execute("VACUUM")
+        return removed
+
+    def _drop_stale(self) -> None:
+        """Half written folders of writers that were killed."""
+        for folder in self.folder.glob(".tmp-*"):
+            try:
+                if time.time() - folder.stat().st_mtime > STALE_S:
+                    shutil.rmtree(folder, ignore_errors=True)
+            except FileNotFoundError:
+                continue
+
     def _drop_stream(self, run_id: str) -> int:
         """run.json is the authority, not the index: only a passing reproducible run loses its stream."""
         try:
@@ -248,6 +285,16 @@ class RunStore:
         with self._index() as db:
             db.execute(_INSERT, _row(run_id, record))
         return size
+
+
+def _remove_run(folder: Path) -> int:
+    """Bytes freed."""
+    try:
+        size = sum(path.stat().st_size for path in folder.iterdir())
+    except FileNotFoundError:
+        return 0
+    shutil.rmtree(folder, ignore_errors=True)
+    return size
 
 
 class _Transaction:
