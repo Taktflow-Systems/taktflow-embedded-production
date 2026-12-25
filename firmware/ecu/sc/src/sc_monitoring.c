@@ -93,7 +93,7 @@ static void mon_build_payload(uint8* frame, uint8 alive_counter)
     if (SC_Heartbeat_IsTimedOut(SC_ECU_FZC) == FALSE) { ecu_health |= 0x02u; }
     if (SC_Heartbeat_IsTimedOut(SC_ECU_RZC) == FALSE) { ecu_health |= 0x04u; }
 
-    /* Fault reason — pass kill reason directly (4-bit enum, values 0-9).
+    /* Fault reason — pass kill reason directly (4-bit enum, values 0-12).
      * Previously collapsed ESM/busoff/readback into SELFTEST (GAP-SC-007).
      * Content fault is visible through fault_flags per-ECU bits. */
     fault_reason = (killed == TRUE) ? (SC_Relay_GetKillReason() & 0x0Fu) : 0u;
@@ -115,6 +115,9 @@ static void mon_build_payload(uint8* frame, uint8 alive_counter)
     frame[1] = SC_E2E_ComputeCRC8(crc_input, 3u);
 }
 
+/* Relay state of the last frame sent (SD-01): the CVC brakes only once it has read the open relay */
+static uint8 mon_sent_relay;
+
 /* ==================================================================
  * Public API
  * ================================================================== */
@@ -123,6 +126,7 @@ void SC_Monitoring_Init(void)
 {
     mon_alive_counter = 0u;
     mon_tick          = 0u;
+    mon_sent_relay    = 0u;
 }
 
 Std_ReturnType SC_Monitoring_BuildStatusPayload(uint8 *frame,
@@ -156,10 +160,17 @@ void SC_Monitoring_Update(void)
 #endif
 
     mon_tick++;
+#ifndef PLATFORM_HIL
+    /* A relay change is told at once and restarts the period */
+    if (((SC_Relay_IsEnergized() == TRUE) ? 1u : 0u) != mon_sent_relay) {
+        mon_tick = SC_MONITORING_TX_PERIOD;
+    }
+#endif
     if (mon_tick < SC_MONITORING_TX_PERIOD) {
         return;  /* Not yet time to transmit */
     }
     mon_tick = 0u;
+    mon_sent_relay = (SC_Relay_IsEnergized() == TRUE) ? 1u : 0u;
 
     if (SC_Monitoring_BuildStatusPayload(frame,
                                          SC_RELAY_STATUS_DLC,

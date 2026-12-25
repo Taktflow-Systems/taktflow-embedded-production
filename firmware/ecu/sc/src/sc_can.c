@@ -62,6 +62,9 @@ static uint8  can_msg_dlc[SC_MB_COUNT];
 /** Per-mailbox data-valid flag */
 static boolean can_msg_valid[SC_MB_COUNT];
 
+/* Cycles since the last valid frame of each mailbox */
+static uint16 can_msg_age[SC_MB_COUNT];
+
 /** Frames copied from the mailboxes since the last cycle, oldest first */
 static uint8  can_rxq_data[SC_MB_COUNT][SC_CAN_RX_DEPTH][SC_CAN_DLC];
 static uint8  can_rxq_dlc[SC_MB_COUNT][SC_CAN_RX_DEPTH];
@@ -107,6 +110,7 @@ void SC_CAN_Init(void)
         can_msg_valid[i] = FALSE;
         can_msg_dlc[i]   = 0u;
         can_rxq_count[i] = 0u;
+        can_msg_age[i]   = 0u;
         for (j = 0u; j < SC_CAN_DLC; j++) {
             can_msg_data[i][j] = 0u;
         }
@@ -200,6 +204,7 @@ void SC_CAN_Receive(void)
                 }
                 can_msg_dlc[mb]   = dlc;
                 can_msg_valid[mb] = TRUE;
+                can_msg_age[mb]   = 0u;
                 any_valid         = TRUE;
 
                 /* Notify heartbeat module for heartbeat mailboxes.
@@ -241,6 +246,7 @@ void SC_CAN_Receive(void)
 void SC_CAN_MonitorBus(void)
 {
     uint32 es;
+    uint8 mb;
 
     if (can_initialized == FALSE) {
         return;
@@ -249,6 +255,12 @@ void SC_CAN_MonitorBus(void)
     /* Increment bus silence counter */
     if (bus_silence_counter < 0xFFFFu) {
         bus_silence_counter++;
+    }
+
+    for (mb = 0u; mb < SC_MB_COUNT; mb++) {
+        if (can_msg_age[mb] < 0xFFFFu) {
+            can_msg_age[mb]++;
+        }
     }
 
     /* Check DCAN error status register */
@@ -269,6 +281,12 @@ boolean SC_CAN_GetMessage(uint8 mbIndex, uint8* data, uint8* dlc)
     }
 
     if (can_msg_valid[mbIndex] == FALSE) {
+        return FALSE;
+    }
+
+    /* A value that is no longer renewed must not be judged as the present one (SD-06) */
+    if (((mbIndex == SC_MB_IDX_MOTOR_CURRENT) && (can_msg_age[mbIndex] >= SC_MOTORCUR_LOST_TICKS)) ||
+        ((mbIndex == SC_MB_IDX_VEHICLE_STATE) && (can_msg_age[mbIndex] >= SC_VEHSTATE_LOST_TICKS))) {
         return FALSE;
     }
 

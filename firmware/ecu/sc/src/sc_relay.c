@@ -163,6 +163,21 @@ void SC_Relay_CheckTriggers(void)
         return;
     }
 
+#ifndef PLATFORM_HIL
+    /* Trigger (b3): without the current nothing judges the motor (SD-06). HIL closes before any frame */
+    if (relay_commanded == TRUE) {
+        uint8 data[SC_CAN_DLC] = { 0u };
+        uint8 dlc;
+
+        if (SC_CAN_GetMessage(SC_MB_IDX_MOTOR_CURRENT, data, &dlc) == FALSE) {
+            kill_reason = SC_KILL_REASON_CURRENT_LOST;
+            SC_RELAY_DIAG("KILL reason=CURRENT_LOST");
+            SC_Relay_DeEnergize();
+            return;
+        }
+    }
+#endif
+
     /* Trigger (c): E2E persistent failure on safety-critical mailbox (GAP-SC-002) */
     if (SC_E2E_IsAnyCriticalFailed() == TRUE) {
         kill_reason = SC_KILL_REASON_E2E_FAIL;

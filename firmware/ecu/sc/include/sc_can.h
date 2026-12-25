@@ -57,7 +57,7 @@ void SC_CAN_MonitorBus(void);
  * @param  dlc      Output: data length code
  * @return TRUE if valid data available, FALSE otherwise
  */
-boolean SC_CAN_GetMessage(uint8 mbIndex, uint8* data, uint8* dlc);
+boolean SC_CAN_GetMessage(uint8 mbIndex, uint8* data, uint8* dlc);  /* FALSE once lost, SD-06 */
 
 /**
  * @brief  Check if bus has been silent beyond threshold

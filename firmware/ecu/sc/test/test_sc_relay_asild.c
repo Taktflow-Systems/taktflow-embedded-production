@@ -163,7 +163,7 @@ boolean SC_Plausibility_IsCreepFaulted(void)
 /* Start interlock inputs: not under test here, see test_sc_start_interlock_asild */
 boolean SC_Heartbeat_IsAllAlive(void) { return FALSE; }
 boolean SC_CAN_GetMessage(uint8 mbIndex, uint8* data, uint8* dlc)
-{ (void)mbIndex; (void)data; (void)dlc; return FALSE; }
+{ (void)mbIndex; (void)data; (void)dlc; return TRUE; }  /* a present current, SD-06 */
 void SC_Plausibility_EndStartupGrace(void) {}
 void SC_Heartbeat_EndStartupGrace(void) {}
 

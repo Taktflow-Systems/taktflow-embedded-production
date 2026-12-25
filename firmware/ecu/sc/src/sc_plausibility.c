@@ -46,8 +46,14 @@ static const uint16 current_ma_lut[SC_TORQUE_LUT_SIZE] = {
  * Module State
  * ================================================================== */
 
-/** Plausibility debounce counter */
+/** Too much current debounce counter */
 static uint8 plaus_debounce;
+
+/* Too little current debounce counter */
+static uint8 plaus_under_debounce;
+
+/* The relay has closed: from then on a lost request counts as 0 */
+static boolean plaus_relay_closed;
 
 /** Plausibility fault latch */
 static boolean plaus_faulted;
@@ -110,35 +116,39 @@ static uint16 lookup_expected_current(uint8 torque_pct)
 }
 
 /* ==================================================================
- * Internal: Check if current deviates from expected
+ * Internal: Judge the current against the expected one (design 3.3)
  * ================================================================== */
 
-static boolean is_implausible(uint16 expected_ma, uint16 actual_ma)
+/* Unintended torque: above the expected current by 20 percent, at least by the floor */
+static boolean is_too_much(uint16 expected_ma, uint16 actual_ma)
 {
-    uint32 diff;
-    uint32 threshold;
+    uint32 allowed = ((uint32)expected_ma * (uint32)SC_PLAUS_REL_THRESHOLD) / 100u;
 
-    /* Compute absolute difference */
-    if (actual_ma > expected_ma) {
-        diff = (uint32)actual_ma - (uint32)expected_ma;
-    } else {
-        diff = (uint32)expected_ma - (uint32)actual_ma;
+    if (allowed < (uint32)SC_PLAUS_OVER_FLOOR_MA) {
+        allowed = (uint32)SC_PLAUS_OVER_FLOOR_MA;
     }
+    return ((uint32)actual_ma > ((uint32)expected_ma + allowed)) ? TRUE : FALSE;
+}
 
-    /* Near-zero expected: use absolute threshold */
-    if (expected_ma < 100u) {
-        return (diff > (uint32)SC_PLAUS_ABS_THRESHOLD_MA) ? TRUE : FALSE;
+/* Lost torque: the margin is added to the measured value, so that nothing can underflow */
+static boolean is_too_little(uint16 expected_ma, uint16 actual_ma)
+{
+    uint32 half = (uint32)expected_ma / (uint32)SC_PLAUS_UNDER_DIVISOR;
+
+    return (((uint32)actual_ma + (uint32)SC_PLAUS_UNDER_MARGIN_MA) < half) ? TRUE : FALSE;
+}
+
+/* Count the cycles in a row of a condition; TRUE once it lasted its time */
+static boolean debounced(boolean condition, uint8* counter, uint8 ticks)
+{
+    if (condition == FALSE) {
+        *counter = 0u;
+        return FALSE;
     }
-
-    /* Relative threshold: 20% of expected */
-    threshold = ((uint32)expected_ma * (uint32)SC_PLAUS_REL_THRESHOLD) / 100u;
-
-    /* Also apply absolute threshold as floor */
-    if (threshold < (uint32)SC_PLAUS_ABS_THRESHOLD_MA) {
-        threshold = (uint32)SC_PLAUS_ABS_THRESHOLD_MA;
+    if (*counter < ticks) {
+        (*counter)++;
     }
-
-    return (diff > threshold) ? TRUE : FALSE;
+    return (*counter >= ticks) ? TRUE : FALSE;
 }
 
 /* ==================================================================
@@ -148,6 +158,8 @@ static boolean is_implausible(uint16 expected_ma, uint16 actual_ma)
 void SC_Plausibility_Init(void)
 {
     plaus_debounce        = 0u;
+    plaus_under_debounce  = 0u;
+    plaus_relay_closed    = FALSE;
     plaus_faulted         = FALSE;
     backup_cutoff_counter = 0u;
     plaus_startup_grace   = SC_HB_STARTUP_GRACE_TICKS;
@@ -190,16 +202,19 @@ void SC_Plausibility_Check(void)
 
         expected_current_ma = lookup_expected_current(torque_pct);
 
-        if (is_implausible(expected_current_ma, actual_current_ma) == TRUE) {
-            plaus_debounce++;
-        } else {
-            plaus_debounce = 0u;
-        }
+        boolean too_much = debounced(is_too_much(expected_current_ma, actual_current_ma),
+                                     &plaus_debounce, SC_PLAUS_DEBOUNCE_TICKS);
+        boolean too_little = debounced(is_too_little(expected_current_ma, actual_current_ma),
+                                       &plaus_under_debounce, SC_PLAUS_UNDER_DEBOUNCE_TICKS);
 
-        if (plaus_debounce >= SC_PLAUS_DEBOUNCE_TICKS) {
+        if ((too_much == TRUE) || (too_little == TRUE)) {
             plaus_faulted = TRUE;
             gioSetBit(SC_PORT_LED_SYS, SC_PIN_LED_SYS, 1u);
         }
+    } else {
+        /* Without both values there is nothing to compare (SD-06) */
+        plaus_debounce = 0u;
+        plaus_under_debounce = 0u;
     }
 
     /* Backup cutoff check (SWR-SC-024):
@@ -225,6 +240,7 @@ void SC_Plausibility_Check(void)
 void SC_Plausibility_EndStartupGrace(void)
 {
     plaus_startup_grace = 0u;
+    plaus_relay_closed = TRUE;
 }
 
 boolean SC_Plausibility_IsFaulted(void)
@@ -255,12 +271,13 @@ void SC_CreepGuard_Check(void)
     veh_ok = SC_CAN_GetMessage(SC_MB_IDX_VEHICLE_STATE, veh_data, &dlc);
     cur_ok = SC_CAN_GetMessage(SC_MB_IDX_MOTOR_CURRENT, cur_data, &dlc);
 
-    if ((veh_ok != TRUE) || (cur_ok != TRUE)) {
-        /* Missing CAN data — heartbeat/bus-silence monitors handle this */
+    /* A lost current opens the relay in sc_relay.c; a lost request counts as 0 once the relay closed (SD-06) */
+    if ((cur_ok != TRUE) || ((veh_ok != TRUE) && (plaus_relay_closed != TRUE))) {
+        creep_debounce = 0u;
         return;
     }
 
-    torque_pct = veh_data[4];
+    torque_pct = (veh_ok == TRUE) ? veh_data[4] : 0u;
     motor_current_ma = ((uint16)cur_data[3] << 8u) | (uint16)cur_data[2];
 
     /* SSR-SC-018: torque command is zero but motor draws current → FET short */
