@@ -1,8 +1,8 @@
 # Taktflow Embedded Production
 
-**ISO 26262 ASIL D zonal vehicle platform** — 7 ECUs, AUTOSAR-like BSW, CAN 500 kbit/s, E2E protection, full xIL verification.
+**Zonal vehicle platform designed around ISO 26262 ASIL D concepts** — 7 ECUs, AUTOSAR-like BSW, CAN 500 kbit/s, E2E protection, software-in-the-loop verification and board tests.
 
-> A personal portfolio project demonstrating automotive-grade embedded systems engineering: safety-critical firmware, automated code generation from AUTOSAR models, ASPICE-compliant process artifacts, and a complete V-model verification chain from unit tests through hardware-in-the-loop.
+> A personal portfolio project demonstrating automotive-grade embedded systems engineering: safety-critical firmware, automated code generation from AUTOSAR models, ASPICE-aligned process artifacts, and verification from unit tests through software-in-the-loop to recorded tests on target boards. It is not a certified product.
 
 ---
 
@@ -28,7 +28,7 @@
 
 ```
                          ┌─── CLOUD ──────────────────────────────────┐
-                         │ Grafana · AWS IoT · SAP QM · Godot 3D     │
+                         │ Grafana · MQTT · QM mock API · Godot 3D   │
                          └────────────────┬───────────────────────────┘
                                      MQTT (TLS)
                          ┌────────────────┴───────────────────────────┐
@@ -42,7 +42,7 @@
                ▼                  ▼                   ▼
         ┌─ FRONT ZONE ──┐ ┌── CENTRAL ──┐  ┌── REAR ZONE ──┐
         │ FZC (ASIL D)   │ │ CVC (ASIL D) │  │ RZC (ASIL C)  │
-        │ STM32F407      │ │ STM32F407    │  │ STM32F407      │
+        │ STM32G474      │ │ STM32G474    │  │ STM32G474      │
         │ Steer,Brake,   │ │ Vehicle,     │  │ Motor,Traction │
         │ Lidar          │ │ Heartbeat,   │  │ RearSensors    │
         │                │ │ Coordinator  │  │                │
@@ -61,7 +61,15 @@
 
 **Data flow**: Sensors → SWC (via RTE) → Com (signal packing + E2E) → CAN bus → SC heartbeat monitoring → CAN gateway → MQTT → cloud services. Any heartbeat miss within FTTI budget → safe state (torque cutoff, steer neutral).
 
-**Verification**: SIL (7 Docker vECUs, live at `sil.taktflow-systems.com`) · HIL (Raspberry Pi + physical CAN) · PIL (real MCU, simulated plant) · MIL (Python plant models) · Unit tests (Unity)
+**Verification status**
+
+| Level | Status | Evidence |
+|-------|--------|----------|
+| Unit tests | Run in CI | `.github/workflows/ci.yml` |
+| SIL, 7 virtual ECUs | Running | live at `sil.taktflow-systems.com` |
+| Board tests, 3x STM32G474RE | Passed 2026-07-09: 5-minute scheduler soak per board, no fault, no watchdog reset | `test/hil/reports/os-migration-stm32.md` |
+| Board tests, TMS570 safety controller | Passed 2026-07-07: Ethernet telemetry matches UART, 0 lost frames | `test/hil/reports/sc-eth-telemetry-validation.md` |
+| Full-vehicle HIL scenarios | Open: bench built, scenario report not filled in | `docs/aspice/verification/xil/hil-report.md` |
 
 ---
 
@@ -149,8 +157,8 @@ This project implements artifacts for all major ASPICE process areas:
 | **Requirements Elicitation** | SYS.1 | `docs/aspice/system/stakeholder-requirements.md` | Captures what stakeholders need — translated from use cases and constraints into formal requirements. Ensures nothing is built without a traceable "why." |
 | **System Requirements Analysis** | SYS.2 | `docs/aspice/system/system-requirements.md` | Refines stakeholder needs into verifiable system-level requirements (e.g., "CAN heartbeat period shall be 100 ms ± 5%"). Each requirement has an ID, rationale, and verification method. |
 | **System Architectural Design** | SYS.3 | `docs/aspice/system/system-architecture.md` | Defines the zonal ECU topology, communication buses, ASIL allocation per ECU, and interface contracts. Includes the CAN message matrix derived from the DBC. |
-| **System Integration Test** | SYS.4 | `docs/aspice/verification/system-integration/` | Verifies that integrated ECUs work together — CAN message exchange, E2E protection, heartbeat supervision, safe-state transitions. Executed on the HIL bench. |
-| **System Verification** | SYS.5 | `docs/aspice/verification/system-verification/` | Validates the complete system against system requirements. Full end-to-end scenarios (ignition → drive → fault → safe-state) on HIL. |
+| **System Integration Test** | SYS.4 | `docs/aspice/verification/system-integration/` | Verifies that integrated ECUs work together — CAN message exchange, E2E protection, heartbeat supervision, safe-state transitions. Executed in SIL; the HIL bench run is open. |
+| **System Verification** | SYS.5 | `docs/aspice/verification/system-verification/` | Validates the complete system against system requirements. Full end-to-end scenarios (ignition → drive → fault → safe-state) in SIL; the HIL run is open. |
 
 #### Software Engineering (SWE)
 
@@ -233,7 +241,7 @@ All 57 registered documents are tracked in [`docs/INDEX.md`](docs/INDEX.md) — 
 
 | Document | Path | Purpose |
 |----------|------|---------|
-| **Safety Validation Report** | `docs/safety/validation/safety-validation-report.md` | Final validation that the integrated system meets safety goals in the target environment. Includes HIL test results and field-representative scenarios. |
+| **Safety Validation Report** | `docs/safety/validation/safety-validation-report.md` | Planned final validation of the safety goals in the target environment. Status: planned, waits for the full-vehicle HIL run. |
 
 ---
 
@@ -276,7 +284,7 @@ In OEM audits (BMW SWL, VW KGAS), the first thing assessors check is traceabilit
 
 ## V-Model Verification (xIL Testing)
 
-The project implements a complete **xIL (x-in-the-loop)** verification chain matching the V-model:
+The project is laid out for an **xIL (x-in-the-loop)** verification chain matching the V-model; the status table above says which levels have run:
 
 ```
                     Requirements                              Validation
@@ -345,17 +353,17 @@ Current status: **0 violations, CI green and blocking.**
 
 ## CI/CD Pipelines
 
-7 GitHub Actions workflows enforce quality gates on every commit:
+Three GitHub Actions workflows run on pushes and pull requests to `main`. Four more are in the repository but switched off:
 
 | Workflow | File | Purpose | Gate |
 |----------|------|---------|------|
 | **CI** | `ci.yml` | Linting, formatting, basic build verification | Blocking |
 | **Tests** | `test.yml` | Unit tests, integration tests, SIL test subset | Blocking |
-| **MISRA** | `misra.yml` | MISRA C:2012 static analysis (0 violations allowed) | Blocking |
+| **MISRA** | `misra.yml` | MISRA C:2012 static analysis (0 violations allowed) | Switched off |
 | **Traceability** | `traceability.yml` | Validates requirement ↔ code ↔ test links are complete | Blocking |
-| **SIL Nightly** | `sil-nightly.yml` | Full 7-ECU SIL simulation (all scenarios) | Nightly |
-| **HIL Nightly** | `hil-nightly.yml` | Hardware-in-the-loop test suite (Raspberry Pi bench) | Nightly |
-| **HIL Preflight** | `hil-preflight-nightly.yml` | Pre-flight convergence checks before HIL campaign | Nightly |
+| **SIL Nightly** | `sil-nightly.yml` | Full 7-ECU SIL simulation (all scenarios) | Switched off |
+| **HIL Nightly** | `hil-nightly.yml` | Hardware-in-the-loop test suite (Raspberry Pi bench) | Switched off, needs the bench |
+| **HIL Preflight** | `hil-preflight-nightly.yml` | Pre-flight convergence checks before HIL campaign | Switched off, needs the bench |
 
 ---
 
@@ -477,7 +485,7 @@ scripts/                  Build, deploy, debug utilities
 | Target platforms | 5 (STM32F4, STM32L5, TMS570, POSIX, Docker C++) |
 | CAN messages | 32 |
 | Integration test suites | 11 |
-| CI/CD pipelines | 7 |
+| CI/CD workflows | 7 (3 active) |
 | ASPICE documents registered | 57 |
 | MISRA violations | 0 |
 | E2E profile | AUTOSAR P01 (CRC-8 + alive counter) |
