@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import queue
 import shutil
@@ -83,8 +84,11 @@ def can_isolate(folder: Path) -> bool:
 class Program:
     """A process the engine owns, with a private working folder and, when allowed, a private /tmp."""
 
-    def __init__(self, name: str, command: Sequence[str], env: Mapping[str, str], folder: Path, isolate: bool):
+    def __init__(self, name: str, command: Sequence[str], env: Mapping[str, str], folder: Path, isolate: bool,
+                 restart_env: Mapping[str, Mapping[str, str]] | None = None):
         self.name, self.command, self.folder, self.isolate = name, list(command), folder, isolate
+        self.restart_env = dict(restart_env or {})  # reset cause -> environment
+        self.reset_env: dict[str, str] = {}  # of the reset the next start follows
         self.env = {**os.environ, **env}
         self.env.pop("TERM", None)
         self.process: subprocess.Popen | None = None
@@ -104,25 +108,41 @@ class Program:
             command = [sys.executable, "-I", str(_LAUNCH), str(os.getpid()), str(private) if self.isolate else "-",
                        *command]
         with open(self.folder / "output.log", "ab") as log:
-            self.process = _spawn(command, cwd=self.folder, env=self.env, stdin=subprocess.DEVNULL, stdout=log,
-                                  stderr=subprocess.STDOUT)
+            env = {**self.env, **self.reset_env}
+            self.process = _spawn(command, cwd=self.folder, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                                  stderr=subprocess.STDOUT, start_new_session=sys.platform.startswith("linux"))
         winjob.end_with_this_process(self.process)
         self.reported = False
 
     def exit_code(self) -> int | None:
         return None if self.process is None else self.process.poll()
 
+    def _signal_group(self, number: int) -> None:
+        """To the program and what it started: it leads its own process group."""
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(self.process.pid, number)
+
     def kill(self) -> None:
-        if self.process is not None and self.process.poll() is None:
+        if self.process is None:
+            return
+        if sys.platform.startswith("linux"):
+            self._signal_group(signal.SIGKILL)  # also after the program ended: a child of it may still run
+        if self.process.poll() is None:
             self.process.kill()
             self.process.wait(timeout=10)
 
     def freeze(self) -> None:
-        self.process.send_signal(signal.SIGSTOP)
+        if sys.platform.startswith("linux"):
+            self._signal_group(signal.SIGSTOP)
+        else:
+            self.process.send_signal(signal.SIGSTOP)
 
     def resume(self) -> None:
         if self.process.poll() is None:
-            self.process.send_signal(signal.SIGCONT)
+            if sys.platform.startswith("linux"):
+                self._signal_group(signal.SIGCONT)
+            else:
+                self.process.send_signal(signal.SIGCONT)
 
 
 class MemoryProbes:

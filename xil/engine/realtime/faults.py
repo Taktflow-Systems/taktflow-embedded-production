@@ -90,16 +90,17 @@ def _kill(engine: Any, args: dict[str, Any], for_ms: int) -> None:
         engine.at(engine.planned_us + for_ms * 1000, lambda: engine.start_node(str(args["node"])))
 
 
-@_action("node.restart", "node", "off_ms")
+@_action("node.restart", "node", "off_ms reset")
 def _restart(engine: Any, args: dict[str, Any], for_ms: int) -> None:
     if for_ms:
         raise ValueError("node.restart: for_ms has no meaning; the argument 'off_ms' says how long the node is off")
     name, off_ms = str(args["node"]), int(args.get("off_ms", 0))
-    if engine.reset_board(name):
+    cause = None if args.get("reset") is None else str(args["reset"])
+    if cause is None and engine.reset_board(name):  # a board takes no cause: it is no process of the engine
         if off_ms:
             raise Unsupported("node.restart", f"board {name} can be reset, not held off")
         return
-    engine.stop_node("node.restart", name)
+    engine.stop_node("node.restart", name, cause)
     if off_ms:
         engine.at(engine.planned_us + off_ms * 1000, lambda: engine.start_node(name))
     else:

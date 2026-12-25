@@ -51,7 +51,8 @@ make -f firmware/platform/stm32/Makefile.stm32 TARGET=cvc    # also fzc, rzc
   receiver. A send instant that falls right on a grid line can still make two runs differ, so the engine says that
   its runs are not reproducible: a difference is no finding, and `compare` aligns the runs in time.
 - The nodes without an image and the values stated in `constants` are made up. A verdict that does not come out the
-  same without them is `not_applicable`; truth of the plant counts as made up when any probe is stated.
+  same without them is `not_applicable`; truth of the plant counts as made up when any probe is stated. For checks
+  that pass on absence see "Stand-ins and absence checks" in `xil/README.md`.
 - When a scenario is longer than the recorded run, a log event `stand_in: ended` marks where the stand-ins go silent.
 - The images and the board files are copied into the temporary folder, so spaces in paths are safe: the monitor
   gets names without a folder (it ends a path at a space); only the quoted path in `board.repl` is absolute.

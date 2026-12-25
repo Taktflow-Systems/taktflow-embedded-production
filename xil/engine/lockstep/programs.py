@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from xil.contract import NodeSpec
+from xil.engine.restart import restart_environments
 
 _OPTIONS = {"program", "env", "udp", "restart_env"}
 ECUS_DEFAULT = Path(__file__).resolve().parents[3] / "build" / "xil"
@@ -44,9 +45,7 @@ class Program:
         self.path = _program(spec, folder, ecus)
         self.env = {str(k): str(v) for k, v in dict(spec.options.get("env") or {}).items()}
         self.udp = tuple(int(port) for port in spec.options.get("udp") or ())
-        # reset cause -> environment the program is started with after such a reset
-        self.restart_env = {str(cause): {str(k): str(v) for k, v in dict(env).items()}
-                            for cause, env in dict(spec.options.get("restart_env") or {}).items()}
+        self.restart_env = restart_environments(spec.options)
 
     def spawn(self, folder: Path, log_path: Path, shim_env: Mapping[str, str],
               edges: int | None = None) -> tuple[int, subprocess.Popen]:

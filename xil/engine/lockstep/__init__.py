@@ -17,6 +17,7 @@ from xil.contract import Event, Frame, NodeSpec, Probe, Stimulus
 from xil.engine.lockstep import branch, edges, faults, image, native
 from xil.engine.lockstep.programs import ECUS_DEFAULT, Program, claim_cpu, fixed_addresses, pinned, program_hash
 from xil.engine.lockstep.symbols import find, layout
+from xil.engine.restart import environment_after
 
 __all__ = ["LockstepEngine", "LockstepError"]
 
@@ -349,8 +350,7 @@ class LockstepEngine:
 
     def switch_off(self, index: int, restart_at: int, cause: str | None = None) -> None:
         """End the node's program; restart_at native.NEVER leaves it off. cause: a reset, not a power cycle."""
-        if cause is not None and cause not in self.programs[index].restart_env:
-            raise ValueError(f"argument 'reset': node {self._names[index]} has no 'restart_env' for {cause!r}")
+        environment_after(self._names[index], self.programs[index].restart_env, cause)  # refuses before anything ends
         self._states[0].causes.pop(index, None)
         if cause is not None:
             self._states[0].causes[index] = cause

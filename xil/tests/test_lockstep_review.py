@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -332,6 +333,32 @@ def refusal(match: str, program: Path, **env):
 
     with pytest.raises(LockstepError, match=match):
         world(program, **env)
+
+
+PROGRAMS["spellings"] = r"""
+int main(void)
+{
+    int can = can_open();
+    uint8_t out[3];
+    char twice[128], dot[128], plain[2][128];
+    const char *tag = getenv("TAG");
+    snprintf(twice, sizeof twice, "//tmp/xil_review_%s_twice", tag);
+    snprintf(dot, sizeof dot, "/./tmp/xil_review_%s_dot", tag);
+    snprintf(plain[0], sizeof plain[0], "/tmp/xil_review_%s_twice", tag);
+    snprintf(plain[1], sizeof plain[1], "/tmp/xil_review_%s_dot", tag);
+    out[0] = open(twice, O_CREAT | O_WRONLY, 0600) >= 0;
+    out[1] = open(dot, O_CREAT | O_WRONLY, 0600) >= 0;
+    out[2] = access(plain[0], F_OK) == 0 && access(plain[1], F_OK) == 0;
+    usleep(10000);
+    put(can, 0x100, out, 3);
+    rest();
+}"""
+
+
+def test_e5_other_spellings_of_tmp_stay_in_the_folder_of_the_node(build):
+    tag = str(time.time_ns())  # a file left by an earlier run must not decide
+    assert data(world(build("spellings"), TAG=tag)) == bytes([1, 1, 1])
+    assert not [name for name in os.listdir("/tmp") if tag in name]
 
 
 # E1, E2, E3, E14: crashes and false "node exited"

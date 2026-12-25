@@ -276,16 +276,32 @@ class _AnyOf:
         return max(ends) if ends else None
 
 
+def about_names(raw: Any, known: set[str], where: str) -> tuple[str, ...]:
+    """The key `about`: the messages or nodes a judge speaks of; known holds them in lower case."""
+    names = [raw] if isinstance(raw, str) else raw
+    if not isinstance(names, list) or not names or not all(isinstance(n, str) and n.lower() in known for n in names):
+        raise RuleError(f"{where}: about must name messages or nodes, not {raw!r}")
+    return tuple(names)
+
+
+def message_senders(messages: Mapping[str, MessageInfo]) -> dict[str, str]:
+    return {name.lower(): info.sender.lower() for name, info in messages.items()}
+
+
 class Rule:
     """One judge. A subclass names its own keys and gets them already checked."""
 
     REQUIRED: set[str] = set()
     OPTIONAL: set[str] = set()
+    absence = False  # True: it passes because something did not happen, so without `about` it speaks of every node
 
     def __init__(self, spec: Mapping[str, Any], ctx: Context):
         where = f"rule {spec.get('id')!r}"
-        check_keys(spec, {"id", "kind", "requirement", "why"} | self.REQUIRED, self.OPTIONAL, where)
+        check_keys(spec, {"id", "kind", "requirement", "why"} | self.REQUIRED, self.OPTIONAL | {"about"}, where)
         self.name, self.requirement, self.why = spec["id"], spec["requirement"], spec["why"]
+        self.catalogue = ctx.messages  # the world asks it whose a message is
+        senders = message_senders(ctx.messages)
+        self.about = about_names(spec["about"], {*senders, *senders.values()} - {""}, where) if "about" in spec else ()
         self.setup(spec, ctx, where)
 
     def setup(self, spec: Mapping[str, Any], ctx: Context, where: str) -> None:
@@ -350,7 +366,7 @@ class ForbiddenWhile(Rule):
     """While one condition holds, another must hold too, after a settling time."""
 
     REQUIRED = {"while", "require", "settle_ms"}
-    OPTIONAL = {"excused_by", "violation_ms", "commanded_by"}
+    OPTIONAL = {"excused_by", "excused_while", "violation_ms", "commanded_by"}
 
     def setup(self, spec, ctx, where):
         self.trigger = Condition(spec["while"], ctx, where)
@@ -364,6 +380,10 @@ class ForbiddenWhile(Rule):
         self.faults = [check_keys(row, {"stimulus"}, {"at_most"}, where) for row in spec.get("excused_by", [])]
         self.faulted_until = 0
         self.unseen = False
+        self.reason, self.after_us, self.reasons, self.reason_until = None, 0, {}, 0
+        if "excused_while" in spec:
+            row = check_keys(spec["excused_while"], {"when", "after_ms"}, set(), where)
+            self.reason, self.after_us = Condition(row["when"], ctx, where), row["after_ms"] * 1000
         self.command, self.command_us, self.commanded_at = None, 0, None
         if "commanded_by" in spec:
             row = check_keys(spec["commanded_by"], {"message", "within_ms"}, set(), where)
@@ -388,6 +408,14 @@ class ForbiddenWhile(Rule):
             return
         if isinstance(item, Frame) and signals and self.corrupted(next(iter(signals)).split(".")[0], t):
             return
+        if self.reason is not None:
+            sample(item, signals, self.reason.watch, self.reasons)
+            if self.reason.eval(self.reasons):
+                self.reason_until = t + self.after_us
+            if t < self.reason_until:
+                self.since, self.broken = None, None  # another requirement asks for what this rule forbids
+                sample(item, signals, self.trigger.watch, self.values)
+                return
         if self.command is not None:
             if isinstance(item, Frame) and item.id == self.command:
                 self.commanded_at = t
@@ -830,9 +858,11 @@ class PerMessage(Rule):
     def forget(self, name: str) -> None:
         """Drop what was counted about this message."""
 
-    def fail(self, name: str, t_us: int, message: str, evidence: Mapping[str, Any]) -> None:
+    def fail(self, name: str, t_us: int, message: str, evidence: Mapping[str, Any], reason: str) -> None:
+        """reason: the stable code of the kind of failure, see Verdict."""
         if name not in self.bad:
-            self.bad[name] = self.verdict(Status.FAIL, t_us, f"{name}: {message}", name, evidence)
+            verdict = self.verdict(Status.FAIL, t_us, f"{name}: {message}", name, evidence)
+            self.bad[name] = replace(verdict, reason=reason)
 
     def fail_node(self, sender: str, t_us: int, window: tuple[int, int], name: str) -> None:
         key = f"outage:{sender}"
@@ -840,7 +870,7 @@ class PerMessage(Rule):
             start, end = window
             text = f"{sender} sent nothing for {(end - start) / 1000} ms, first seen on {name}"
             verdict = self.verdict(Status.FAIL, t_us, text, key, {"from_us": start, "to_us": end, "message": name})
-            self.bad[key] = replace(verdict, signature=f"node_outage:{sender}")
+            self.bad[key] = replace(verdict, signature=f"node_outage:{sender}", reason="outage")
 
     def finish(self, t_us):
         if self.bad:
@@ -908,7 +938,7 @@ class CycleTime(PerMessage):
             if self.allowed and t - last <= self.allowed["max_ms"] * 1000:
                 self.late.setdefault(name, []).append((t, text, evidence))
             else:
-                self.fail(name, t, text, evidence)
+                self.fail(name, t, text, evidence, "period")
 
     def _counted_from(self, name: str, last: int) -> int:
         return max(last, self.excused.end(name))
@@ -925,13 +955,14 @@ class CycleTime(PerMessage):
             return [self.verdict(Status.INCONCLUSIVE, t_us, f"{info.name}: never seen, the run is too short")]
         self.judged.add(info.name)
         self.fail(info.name, t_us, f"never seen in {t_us / 1000:g} ms, period {info.period_ms} ms",
-                  {"period_ms": info.period_ms})
+                  {"period_ms": info.period_ms}, "never_seen")
         return []
 
     def finish(self, t_us):
         for name, late in self.late.items():
             if len(late) > max(self.allowed["count"], self.allowed["share"] * self.intervals[name]):
-                self.fail(name, late[0][0], f"{late[0][1]}, one of {len(late)} late intervals", late[0][2])
+                text = f"{late[0][1]}, one of {len(late)} late intervals"
+                self.fail(name, late[0][0], text, late[0][2], "period")
         absent = [verdict for info in self.messages.values() if info.name not in self.first
                   for verdict in self._never_seen(info, t_us)]
         for info in self.messages.values():
@@ -947,7 +978,7 @@ class CycleTime(PerMessage):
                 if window:
                     self.fail_node(info.sender, t_us, window, info.name)
                 else:
-                    self.fail(info.name, t_us, text, evidence)
+                    self.fail(info.name, t_us, text, evidence, "stopped")
         return [*super().finish(t_us), *absent]
 
 
@@ -994,7 +1025,7 @@ class EndToEnd(PerMessage):
             return
         self.judged.add(name)
         if len(data) <= max(self.crc_byte, self.start):
-            self.fail(name, frame.t_us, f"frame of {len(data)} bytes", {"data": data.hex()})
+            self.fail(name, frame.t_us, f"frame of {len(data)} bytes", {"data": data.hex()}, "length")
             return
         counter = (data[0] >> self.shift) & self.mask
         previous = self.counters.get(name)
@@ -1002,15 +1033,15 @@ class EndToEnd(PerMessage):
         expected = crc8(data[self.start:] + bytes([info.e2e_id]), self.table, self.init, self.xor_out)
         evidence = {"data": data.hex(), "previous_counter": previous}
         if data[0] & ((1 << self.shift) - 1) != info.e2e_id:
-            self.fail(name, frame.t_us, "wrong data id", evidence)
+            self.fail(name, frame.t_us, "wrong data id", evidence, "data_id")
         elif data[self.crc_byte] != expected:
-            self.fail(name, frame.t_us, "wrong checksum", evidence)
+            self.fail(name, frame.t_us, "wrong checksum", evidence, "checksum")
         elif previous is not None and counter != (previous + 1) & self.mask:
             window = self.outages.explains_gap(info, frame.t_us)
             if window:
                 self.fail_node(info.sender, frame.t_us, window, name)
                 return
-            self.fail(name, frame.t_us, "alive counter did not step by one", evidence)
+            self.fail(name, frame.t_us, "alive counter did not step by one", evidence, "counter")
 
 
 class Sender(PerMessage):
@@ -1025,7 +1056,7 @@ class Sender(PerMessage):
         self.judged.add(info.name)
         if frame.src.lower() != info.sender.lower():
             self.fail(info.name, frame.t_us, f"sent by {frame.src}, belongs to {info.sender}",
-                      {"src": frame.src, "sender": info.sender})
+                      {"src": frame.src, "sender": info.sender}, "sender")
 
     def finish(self, t_us):
         if self.heard and not self.judged:
@@ -1332,10 +1363,14 @@ class Seen:
 class Held:
     """Fails at the first bad observation in the window; passes only when the whole window was observed."""
 
+    ABSENCE = frozenset({"frame_absent", "no_dtc"})  # checks that any other frame satisfies
+
     def __init__(self, name: str, label: str, observe: Observe, from_ms: int = 0, to_ms: int | None = None):
         self.name, self.label, self.observe = name, label, observe
         self.from_us, self.to_us = from_ms * 1000, None if to_ms is None else to_ms * 1000
         self.observed, self.bad, self.last = False, None, None
+        self.absence = name in self.ABSENCE
+        self.about: tuple[str, ...] = (label,) if name == "frame_absent" else ()
 
     def feed(self, item, signals):
         t = item.t_us

@@ -4,7 +4,9 @@
 import pytest
 
 from xil import registry
-from xil.contract import BranchingEngine, Engine, FeatureExtractor, Oracle, Plant, Profile, Status, Verdict
+from xil.contract import (BranchingEngine, Engine, Event, FeatureExtractor, Frame, Oracle, Plant, Profile, Status,
+                          Verdict)
+from xil.oracle.rules import Context, MessageInfo, build_rules
 from xil.scenario import Scenario, ScenarioError, dump, from_dict, load
 from xil.testing.toy import ToyEngine, ToyPlant, ToyProfile, toy_manifest
 from xil.world import ManifestError, World, manifest_from_dict, overall
@@ -218,3 +220,39 @@ def test_lockstep_run_folders_go_to_memory_only_in_place_of_the_usual_temporary_
     monkeypatch.setattr(lockstep, "MEMORY", tmp_path)
     monkeypatch.setattr(tempfile, "gettempdir", lambda: "/var/elsewhere")
     assert lockstep.run_root() is None  # somebody chose the folder
+
+
+@pytest.mark.parametrize("times_ms, end_ms, reason", [
+    ((), 3000, "never_seen"), ((1100, 1200), 3000, "stopped"), ((1100, 1200, 1500, 1600), 1650, "period")])
+def test_the_cycle_time_judge_sets_a_code_for_the_kind_of_failure(times_ms, end_ms, reason):
+    context = Context({"Beat": MessageInfo("Beat", 0x20, "mon", 100, True)}, frozenset())
+    [judge] = build_rules([{"id": "cycle", "kind": "cycle_time", "requirement": "TOY-3", "why": "test",
+                            "tolerance_pct": 10, "slack_ms": 0, "startup_ms": 0}], context)
+    for t_ms in times_ms:
+        judge.feed(Frame(t_ms * 1000, "can0", 0x20, b"", "mon"), None)
+    [found] = [v for v in judge.finish(end_ms * 1000) if v.status is Status.FAIL]
+    assert found.signature == "cycle:Beat" and found.reason == reason
+
+
+class SaysAtTheEnd(ToyEngine):
+    def closing_events(self):
+        return [Event(self.s["t"], "log", "engine", {"closing": True})]
+
+
+def test_what_an_engine_says_at_the_end_reaches_the_judges_and_sinks():
+    seen = []
+
+    class Sink:
+        def begin(self, info): pass
+
+        def feed(self, item, signals):
+            seen.append(item)
+
+        def end(self, result): pass
+
+    registry.register("engine", "SaysAtTheEnd", "xil.tests.test_core:SaysAtTheEnd")
+    manifest = toy_manifest()
+    manifest["engine"]["kind"] = "SaysAtTheEnd"
+    with World(manifest_from_dict(manifest), [Sink()]) as world:
+        world.run(from_dict(BASE))
+    assert seen[-1].data == {"closing": True}

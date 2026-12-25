@@ -227,6 +227,49 @@ def test_programs_can_be_killed_restarted_and_are_ended_by_close(engine):
     assert third.poll() is not None and other.poll() is not None
 
 
+SAYS_ITS_CAUSE = [sys.executable, "-c", "import os, time\n"
+                  "with open('causes', 'a') as f:\n    print(os.environ.get('STUB_CAUSE', '-'), file=f)\n"
+                  "time.sleep(60)"]
+
+
+def causes(made, count, until_us):
+    """The reset cause each start of node a saw, once there are `count` of them."""
+    path = made._programs["a"].folder / "causes"
+    deadline = time.monotonic() + 10
+    made.advance(until_us)
+    while time.monotonic() < deadline:
+        said = path.read_text().split() if path.exists() else []
+        if len(said) >= count:
+            return said
+        time.sleep(0.01)
+    raise AssertionError(f"node a did not start {count} times")
+
+
+def test_a_restart_with_a_reset_cause_means_what_it_means_in_the_lockstep_engine(engine):
+    made = engine()
+    spec = software("a", SAYS_ITS_CAUSE)
+    made.start([NodeSpec("a", spec.binding, spec.buses,
+                         {**spec.options, "restart_env": {"watchdog": {"STUB_CAUSE": "watchdog"}}})], [], 1)
+    assert causes(made, 1, 10_000) == ["-"]
+    made.apply(stimulus("node.restart", node="a", reset="watchdog"))
+    assert causes(made, 2, 20_000) == ["-", "watchdog"]
+    made.apply(stimulus("node.restart", node="a"))  # without a cause it is a power cycle again
+    assert causes(made, 3, 30_000)[2] == "-"
+    made.apply(stimulus("node.restart", node="a", reset="watchdog", off_ms=20))
+    assert causes(made, 4, 100_000)[3] == "watchdog"
+    made.apply(stimulus("node.kill", for_ms=20, node="a"))  # and so is a kill
+    assert causes(made, 5, 200_000)[4] == "-"
+
+
+def test_an_unknown_reset_cause_is_refused_and_the_node_keeps_running(engine):
+    made = engine()
+    made.start([software("a")], [], 1)
+    running = made._programs["a"].process
+    with pytest.raises(ValueError, match="'reset'.*'brownout'"):
+        made.apply(stimulus("node.restart", node="a", reset="brownout"))
+    assert running.poll() is None
+
+
 @pytest.mark.skipif(not nodes.CAN_FREEZE, reason="this host has no SIGSTOP")
 def test_a_frozen_program_resumes_after_its_time(engine):
     made = engine()
@@ -291,6 +334,9 @@ def test_a_board_with_a_heartbeat_can_be_reset_but_not_stopped(engine, peer, mon
         assert "node.restart" in made.capabilities and "node.kill" not in made.capabilities
         made.apply(stimulus("node.restart", node="cvc"))
         assert done == ["cvc-g474"]
+        with pytest.raises(Unsupported):  # a board takes no reset cause, and is not reset without it
+            made.apply(stimulus("node.restart", node="cvc", reset="watchdog"))
+        assert done == ["cvc-g474"]
     finally:
         stop.set()
         thread.join()
@@ -326,11 +372,11 @@ def _missing() -> str:
 wallclock = pytest.mark.skipif(bool(_missing()), reason=f"wallclock: {_missing()}")
 
 
-def sensor_frames():
+def sensor_frames(lidar_cm=1000):
     import cantools
 
     database = cantools.database.load_file(DBC)
-    fzc = {"SteerAngle_Raw": 8191, "BrakePos_ADC": 0, "BrakeCurrent_mA": 0, "LidarDistance_cm": 1000}
+    fzc = {"SteerAngle_Raw": 8191, "BrakePos_ADC": 0, "BrakeCurrent_mA": 0, "LidarDistance_cm": lidar_cm}
     rzc = {"MotorCurrent_mA": 0, "MotorTemp_dC": 250, "BattVoltage_mV": 12600, "MotorSpeed_RPM": 0}
     out = []
     for can_id, prefix, values in ((0x600, "FZC_Virtual_Sensors_", fzc), (0x601, "RZC_Virtual_Sensors_", rzc)):
@@ -348,8 +394,12 @@ def test_the_seven_programs_reach_run_and_the_loss_of_fzc_is_seen():
     try:
         made.start(manifest.nodes, [Probe("cvc", "current_state")], 1)
         for can_id, data in sensors:
-            made.apply(stimulus("bus.inject", id=can_id, data=data.hex(), period_ms=10))
-        now, state, reached = 0, None, None
+            made.apply(stimulus("bus.inject", id=can_id, data=data.hex(), period_ms=20))
+        # A lidar that says the same 50 times is a stuck one (SSR-FZC-013), so every second value differs
+        now, state, reached = 10_000, None, None
+        made.advance(now)
+        for can_id, data in sensor_frames(1002):
+            made.apply(stimulus("bus.inject", id=can_id, data=data.hex(), period_ms=20))
         while now < 20_000_000 and (reached is None or now < reached + 2_000_000):
             now += 10_000
             for frame in frames(made.advance(now), 0x100):
@@ -465,3 +515,33 @@ def test_a_disturbed_run_is_marked_and_has_a_verdict(engine):
     assert any("late" in reason for reason in timings(items)[-1]["disturbed"])
     [verdict] = made.verdicts(130_000)
     assert verdict.status is Status.INCONCLUSIVE and verdict.signature == "timing:disturbed"
+
+
+def test_the_closing_summary_holds_every_step_of_the_run(engine):
+    made = engine()
+    made.start([software("a")], [], 1)
+    for until_us in (10_000, 20_000, 30_000):
+        made.advance(until_us)
+    [last] = made.closing_events()
+    assert last.data["timing"]["advance"]["count"] == 3 and last.t_us == 30_000
+
+
+STARTS_A_CHILD = [sys.executable, "-c", "import subprocess, sys, time\n"
+                  "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                  "print(child.pid, file=open('child', 'w'))\ntime.sleep(60)"]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="process groups: Linux")
+def test_a_killed_node_takes_the_processes_it_started_along(engine):
+    made = engine()
+    made.start([software("a", STARTS_A_CHILD)], [], 1)
+    path = made._programs["a"].folder / "child"
+    deadline = time.monotonic() + 10
+    while not (path.exists() and path.read_text().split()) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    child = int(path.read_text())
+    assert alive(child)
+    made.apply(stimulus("node.kill", node="a"))
+    while alive(child) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not alive(child)

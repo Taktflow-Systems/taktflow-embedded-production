@@ -15,6 +15,7 @@ from typing import Any
 from xil import registry
 from xil.contract import Binding, Event, Frame, NodeSpec, RunResult, Sink, Status, Stimulus, Unsupported, Verdict
 from xil.oracle.core import NodeAlive
+from xil.oracle.rules import RuleError, about_names, message_senders
 from xil.scenario import Scenario
 
 SCHEMA = "xil.world/1"
@@ -147,6 +148,35 @@ def without_stand_ins(found: Iterable[Verdict], clean: Iterable[Verdict], why: s
     return out
 
 
+def about_stand_ins(judge: Any, found: list[Verdict], stand_ins: Iterable[str], senders: Mapping[str, str],
+                    nodes: set[str], why: str) -> list[Verdict]:
+    """A pass about a stand-in is none: an absence passes there because nothing ever runs.
+
+    A judge speaks of judge.about (messages or nodes); an absence without it speaks of every node."""
+    made = {name.lower(): name for name in stand_ins}
+    if not made:
+        return found
+    about = getattr(judge, "about", ())
+    if isinstance(judge, NodeAlive):
+        if nodes and nodes <= set(made):
+            text = f"{why}: no node of this world runs a program"
+        else:
+            text = f"every node with a program kept running; not judged: stand-ins {', '.join(sorted(made.values()))}"
+            return [replace(v, message=text) if v.status is Status.PASS else v for v in found]
+    elif about:
+        owners = {name: senders.get(name.lower()) or (name.lower() if name.lower() in nodes else "") for name in about}
+        hit = [name for name, owner in owners.items() if not owner or owner in made]  # unknown owner: no pass either
+        if not hit:
+            return found
+        text = f"{why}: it is about {', '.join(hit)}"
+    elif getattr(judge, "absence", False):
+        text = f"{why}: it is about every node, name its messages or nodes with about"
+    else:
+        return found
+    return [replace(v, status=Status.NOT_APPLICABLE, message=f"{text}: {v.message}", reason="stand_in")
+            if v.status is Status.PASS else v for v in found]
+
+
 class World:
     """One system under test. `run` executes a scenario; `open`, `advance`, `apply` and `finish` are its parts."""
 
@@ -164,6 +194,8 @@ class World:
         self._twins: list[Any] = []  # the same judges, fed without what stand-ins and stated values made
         self._stand_ins: frozenset[str] = frozenset()
         self._why, self._truth_made_up = "", False
+        self._senders: dict[str, str] = {}  # message -> sending node, lower case
+        self._nodes: set[str] = set()
 
     def _check_clock(self) -> None:
         if "clock.virtual" in self.engine.capabilities:
@@ -184,7 +216,7 @@ class World:
         self.now_us = self._next_plant_us = 0
         self._hash = hashlib.sha256()
         self._features = self.profile.features()
-        self._judges = [NodeAlive(scenario), *self.profile.oracles(scenario.expect)]
+        self._judges = self._make_judges(scenario)
         self._started = time.perf_counter()
         self.plant.reset(scenario.seed)
         probes = list(self.profile.probes())
@@ -201,6 +233,22 @@ class World:
             data = {"nodes": nodes, "late_intervals": dict(late)} if late else {"nodes": nodes}
             self._emit([Event(0, "world", self.manifest.name, data)])
 
+    def _make_judges(self, scenario: Scenario) -> list[Any]:
+        """The standing judges and one per expectation, in that order. The key `about` of a row is the world's."""
+        rows = [{key: value for key, value in row.items() if key != "about"} for row in scenario.expect]
+        judges = [NodeAlive(scenario), *self.profile.oracles(rows)]
+        self._senders = {}
+        for judge in judges:
+            self._senders.update(message_senders(getattr(judge, "catalogue", {})))
+        self._nodes = {node.name.lower() for node in self.manifest.nodes}
+        known = {*self._senders, *self._senders.values(), *self._nodes} - {""}
+        for index, row in enumerate(scenario.expect):
+            if "about" in row:
+                if len(judges) <= len(rows):
+                    raise RuleError(f"profile {self.manifest.profile!r} gives no judge per expectation, about has none")
+                judges[index - len(rows)].about = about_names(row["about"], known, f"expect[{index}] {row['check']}")
+        return judges
+
     def _find_stand_ins(self, scenario: Scenario, probes: list[Any]) -> None:
         self._stand_ins = frozenset(getattr(self.engine, "stand_ins", ()))
         stated = sorted(getattr(self.engine, "stated", ()))
@@ -209,7 +257,7 @@ class World:
         parts = [f"{what} {', '.join(names)}" for what, names in
                  (("stand-ins", sorted(self._stand_ins)), ("stated values", stated)) if names]
         self._why = f"depends on {' and '.join(parts)}" if parts else ""
-        self._twins = [NodeAlive(scenario), *self.profile.oracles(scenario.expect)] if parts else []
+        self._twins = self._make_judges(scenario) if parts else []
 
     def _reproducible(self) -> bool:
         return bool(getattr(self.engine, "reproducible", "clock.virtual" in self.engine.capabilities))
@@ -263,10 +311,14 @@ class World:
 
     def finish(self, scenario: Scenario) -> RunResult:
         verdicts: list[Verdict] = []
+        closing = getattr(self.engine, "closing_events", None)
+        if closing:  # what the engine can only say once the run is over
+            self._emit(closing())
         for index, judge in enumerate(self._judges):
             found = judge.finish(self.now_us)
             if self._twins:
                 found = without_stand_ins(found, self._twins[index].finish(self.now_us), self._why)
+                found = about_stand_ins(judge, found, self._stand_ins, self._senders, self._nodes, self._why)
             verdicts.extend(found)
         own = getattr(self.engine, "verdicts", None)
         if own:  # marked, so that a replay of this run can say them again

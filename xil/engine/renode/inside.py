@@ -5,12 +5,12 @@ import os
 import clr
 clr.AddReference("System.Net.Sockets")
 
-from System import Array, Byte
-from System.IO import StreamReader, StreamWriter
-from System.Net.Sockets import TcpClient
-from Antmicro.Renode.Core import EmulationManager
-from Antmicro.Renode.Core.CAN import CANMessageFrame
-from Antmicro.Renode.Time import TimeInterval
+from System import Array, Byte  # noqa: E402
+from System.IO import StreamReader, StreamWriter  # noqa: E402
+from System.Net.Sockets import TcpClient  # noqa: E402
+from Antmicro.Renode.Core import EmulationManager  # noqa: E402
+from Antmicro.Renode.Core.CAN import CANMessageFrame  # noqa: E402
+from Antmicro.Renode.Time import TimeInterval  # noqa: E402
 
 
 def serve():
@@ -34,7 +34,7 @@ def serve():
 
             machine["sysbus.fdcan1"].FrameSent += on_frame
 
-        order = list(XIL_NODES)
+        order = list(XIL_NODES)  # noqa: F821 - link.py sets it in the monitor
         for name in order:
             ok, machine = emulation.TryGetMachineByName(name)
             if not ok:

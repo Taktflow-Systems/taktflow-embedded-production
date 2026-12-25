@@ -757,6 +757,19 @@ def test_a_brake_that_ends_in_the_safe_state_in_time_is_a_reaction_and_one_that_
     assert rule("no_brake_without_command", braking(400), 2000) is FAIL
 
 
+def test_a_brake_for_an_obstacle_is_asked_for_and_one_without_or_long_after_it_is_not():
+    def stopped(brake_until, gone_at=2000, distance=0.4):
+        items = [mode(100, RUN), *commands(100, 4500, 0), truth(100, brake_pct=0, obstacle_m=10.0)]
+        items += every(10, brake_until, lambda t: truth(t, brake_pct=50, obstacle_m=distance if t < gone_at else 10.0),
+                       start_ms=1000)
+        return items + every(10, 4500, lambda t: truth(t, brake_pct=0, obstacle_m=10.0), start_ms=brake_until)
+
+    name = "no_brake_without_command"
+    assert rule(name, stopped(2600), 4500) is PASS  # released 500 ms after the obstacle went
+    assert rule(name, stopped(3400), 4500) is FAIL
+    assert rule(name, stopped(2600, distance=3.0), 4500) is FAIL  # a false alarm of the lidar
+
+
 def test_one_shorted_bridge_gives_one_signature():
     safe = [mode(900, SAFE_STOP), truth(900, relay_closed=1, motor_current_ma=0, drive_torque_nm=0.0),
             frame(900, "Torque_Request", Command_pct=0)]

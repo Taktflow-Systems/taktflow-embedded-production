@@ -263,10 +263,10 @@ def test_every_basic_scenario_loads_runs_in_this_world_and_has_known_checks(path
     assert scenario.expect and profile.oracles(scenario.expect)
 
 
-def test_the_basic_scenarios_cover_the_six_cases():
+def test_the_basic_scenarios_cover_their_cases():
     names = sorted(path.stem for path in (FOLDER / "scenarios" / "basic").glob("*.yaml"))
-    assert names == ["drive-and-coast", "estop-while-driving", "fzc-heartbeat-loss", "motor-overcurrent",
-                     "obstacle-ahead", "start-and-idle"]
+    assert names == ["drive-and-coast", "emergency-zone", "estop-while-driving", "fzc-heartbeat-loss",
+                     "lidar-message-lost", "motor-overcurrent", "obstacle-ahead", "start-and-idle"]
 
 
 def test_the_world_runs_the_vehicle_with_this_profile():

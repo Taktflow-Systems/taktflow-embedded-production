@@ -770,8 +770,10 @@ static const char *own(const char *path, char *buf, size_t size)
         snprintf(why, sizeof why, "open of %s", path);
         xil_refuse(why);
     }
-    if (!S.dir[0] || strncmp(path, "/tmp", 4) || (path[4] && path[4] != '/')) return path;
-    snprintf(buf, size, "%s%s", S.dir, path + 4);
+    const char *p = path; /* "//tmp" and "/./tmp" name the same folder */
+    while (p[0] == '/' && (p[1] == '/' || (p[1] == '.' && p[2] == '/'))) p += p[1] == '/' ? 1 : 2;
+    if (!S.dir[0] || strncmp(p, "/tmp", 4) || (p[4] && p[4] != '/')) return path;
+    snprintf(buf, size, "%s%s", S.dir, p + 4);
     return buf;
 }
 

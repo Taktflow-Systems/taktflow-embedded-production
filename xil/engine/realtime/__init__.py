@@ -28,12 +28,13 @@ from xil.contract import Binding, Event, Frame, NodeSpec, Probe, Status, Stimulu
 from xil.engine.realtime import elf, faults, nodes, winjob, xcp
 from xil.engine.realtime.bus import Port
 from xil.engine.realtime.inline import InlineDevice
+from xil.engine.restart import environment_after, restart_environments
 
 _ALWAYS = {"clock.wall", "bus.inject", "bus.flood"}
 _NODE_ACTIONS = {"node.kill", "node.restart"} | ({"node.freeze"} if nodes.CAN_FREEZE else set())
 _LINE_ACTIONS = {"bus.drop", "bus.delay", "bus.corrupt"}
 _SETTLE_US = 500
-# The World makes no last call, so the summary is repeated often; the last one stands for the run.
+# A run that breaks off gets no closing call, so the summary is repeated often; the last one stands for the run.
 _SUMMARY_US = 100_000
 _LATE_LIMIT_US = 10_000
 
@@ -228,7 +229,7 @@ class RealtimeEngine:
                    [next(iter(self.buses.values()))["channel"]]
         env["CAN_INTERFACE"] = str(channels[0])
         return nodes.Program(spec.name, command, env, scratch / spec.name,
-                             isolate and spec.binding is Binding.SOFTWARE)
+                             isolate and spec.binding is Binding.SOFTWARE, restart_environments(options))
 
     def _attach_probes(self, spec: NodeSpec, options: Mapping[str, Any], probes: Sequence[Probe]) -> None:
         program = self._programs.get(spec.name)
@@ -354,6 +355,10 @@ class RealtimeEngine:
                 "probes": {name: "xcp" if isinstance(source, nodes.XcpProbes) else "memory"
                            for name, source in self._probes.items()}}
 
+    def closing_events(self) -> list[Event]:
+        """The last summary: the repeated one can be up to 100 ms old when the run ends."""
+        return [Event(self.planned_us, "log", "engine", {"timing": self.timing()})]
+
     def disturbed(self) -> list[str]:
         """Why this run is not to be trusted; empty when the limits held."""
         reasons = []
@@ -466,8 +471,12 @@ class RealtimeEngine:
             raise Unsupported(action, f"node {name!r} is not a process of this engine")
         return self._programs[name]
 
-    def stop_node(self, action: str, name: str) -> None:
-        self._program_of(action, name).kill()
+    def stop_node(self, action: str, name: str, cause: str | None = None) -> None:
+        """End the node's program. cause: its next start is that reset, else a power cycle."""
+        program = self._program_of(action, name)
+        reset_env = environment_after(name, program.restart_env, cause)  # refuses before anything ends
+        program.kill()
+        program.reset_env = {key: nodes.expand(value) for key, value in reset_env.items()}
         self._watch()
 
     def start_node(self, name: str) -> None:

@@ -10,7 +10,7 @@ import pytest
 
 from xil import registry
 from xil.contract import Binding, Engine, Event, Frame, NodeSpec, Probe, Stimulus, Unsupported
-from xil.engine.renode import RenodeEngine, RenodeError
+from xil.engine.renode import RenodeEngine
 from xil.engine.renode.bus import CanBus, frame_us, on_grid
 from xil.engine.renode.link import parse_frame, send_line
 from xil.engine.renode.nodes import expand, plan

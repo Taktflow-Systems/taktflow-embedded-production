@@ -157,7 +157,8 @@ sending socket still gets its confirmation, at once.
 
 `node.restart` is a power cycle. With `reset: <cause>` the program starts again with the environment the node's
 option `restart_env` gives that cause, for example `restart_env: {watchdog: {MY_RESET_CAUSE: watchdog}}`. The
-engine knows no cause names. A kill, or a restart without `reset`, is a power cycle again.
+engine knows no cause names. A kill, or a restart without `reset`, is a power cycle again. An unknown cause is
+refused. The wall-clock engine means the same (`xil/engine/restart.py`).
 
 ## Served and refused
 
@@ -184,7 +185,7 @@ Refused (`refuse.c`, and unsupported arguments of served calls): other time and 
 
 * The shim sees only calls that go through the dynamic C library. Time read by inline instructions or through the
   vDSO is not noticed; calls made inside other shared libraries are served or refused only if the shim defines them.
-* A path that reaches `/tmp` in another spelling (`//tmp`, a relative path, a symbolic link) is not moved.
+* `//tmp` and `/./tmp` are moved like `/tmp`. A relative path, `..` or a symbolic link that leads there is not.
 * Programs start at fixed addresses (`ADDR_NO_RANDOMIZE`). A container that forbids this still runs, but a program
   that reads memory it never wrote may then differ between runs.
 * Engines of one process may not be used from several threads at once.

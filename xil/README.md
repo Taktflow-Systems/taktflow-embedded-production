@@ -29,6 +29,27 @@ Every night: `.github/workflows/explore-nightly.yml`.
 
 Exit codes: 0 pass, 1 fail (or findings), 2 usage error, 3 inconclusive or not applicable.
 
+## Stand-ins and absence checks
+
+Some worlds replay or play nodes (`stand-ins`). A verdict that needs what they send is `not_applicable`. An absence
+check passes because something did not appear, so it would pass about a node that never runs:
+
+- `frame_absent` speaks of its message. `no_dtc` speaks of every node, so with any stand-in it is `not_applicable`.
+- A row of `expect`, and a standing rule, may say what it is about: `about: [cvc, Brake_Fault]` (node or message
+  names; a message belongs to its sender). A pass about a stand-in is then `not_applicable`; so `no_dtc` with
+  `about: [cvc, fzc, rzc]` still passes where only the other nodes are stand-ins. Unknown names are refused.
+- `node_alive` judges the nodes that run a program and names the stand-ins it did not judge.
+
+The world reads `about` of a scenario row itself: a profile gets the row without it and returns its standing judges
+followed by one judge per row.
+
+## Restart and summary on wall-clock time
+
+`node.restart` takes `reset: <cause>` in the lockstep and the wall-clock engine alike: the program starts again with
+the environment its node option `restart_env` gives that cause. Unknown causes are refused. A real board takes no
+cause. On Linux `node.kill` and `node.freeze` also reach the processes a node program started; they can outlive an
+engine process that is itself killed. The wall-clock engine writes a last timing summary when the run ends.
+
 ## How a campaign works
 
 - Scenarios come from seed files first, then from mutated corpus entries, sometimes from nothing.
