@@ -69,6 +69,10 @@ faults:
     cvc_lost: &down_cvc
       all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}, min_freeze_ms: 255}]
       while_first: true
+    # The FZC brakes for an obstacle; without it the SC opens the relay on its lost heartbeat.
+    fzc_lost: &down_fzc
+      all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], with: {node: fzc}, min_freeze_ms: 200}]
+      while_first: true
     rzc_lost: &down_rzc
       all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], with: {node: rzc}, min_freeze_ms: 200}]
       while_first: true
@@ -215,10 +219,14 @@ rules:
     requirement: TSR-009
     why: >-
       From 60 degrees C the current is derated and the vehicle state is DEGRADED (LIMP from 80, SAFE_STOP from 100).
-      Judged from 61 so that sensor noise is not judged, within the 500 ms of SG-006.
+      Judged from 61 so that sensor noise is not judged, within the 500 ms of SG-006. With the relay open the motor
+      has no power and there is nothing to derate; a CVC that is down cannot change its state either.
     trigger: {when: {signal: truth.motor_temp_c, ge: 61}}
     armed_when: {signal: Vehicle_State.Mode, in: [RUN]}
-    response: {signal: Vehicle_State.Mode, in: [DEGRADED, LIMP, SAFE_STOP, SHUTDOWN]}
+    response:
+      any:
+        - {signal: Vehicle_State.Mode, in: [DEGRADED, LIMP, SAFE_STOP, SHUTDOWN]}
+        - {signal: truth.relay_closed, eq: 0}
     limit_ms: 500
 
   - id: sc_hang_relay_open
@@ -313,10 +321,13 @@ rules:
   - id: motor_speed_agrees
     kind: agreement
     requirement: SSR-RZC-015
-    why: The RZC's speed comes from the encoder; it may lag 500 ms and be off by 100 rpm or 10 percent.
+    why: >-
+      The RZC's speed comes from the encoder; it may lag 500 ms and be off by 100 rpm or 10 percent. The signal ends
+      at 10000 rpm (DBC), a vehicle that rolls away downhill turns faster.
     claim: Motor_Status.MotorSpeed_RPM
     truth: truth.motor_rpm
     abs_truth: true
+    saturates_at: 10000
     tolerance: 100
     tolerance_pct: 10
     delay_ms: 500
@@ -431,24 +442,32 @@ rules:
     requirement: SG-007
     why: >-
       FSR-011 and TSR-019: from 50 cm the FZC brakes with 50 percent. SG-007 gives 200 ms; the servo then holds
-      at least 10 percent. Judged on the true distance, so a lidar value the FZC never reads fails.
-    trigger: {when: {signal: truth.obstacle_m, le: 0.5}}
+      at least 10 percent. Judged on the true distance, so a lidar value the FZC never reads fails. With the relay
+      open the servo has no supply (TSR-029), which brake_with_open_relay reports. Judged for an obstacle that stays
+      30 ms, three readings: the median filter of the FZC drops a single one (SG-005).
+    trigger: {when: {signal: truth.obstacle_m, le: 0.5}, hold_ms: 30}
     armed_when: *operating
-    response: {signal: truth.brake_pct, ge: 10}
+    response: {any: [{signal: truth.brake_pct, ge: 10}, {signal: truth.relay_closed, eq: 0}]}
     limit_ms: 200
+    unless: *down_fzc
 
   - id: obstacle_emergency
     kind: reaction
     requirement: SG-007
     why: >-
       FSR-011 and TSR-019: from 20 cm the FZC brakes fully and asks for motor cutoff, within the 200 ms of SG-007.
-    trigger: {when: {signal: truth.obstacle_m, le: 0.2}}
+      With the relay open the servo has no supply (TSR-029), which brake_with_open_relay reports. Held 30 ms as
+      for obstacle_braking.
+    trigger: {when: {signal: truth.obstacle_m, le: 0.2}, hold_ms: 30}
     armed_when: *operating
     response:
-      all:
-        - {signal: truth.brake_pct, ge: 10}
-        - {signal: truth.drive_torque_nm, abs_le: 0.01}
+      any:
+        - all:
+            - {signal: truth.brake_pct, ge: 10}
+            - {signal: truth.drive_torque_nm, abs_le: 0.01}
+        - {signal: truth.relay_closed, eq: 0}
     limit_ms: 200
+    unless: *down_fzc
 
   - id: obstacle_braking_force
     kind: reaction
@@ -462,7 +481,7 @@ rules:
     armed_when: *operating
     response: {any: [{signal: truth.brake_pct, ge: 49}, {signal: truth.relay_closed, eq: 0}]}
     limit_ms: 450
-    unless: &down_brake {all: [{stimulus: plant.brake_stuck}]}
+    unless: [&down_brake {all: [{stimulus: plant.brake_stuck}]}, *down_fzc]
 
   - id: obstacle_emergency_force
     kind: reaction
@@ -474,7 +493,7 @@ rules:
     armed_when: *operating
     response: {any: [{signal: truth.brake_pct, ge: 99}, {signal: truth.relay_closed, eq: 0}]}
     limit_ms: 700
-    unless: *down_brake
+    unless: [*down_brake, *down_fzc]
 
   - id: no_current_in_safe_state
     kind: forbidden_while

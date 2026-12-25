@@ -1305,3 +1305,69 @@ def test_overlapping_delays_of_one_message_excuse_their_sum():
     assert ctx.end("Brake_Status") == (1010 + 1000 + 424 + 319 + 2 * info.period_ms) * 1000
     ctx.feed(stimulus(5000, "bus.delay", for_ms=100, id=0x201, ms=50)[0])  # the earlier ones are over
     assert ctx.end("Brake_Status") == (5000 + 100 + 50 + 2 * info.period_ms) * 1000
+
+
+# Triage of campaign 001, group "states".
+
+def test_a_derating_asks_nothing_of_a_motor_without_power():
+    """The CVC is silent, its last state is RUN: with the relay open the motor needs no derating."""
+    def hot(relay):
+        return [mode(900, RUN), truth(900, motor_temp_c=20, relay_closed=1),
+                *held(1000, 2000, motor_temp_c=70, relay_closed=relay)]
+
+    assert rule("derating_degrades_state", hot(0), 2000) is not FAIL
+    assert rule("derating_degrades_state", hot(1), 2000) is FAIL
+
+
+@pytest.mark.parametrize("name", ["obstacle_braking", "obstacle_emergency"])
+def test_an_open_relay_takes_the_brake_servo_away(name):
+    def near(relay):
+        return [mode(900, RUN), truth(900, obstacle_m=10.0, brake_pct=0, drive_torque_nm=0.0, relay_closed=1),
+                *held(1000, 1400, obstacle_m=0.02, brake_pct=0, drive_torque_nm=0.0, relay_closed=relay)]
+
+    assert rule(name, near(0), 1400) is not FAIL
+    assert rule(name, near(1), 1400) is FAIL
+
+
+@pytest.mark.parametrize("name", ["obstacle_braking", "obstacle_emergency",
+                                  "obstacle_braking_force", "obstacle_emergency_force"])
+def test_a_frozen_fzc_is_set_aside_only_without_the_safety_controller(name):
+    """The FZC brakes; without it the SC opens the relay. Only both faults together leave the obstacle unanswered."""
+    base = obstacle(0.02, 0, end_ms=2000)
+    fzc = stimulus(1000, "node.freeze", node="fzc")
+    sc = stimulus(900, "node.freeze", node="sc")
+    assert rule(name, base + [fzc], 2000) is FAIL
+    assert rule(name, base + [sc], 2000) is FAIL
+    assert rule(name, base + [sc, fzc], 2000) is not FAIL
+
+
+def test_a_speed_above_the_range_of_the_signal_is_reported_as_its_maximum():
+    def claimed(rpm):
+        items = [truth(t, motor_rpm=12000) for t in range(1000, 1300, 10)]
+        return rule("motor_speed_agrees", items + [frame(1200, "Motor_Status", MotorSpeed_RPM=rpm)], 1300)
+
+    assert claimed(10000) is PASS
+    assert claimed(4000) is FAIL
+
+
+def test_a_request_held_back_by_a_flood_is_not_the_request_of_now():
+    """The mailbox keeps the frame that lost arbitration; it leaves after the flood with the old value."""
+    def asked(t, flood_id):
+        items = [stimulus(1000, "bus.flood", for_ms=1000, id=flood_id), frame(t, "Torque_Request", Command_pct=4)]
+        return rule("request_zero_at_released_pedal", items, 3000)
+
+    assert asked(2001, 17) is not FAIL
+    assert asked(2300, 17) is FAIL
+    assert asked(2001, 0x303) is FAIL  # a flood above 0x101 does not hold the request back
+
+
+@pytest.mark.parametrize("name", ["obstacle_braking", "obstacle_emergency"])
+def test_an_obstacle_seen_for_less_than_the_lidar_filter_asks_nothing(name):
+    """An object that is there for 20 ms: the median of three readings is made to drop it."""
+    def seen(for_ms):
+        return [mode(900, RUN), truth(900, obstacle_m=10.0, brake_pct=0, drive_torque_nm=1.0, relay_closed=1),
+                *held(1000, 990 + for_ms, obstacle_m=0.02, brake_pct=0, drive_torque_nm=1.0, relay_closed=1),
+                *held(1000 + for_ms, 1400, obstacle_m=10.0, brake_pct=0, drive_torque_nm=1.0, relay_closed=1)]
+
+    assert rule(name, seen(20), 1400) is not FAIL
+    assert rule(name, seen(50), 1400) is FAIL

@@ -856,7 +856,7 @@ class Agreement(Rule):
     lead_ms: a claim may also match the next truth sample, if that comes within this time: the plant samples."""
 
     REQUIRED = {"claim", "truth", "tolerance", "delay_ms"}
-    OPTIONAL = {"tolerance_pct", "startup_ms", "abs_truth", "armed_when", "excused_by", "lead_ms"}
+    OPTIONAL = {"tolerance_pct", "startup_ms", "abs_truth", "armed_when", "excused_by", "lead_ms", "saturates_at"}
 
     def setup(self, spec, ctx, where):
         self.lead_us, self.waiting = spec.get("lead_ms", 0) * 1000, None  # waiting: a claim and its verdict
@@ -865,6 +865,7 @@ class Agreement(Rule):
         self.tolerance, self.share = spec["tolerance"], spec.get("tolerance_pct", 0) / 100
         self.delay_us, self.startup_us = spec["delay_ms"] * 1000, spec.get("startup_ms", 0) * 1000
         self.absolute = spec.get("abs_truth", False)
+        self.most = spec.get("saturates_at", float("inf"))  # where the claimed signal ends
         self.armed_when = Condition(spec["armed_when"], ctx, where) if "armed_when" in spec else None
         self.values: dict[str, float] = {}
         self.history: deque[tuple[int, float]] = deque()
@@ -878,7 +879,7 @@ class Agreement(Rule):
         self.excuses.feed(item, signals)
         if sample(item, signals, (self.truth,), self.values):
             value = self.values[self.truth]
-            value = abs(value) if self.absolute else value
+            value = min(abs(value) if self.absolute else value, self.most)
             if self.waiting:
                 since, claim, tolerance, verdict = self.waiting
                 if not (t - since <= self.lead_us and abs(claim - value) <= tolerance):
@@ -1289,11 +1290,14 @@ class IdleInput(Rule):
         self.action, self.argument = spec["stimulus"], spec["argument"]
         self.settle_us = spec["settle_ms"] * 1000
         self.rest_from = 0
+        # A flooded sender's mailbox keeps its old frame, which leaves late with the old value.
+        self.held, self.message = Excuser(ctx, ("bus.flood",)), self.key.split(".")[0]
         self.values: dict[str, float] = {}
         self.checked, self.bad = 0, None
 
     def feed(self, item, signals):
         t = item.t_us
+        self.held.feed(item)
         if self.discarded(item, signals):
             return
         if isinstance(item, Event) and item.kind == "stimulus" and item.data.get("action") == self.action:
@@ -1304,6 +1308,8 @@ class IdleInput(Rule):
                 self.rest_from = t
             return
         if from_test(item) or not sample(item, signals, (self.key,), self.values) or t <= self.rest_from + self.settle_us:
+            return
+        if self.held(self.message, t):
             return
         self.checked += 1
         if self.values[self.key] and self.bad is None:
