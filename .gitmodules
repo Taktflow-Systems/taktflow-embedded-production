@@ -1,0 +1,6 @@
+[submodule "firmware/lib/rtcan"]
+	path = firmware/lib/rtcan
+	url = https://github.com/sufst/rtcan.git
+[submodule "firmware/lib/x-cube-azrtos-g4"]
+	path = firmware/lib/x-cube-azrtos-g4
+	url = https://github.com/STMicroelectronics/x-cube-azrtos-g4.git

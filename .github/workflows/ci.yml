@@ -71,7 +71,7 @@ jobs:
       - uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38 # v5.4.0
         with:
           python-version: '3.12'
-      - run: pip install cantools pyyaml autosar-data==0.16.0 canmatrix==1.2
+      - run: pip install cantools pyyaml autosar-data==0.16.0 canmatrix==1.2 lxml
       - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
         with:
           name: arxml
@@ -236,6 +236,7 @@ jobs:
             -Ifirmware/bsw/include \
             -Ifirmware/bsw/services/CanSM/include \
             -Ifirmware/bsw/services/Det/include \
+            -Ifirmware/bsw/mcal/Can/include \
             -Ifirmware/lib/vendor/unity \
             -o test_cansm \
             test/unit/bsw/test_CanSM_asild.c \
@@ -317,7 +318,7 @@ jobs:
         run: |
           gcc -DPLATFORM_POSIX -DUNIT_TEST -g -O0 -std=c99 -Wno-unused-function -Wno-unused-variable \
             -Ifirmware/bsw/include -Ifirmware/bsw/services/CanSM/include -Ifirmware/bsw/services/Det/include \
-            -Ifirmware/lib/vendor/unity \
+            -Ifirmware/bsw/mcal/Can/include -Ifirmware/lib/vendor/unity \
             -o test_cansm_full \
             test/unit/bsw/test_CanSM_full_generated.c \
             firmware/bsw/services/CanSM/src/CanSM.c \

@@ -130,6 +130,13 @@ void Rte_Write(Rte_SignalIdType SignalId, uint32 Value)
     (void)SignalId; (void)Value;
 }
 
+Std_ReturnType Rte_Read(Rte_SignalIdType SignalId, uint32* Value)
+{
+    (void)SignalId;
+    if (Value != NULL_PTR) { *Value = 0u; }
+    return E_OK;
+}
+
 /* ================================================================
  * Test fixtures
  * ================================================================ */

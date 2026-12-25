@@ -17,6 +17,7 @@
  */
 #include "unity.h"
 #include "CanSM.h"
+#include "Can.h"
 
 /* ==================================================================
  * Mock: CAN driver
@@ -26,16 +27,13 @@ static uint8  mock_can_mode;
 static uint8  mock_can_controller;
 static uint16 mock_can_call_count;
 
-Std_ReturnType Can_SetControllerMode(uint8 Controller, uint8 Mode)
+Std_ReturnType Can_SetControllerMode(uint8 Controller, Can_StateType Mode)
 {
     mock_can_controller = Controller;
-    mock_can_mode = Mode;
+    mock_can_mode = (uint8)Mode;
     mock_can_call_count++;
     return E_OK;
 }
-
-#define CAN_CS_STARTED  0u
-#define CAN_CS_STOPPED  1u
 
 /* ==================================================================
  * Test configurations
