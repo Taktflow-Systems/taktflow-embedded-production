@@ -255,12 +255,13 @@ def motion_streams(name):
         def asked(t, pct):
             return frame(t, "Torque_Request", Command_pct=pct)
         return {PASS: ([asked(300, 0)], 400), FAIL: ([asked(300, 10)], 400), OPEN: ([asked(100, 10)], 150)}
-    if name in ("brake_in_safe_state", "brake_with_open_relay"):
+    if name in ("brake_in_safe_state", "brake_with_open_relay", "brake_with_silent_sc"):
         relay = 1 if name == "brake_in_safe_state" else 0
+        told = [frame(90, "SC_Status", RelayEnergized=0)] if name == "brake_with_open_relay" else []
 
         def rolling(brake, speed=1.0):
-            return safe + held(100, 700, relay_closed=relay, speed_mps=speed, brake_pct=brake)
-        return {PASS: (rolling(50), 700), FAIL: (rolling(0), 700), OPEN: (rolling(0)[:5], 150),
+            return safe + told + held(100, 700, relay_closed=relay, speed_mps=speed, brake_pct=brake)
+        return {PASS: (rolling(50), 700), FAIL: (rolling(0), 700), OPEN: (rolling(0)[:5 + len(told)], 150),
                 NA: (rolling(0, 0.0), 700)}
     if name == "steering_follows_command":
         base = ask + [frame(900, "Steer_Command", SteerAngleCmd=0)]
@@ -1624,7 +1625,7 @@ def test_lost_torque_in_limp_is_judged_and_safe_stop_answers_it():
 def test_with_the_relay_open_the_brake_is_on_after_200_ms_unless_its_supply_or_servo_is_lost():
     """SD-01."""
     def rolling(brake_from, *extra):
-        items = [mode(50, SHUTDOWN), *held(100, brake_from - 10, relay_closed=0, speed_mps=1.0, brake_pct=0),
+        items = [mode(50, SHUTDOWN), frame(100, "SC_Status", RelayEnergized=0), *held(100, brake_from - 10, relay_closed=0, speed_mps=1.0, brake_pct=0),
                  *held(brake_from, 700, relay_closed=0, speed_mps=1.0, brake_pct=50), *extra]
         return rule("brake_with_open_relay", items, 700)
 
@@ -1632,6 +1633,18 @@ def test_with_the_relay_open_the_brake_is_on_after_200_ms_unless_its_supply_or_s
     assert rolling(600, stimulus(50, "plant.brake_supply", on=False)) is not FAIL
     assert rolling(600, stimulus(50, "plant.brake_supply", on=True)) is FAIL
     assert rolling(600, stimulus(50, "node.kill", node="fzc")) is FAIL
+
+
+def test_a_safety_controller_that_cannot_report_the_open_relay_leaves_400_ms():
+    """SD-31: the CVC needs 300 ms to notice; the rule for a reported relay does not judge this."""
+    def rolling(name, brake_from):
+        items = [mode(50, RUN), frame(60, "SC_Status", RelayEnergized=1),
+                 *held(100, brake_from - 10, relay_closed=0, speed_mps=1.0, brake_pct=0),
+                 *held(brake_from, 900, relay_closed=0, speed_mps=1.0, brake_pct=50)]
+        return rule(name, items, 900)
+
+    assert rolling("brake_with_silent_sc", 510) is PASS and rolling("brake_with_silent_sc", 520) is FAIL
+    assert rolling("brake_with_open_relay", 520) is not FAIL
 
 
 @pytest.mark.parametrize("name", ["obstacle_braking", "obstacle_braking_force"])

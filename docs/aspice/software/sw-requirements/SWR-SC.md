@@ -607,8 +607,11 @@ listen-only constraint of SWR-SC-001. The following firmware enforcement applies
 (c) no `canTransmit` call shall appear outside `sc_monitoring.c:SC_Monitoring_Update()` —
 enforced via static analysis (cppcheck custom rule `sc-tx-isolation`).
 
-Rationale: CAN ID 0x013 (SC_Status) is a read-only diagnostic broadcast. It carries no control
-signal and zone ECUs are not required to act on it (ASIL QM for receivers). This change enables
+Rationale: CAN ID 0x013 (SC_Status) is a status broadcast without a control signal. The CVC acts on it: an open relay,
+or 300 ms without a new alive counter, gives SHUTDOWN and full brake (SD-31). The other ECUs need not act on it.
+**Changed 2026-12-25 (SD-31)**: "zone ECUs are not required to act on it" to the text above. Review of the new text by
+the safety owner is open.
+ This change enables
 SC health visibility (GAP-1, GAP-2) while maintaining the invariant that SC never transmits
 any control frame.
 
@@ -626,8 +629,8 @@ series production.
 - **Verification method**: SIL + PIL + integration test
 - **Status**: draft
 
-The SC software shall transmit a SC_Status frame (CAN ID 0x013, DLC 4) every 500 ms
-(50 main loop iterations at 10 ms). The frame payload shall be:
+The SC software shall transmit a SC_Status frame (CAN ID 0x013, DLC 4) every 100 ms
+(10 main loop iterations at 10 ms, as the DBC says), and at once when the relay state changes. The frame payload shall be:
 
 | Byte | Bits | Signal | Value |
 |------|------|--------|-------|

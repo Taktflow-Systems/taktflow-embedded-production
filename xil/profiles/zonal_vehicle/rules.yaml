@@ -690,15 +690,27 @@ rules:
     requirement: FSR-018
     why: >-
       SD-01: the brake servo has its own supply, so with the relay open the brake is applied: the FZC acts on the
-      command of the CVC (SHUTDOWN after SC_Status, 100 ms period) or on a lost Brake_Command within 100 ms, and the
-      servo needs 50 ms to 10 percent. 200 ms.
+      command of the CVC (SHUTDOWN after SC_Status, sent at once) or on a lost Brake_Command within 100 ms, and the
+      servo needs 50 ms to 10 percent. 200 ms from the report of the SC on.
     while:
       all:
         - {signal: truth.relay_closed, eq: 0}
-        - {signal: truth.speed_mps, abs_gt: 0.1}
-    require: {signal: truth.brake_pct, ge: 10}
+        - {signal: SC_Status.RelayEnergized, eq: 0}
+        - &rolling {signal: truth.speed_mps, abs_gt: 0.1}
+    require: &braked {signal: truth.brake_pct, ge: 10}
     excused_by: [*brake_position, *no_supply]
     settle_ms: 200
+
+  - id: brake_with_silent_sc
+    kind: forbidden_while
+    requirement: FSR-018
+    why: >-
+      SD-31: a Safety Controller that fails lets the relay drop and cannot report it. The CVC takes 300 ms without a new
+      SC_Status as an open relay; with two cycles of 10 ms each for CVC and FZC and 50 ms for the servo that is 390 ms.
+    while: {all: [{signal: truth.relay_closed, eq: 0}, *rolling]}
+    require: *braked
+    excused_by: [*brake_position, *no_supply]
+    settle_ms: 400
 
   - id: steering_follows_command
     kind: reaction
