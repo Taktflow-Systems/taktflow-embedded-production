@@ -1067,6 +1067,13 @@ def test_a_derating_trip_is_excused_by_a_fault_of_the_sc_check_and_while_the_rel
     assert rule("derating_opens_relay", warm_trip(cause, end_ms=9000), 9000) is not FAIL
 
 
+def test_a_relay_that_closed_again_does_not_excuse_a_later_derating_trip():
+    opened = [truth(t, motor_temp_c=70, relay_closed=0) for t in range(600, 1500, 10)]
+    closed = [truth(t, motor_temp_c=70, relay_closed=1) for t in range(1500, 5000, 10)]
+    for cause in (stimulus(500, "node.restart", node="sc", off_ms=0), stimulus(500, "bus.drop", for_ms=100, id=0x301)):
+        assert rule("derating_opens_relay", warm_trip(cause, extra=opened + closed), 5400) is FAIL
+
+
 def test_after_the_recovery_and_a_power_cycle_a_derating_trip_is_judged_again():
     cause = stimulus(500, "bus.drop", for_ms=200, id=0x101)
     assert rule("derating_opens_relay", warm_trip(cause), 5400) is FAIL

@@ -496,8 +496,10 @@ class ForbiddenWhile(Rule):
         if from_test(item):
             return False
         covered = self.excuses.covers(item.t_us)
-        if covered and self.latch_node and sample(item, signals, self.require.watch, self.values):
-            self.explained = self.explained or self.require.eval(self.values) is False
+        if self.latch_node and (covered or self.explained) and sample(item, signals, self.require.watch, self.values):
+            held = self.require.eval(self.values)
+            if held is not None:  # a latch that let go again explains nothing later
+                self.explained = not held and (covered or self.explained)
         return covered or self.explained
 
     def _reasoned(self, item, signals) -> bool:

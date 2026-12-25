@@ -37,38 +37,38 @@ P5; the bench last. The critical path is XP-10, XP-12, XP-20, XP-32, XP-33.
 | Step | Goal | Status |
 |---|---|---|
 | XP-00 | Freeze the contracts so that all parts can be built side by side. | DONE |
-| XP-01 | Make the Safety Controller build and keep correct time in the software world. | BUILT, independent review pending (XP-70) |
-| XP-02 | Let the RZC report its own speed and stop the plant from speaking for it. | PARTLY: speed fixed; the old plant still sends Lidar_Distance and one DTC_Broadcast in the FZC's name |
-| XP-03 | Make every existing check able to fail. | BUILT, independent review pending (XP-70) |
+| XP-01 | Make the Safety Controller build and keep correct time in the software world. | DONE: reviewed (`docs/platform/reviews/firmware-xp01-xp02-xp05.md`), findings fixed; not run on a board |
+| XP-02 | Let the RZC report its own speed and stop the plant from speaking for it. | DONE: the RZC reports its speed, the FZC sends its lidar distance itself (R16) |
+| XP-03 | Make every existing check able to fail. | BUILT: strict runners; no hardware run yet |
 | XP-04 | Repair the SIL nightly. | BUILT, the workflow has not run; it is switched off on GitHub |
-| XP-05 | Make the vehicle drive with production timing. | PARTLY: `drive-and-coast` passes; items O5 to O12 of the report are open |
+| XP-05 | Make the vehicle drive with production timing. | DONE except open decisions of the safety owner: `drive-and-coast` passes; three reviews (`docs/platform/reviews/`), findings fixed; open rows in `docs/platform/reports/drive-chain.md` |
 | XP-10 | Run all seven unmodified ECU programs in simulated time. | BUILT, reviewed, findings fixed (`docs/platform/reviews/lockstep-engine.md`) |
 | XP-11 | Inject bus and node faults inside the engine. | BUILT, reviewed, findings fixed (`docs/platform/reviews/lockstep-engine.md`) |
 | XP-12 | Read and write internal values by symbol name. | BUILT, reviewed, findings fixed (`docs/platform/reviews/lockstep-engine.md`) |
 | XP-13 | Branch a world at any instant. | BUILT, reviewed, findings fixed (`docs/platform/reviews/lockstep-engine.md`) |
-| XP-14 | Offer executed code edges as features. | BUILT, independent review pending (XP-70) |
+| XP-14 | Offer executed code edges as features. | BUILT, reviewed, findings fixed (`docs/platform/reviews/third-pass-platform.md`) |
 | XP-20 | Bind the vehicle to the contracts. | BUILT, reviewed, findings answered (`docs/platform/reviews/vehicle-profile.md`) |
 | XP-21 | Give the vehicle physics that react to what is driven. | BUILT, reviewed, findings answered (`docs/platform/reviews/vehicle-profile.md`) |
 | XP-22 | Turn the safety concept into executable rules. | BUILT, reviewed, findings answered (`docs/platform/reviews/vehicle-profile.md`) |
 | XP-23 | Import the 58 existing scenarios. | BUILT, reviewed, findings answered (`docs/platform/reviews/vehicle-profile.md`) |
-| XP-30 | Keep runs, replay them and compare them. | BUILT, independent review pending (XP-70) |
-| XP-31 | Generate, select and shrink scenarios. | BUILT, independent review pending (XP-70) |
+| XP-30 | Keep runs, replay them and compare them. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`) |
+| XP-31 | Generate, select and shrink scenarios. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`) |
 | XP-32 | Run the campaign as a service and every night. | BUILT: the workflow passes on a hosted runner (push), the container runs a campaign in podman; the schedule starts on `main` |
 | XP-33 | Run the first real campaign and triage what it finds. | OPEN |
-| XP-34 | Let the explorer use branching and code edges. | BUILT: +4 to 17 % coverage per CPU hour; review pending (XP-70) |
-| XP-35 | Keep an endless campaign within its disk space. | BUILT, review pending (XP-70) |
-| XP-40 | Show campaigns, coverage, findings, live worlds and replays. | BUILT, independent review pending (XP-70) |
+| XP-34 | Let the explorer use branching and code edges. | BUILT: +4 to 17 % coverage per CPU hour; reviewed, findings fixed (`docs/platform/reviews/third-pass-platform.md`) |
+| XP-35 | Keep an endless campaign within its disk space. | BUILT, reviewed, findings fixed (`docs/platform/reviews/third-pass-platform.md`) |
+| XP-40 | Show campaigns, coverage, findings, live worlds and replays. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`) |
 | XP-41 | Feed the existing telemetry stack. | BUILT, proven end to end with the same images in podman; the compose file itself was not run |
-| XP-50 | Step a Godot world in lockstep. | BUILT: the vehicle drives in Godot under the real ECU programs with equal hashes, with and without a window; review pending (XP-70) |
+| XP-50 | Step a Godot world in lockstep. | BUILT: the vehicle drives in Godot under the real ECU programs with equal hashes, with and without a window; reviewed, findings fixed (`docs/platform/reviews/third-pass-platform.md`) |
 | XP-51 | Let the driver steer and brake through the ECUs. | PLAN WRITTEN, waits for decisions D1 to D9 of the safety owner |
 | XP-60 | Run worlds on wall-clock time. | PARTLY: with real-time priority start-and-idle passes in 6 of 9 undisturbed runs; the rest fails on late single intervals of the host |
-| XP-61 | Describe boards as data. | BUILT, independent review pending (XP-70) |
-| XP-62 | Read the same probes over XCP. | BUILT, independent review pending (XP-70) |
+| XP-61 | Describe boards as data. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`); no board attached yet |
+| XP-62 | Read the same probes over XCP. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`); boards need a build identifier first |
 | XP-63 | Measure the distance between two worlds. | OPEN |
 | XP-64 | Run the first campaign on the bench. | BLOCKED (bench not assembled) |
 | XP-65 | Decide on an emulated target. | DONE: yes for CVC, FZC and RZC in Renode, no for the SC |
-| XP-66 | Run the real STM32 images as a world. | BUILT: three images on one bus, equal hashes, CVC self test passes; start-and-idle fails on the image (stubbed drivers); review pending |
-| XP-70 | Have everything reviewed by someone who did not write it. | OPEN |
+| XP-66 | Run the real STM32 images as a world. | BUILT: three images on one bus, equal hashes, CVC self test passes; start-and-idle fails on the image (stubbed drivers); reviewed (`docs/platform/reviews/second-pass.md`) |
+| XP-70 | Have everything reviewed by someone who did not write it. | DONE: review documents in `docs/platform/reviews/`, each finding answered |
 | XP-71 | Land the branch. | OPEN |
 
 ## P0: Repair the ground
@@ -94,7 +94,7 @@ Nothing above can be trusted while these hold.
 ### XP-01
 
 - **Goal**: Make the Safety Controller build and keep correct time in the software world.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: DONE: reviewed (`docs/platform/reviews/firmware-xp01-xp02-xp05.md`), findings fixed; not run on a board
 - **Inputs**: `firmware/platform/posix/Makefile.posix`; `firmware/platform/posix/src/sc_hw_posix.c`
 - **Deliverables**:
   - `firmware/platform/posix/Makefile.posix`: POSIX source list of `sc`
@@ -109,7 +109,7 @@ Nothing above can be trusted while these hold.
 ### XP-02
 
 - **Goal**: Let the RZC report its own speed and stop the plant from speaking for it.
-- **Status**: PARTLY: speed fixed; the old plant still sends Lidar_Distance and one DTC_Broadcast in the FZC's name
+- **Status**: DONE: the RZC reports its speed, the FZC sends its lidar distance itself (R16)
 - **Inputs**: `firmware/ecu/rzc/src/Swc_RzcSensorFeeder.c`, `Swc_Encoder.c`; `gateway/plant_sim_py/simulator.py`
 - **Deliverables**:
   - the firmware file that loses the speed, with a unit test in `firmware/ecu/rzc/test/`
@@ -123,7 +123,7 @@ Nothing above can be trusted while these hold.
 ### XP-03
 
 - **Goal**: Make every existing check able to fail.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT: strict runners; no hardware run yet
 - **Inputs**: `test/sil/verdict_checker.py`; `test/hil/hil_runner.py`, `test/hil/can_helpers.py`, `test/hil/scenarios/`
 - **Deliverables**:
   - both runners: unknown verdict and step keys are errors; value checks by signal name are evaluated
@@ -151,7 +151,7 @@ Nothing above can be trusted while these hold.
 ### XP-05
 
 - **Goal**: Make the vehicle drive with production timing.
-- **Status**: PARTLY: `drive-and-coast` passes; items O5 to O12 of the report are open
+- **Status**: DONE except open decisions of the safety owner: `drive-and-coast` passes; three reviews (`docs/platform/reviews/`), findings fixed; open rows in `docs/platform/reports/drive-chain.md`
 - **Inputs**: XP-01, XP-20
 - **Deliverables**:
   - fixes in `firmware/ecu/{cvc,fzc,rzc,sc,bcm}/src` with tests
@@ -170,7 +170,7 @@ Reproducible, fast, with the production timing.
 ### XP-10
 
 - **Goal**: Run all seven unmodified ECU programs in simulated time.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT, reviewed, findings fixed (`docs/platform/reviews/lockstep-engine.md`)
 - **Inputs**: XP-00; ECU programs built by `Makefile.posix`
 - **Deliverables**:
   - `xil/engine/lockstep/shim.c`, `kernel.c`, `protocol.h`, `Makefile`
@@ -188,7 +188,7 @@ Reproducible, fast, with the production timing.
 ### XP-11
 
 - **Goal**: Inject bus and node faults inside the engine.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT, reviewed, findings fixed (`docs/platform/reviews/lockstep-engine.md`)
 - **Inputs**: XP-10
 - **Deliverables**:
   - `xil/engine/lockstep`: `bus.drop`, `bus.delay`, `bus.corrupt`, `bus.replay`, `bus.inject`, `bus.flood`, `node.kill`, `node.restart`, `node.freeze`, `node.clock`
@@ -202,7 +202,7 @@ Reproducible, fast, with the production timing.
 ### XP-12
 
 - **Goal**: Read and write internal values by symbol name.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT, reviewed, findings fixed (`docs/platform/reviews/lockstep-engine.md`)
 - **Inputs**: XP-10
 - **Deliverables**:
   - `xil/engine/lockstep`: probe subscription in the step message, `probe.poke`
@@ -216,7 +216,7 @@ Reproducible, fast, with the production timing.
 ### XP-13
 
 - **Goal**: Branch a world at any instant.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT, reviewed, findings fixed (`docs/platform/reviews/lockstep-engine.md`)
 - **Inputs**: XP-10
 - **Deliverables**:
   - `xil/engine/lockstep`: `snapshot`, `restore`, `discard`
@@ -230,7 +230,7 @@ Reproducible, fast, with the production timing.
 ### XP-14
 
 - **Goal**: Offer executed code edges as features.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT, reviewed, findings fixed (`docs/platform/reviews/third-pass-platform.md`)
 - **Inputs**: XP-10
 - **Deliverables**:
   - `xil/engine/lockstep`: edge map fed by `-fsanitize-coverage=trace-pc` builds
@@ -248,7 +248,7 @@ Codec, physics, rules.
 ### XP-20
 
 - **Goal**: Bind the vehicle to the contracts.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT, reviewed, findings answered (`docs/platform/reviews/vehicle-profile.md`)
 - **Inputs**: XP-00; `gateway/taktflow_vehicle.dbc`; `gateway/lib/dbc_encoder.py`
 - **Deliverables**:
   - `xil/profiles/zonal_vehicle/__init__.py`: `ZonalVehicle`
@@ -265,7 +265,7 @@ Codec, physics, rules.
 ### XP-21
 
 - **Goal**: Give the vehicle physics that react to what is driven.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT, reviewed, findings answered (`docs/platform/reviews/vehicle-profile.md`)
 - **Inputs**: `gateway/plant_sim_py/*_model.py`
 - **Deliverables**:
   - `xil/profiles/zonal_vehicle/plant.py`: `VehiclePlant`
@@ -281,7 +281,7 @@ Codec, physics, rules.
 ### XP-22
 
 - **Goal**: Turn the safety concept into executable rules.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT, reviewed, findings answered (`docs/platform/reviews/vehicle-profile.md`)
 - **Inputs**: `docs/safety/concept/safety-goals.md`; `firmware/ecu/cvc/src/Swc_VehicleState.c`; `gateway/taktflow_vehicle.dbc`
 - **Deliverables**:
   - `xil/oracle/rules.py`: rule engine
@@ -298,7 +298,7 @@ Codec, physics, rules.
 ### XP-23
 
 - **Goal**: Import the 58 existing scenarios.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT, reviewed, findings answered (`docs/platform/reviews/vehicle-profile.md`)
 - **Inputs**: `test/sil/scenarios`, `test/hil/scenarios`, `test/pil/scenarios`
 - **Deliverables**:
   - `xil/legacy.py`
@@ -317,7 +317,7 @@ The platform chooses the next test.
 ### XP-30
 
 - **Goal**: Keep runs, replay them and compare them.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`)
 - **Inputs**: XP-00
 - **Deliverables**:
   - `xil/record/store.py`, `recorder.py`, `compare.py`, `export.py`
@@ -333,7 +333,7 @@ The platform chooses the next test.
 ### XP-31
 
 - **Goal**: Generate, select and shrink scenarios.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`)
 - **Inputs**: XP-00
 - **Deliverables**:
   - `xil/explore/mutate.py`, `coverage.py`, `corpus.py`, `shrink.py`, `campaign.py`
@@ -379,7 +379,7 @@ The platform chooses the next test.
 ### XP-34
 
 - **Goal**: Let the explorer use branching and code edges.
-- **Status**: BUILT: +4 to 17 % coverage per CPU hour; review pending (XP-70)
+- **Status**: BUILT: +4 to 17 % coverage per CPU hour; reviewed, findings fixed (`docs/platform/reviews/third-pass-platform.md`)
 - **Inputs**: XP-13, XP-14, XP-31
 - **Deliverables**:
   - `xil/world.py`: branch of a whole world (plant, judges, features, hash)
@@ -393,7 +393,7 @@ The platform chooses the next test.
 ### XP-35
 
 - **Goal**: Keep an endless campaign within its disk space.
-- **Status**: BUILT, review pending (XP-70)
+- **Status**: BUILT, reviewed, findings fixed (`docs/platform/reviews/third-pass-platform.md`)
 - **Inputs**: XP-30, XP-31
 - **Deliverables**:
   - `xil/record/store.py`, `xil/explore/campaign.py`: size limit that keeps one full trace per finding
@@ -410,7 +410,7 @@ See it happen.
 ### XP-40
 
 - **Goal**: Show campaigns, coverage, findings, live worlds and replays.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`)
 - **Inputs**: XP-30; XP-31
 - **Deliverables**:
   - `xil/monitor/server.py`, `xil/monitor/live.py`, `xil/monitor/static/`
@@ -443,7 +443,7 @@ Godot as a plant.
 ### XP-50
 
 - **Goal**: Step a Godot world in lockstep.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT: the vehicle drives in Godot under the real ECU programs with equal hashes, with and without a window; reviewed, findings fixed (`docs/platform/reviews/third-pass-platform.md`)
 - **Inputs**: XP-00; the vehicle simulation repository
 - **Deliverables**:
   - `xil/plant/godot.py`: `GodotPlant`
@@ -461,7 +461,7 @@ Godot as a plant.
 ### XP-51
 
 - **Goal**: Let the driver steer and brake through the ECUs.
-- **Status**: PLAN WRITTEN (`docs/plans/plan-driver-steer-brake.md`), waits for decisions D1 to D9 of the safety owner
+- **Status**: PLAN WRITTEN, waits for decisions D1 to D9 of the safety owner
 - **Inputs**: `docs/safety/concept/hara.md`; `firmware/ecu/cvc/src/Swc_CvcCom.c`
 - **Deliverables**:
   - requirement, architecture and firmware change for driver steering and service brake input, as its own plan `docs/plans/plan-driver-steer-brake.md`
@@ -494,7 +494,7 @@ The same scenarios on boards.
 ### XP-61
 
 - **Goal**: Describe boards as data.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`); no board attached yet
 - **Inputs**: `scripts/hil/`; `tools/bench/hardware-map.example.toml`
 - **Deliverables**:
   - `xil/targets/__init__.py`, `xil/targets/boards.yaml`
@@ -509,7 +509,7 @@ The same scenarios on boards.
 ### XP-62
 
 - **Goal**: Read the same probes over XCP.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`); boards need a build identifier first
 - **Inputs**: `firmware/bsw/services/Xcp`; `tools/xcp`
 - **Deliverables**:
   - `xil/engine/realtime/xcp.py`
@@ -549,7 +549,7 @@ The same scenarios on boards.
 ### XP-65
 
 - **Goal**: Decide on an emulated target.
-- **Status**: DONE (`docs/platform/decision-emulated-target.md`)
+- **Status**: DONE: yes for CVC, FZC and RZC in Renode, no for the SC
 - **Inputs**: `firmware/platform/stm32f4/Makefile.stm32f4`
 - **Deliverables**:
   - `docs/platform/decision-emulated-target.md`
@@ -562,7 +562,7 @@ The same scenarios on boards.
 ### XP-66
 
 - **Goal**: Run the real STM32 images of CVC, FZC and RZC as a world with emulated time.
-- **Status**: BUILT, independent review pending (XP-70)
+- **Status**: BUILT: three images on one bus, equal hashes, CVC self test passes; start-and-idle fails on the image (stubbed drivers); reviewed (`docs/platform/reviews/second-pass.md`)
 - **Inputs**: `docs/platform/decision-emulated-target.md`; Renode 1.17.1 named by the environment variable `XIL_RENODE`; the STM32CubeG4 package (HAL sources are not in the repository)
 - **Deliverables**:
   - `xil/engine/renode/__init__.py`: `RenodeEngine` (virtual time, CAN frames in and out, no branching)
@@ -585,7 +585,7 @@ Nothing lands on `main` before this.
 ### XP-70
 
 - **Goal**: Have everything reviewed by someone who did not write it.
-- **Status**: OPEN
+- **Status**: DONE: review documents in `docs/platform/reviews/`, each finding answered
 - **Inputs**: all built steps
 - **Deliverables**:
   - `docs/platform/reviews/<step>.md`
