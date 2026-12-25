@@ -88,6 +88,7 @@ void SC_Relay_TryEnergize(void)
     }
     SC_Relay_Energize();
     SC_Plausibility_EndStartupGrace();
+    SC_Heartbeat_EndStartupGrace();
 }
 
 void SC_Relay_LatchAfterReset(void)

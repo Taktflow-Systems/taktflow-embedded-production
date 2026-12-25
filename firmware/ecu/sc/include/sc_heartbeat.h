@@ -38,6 +38,13 @@ void SC_Heartbeat_NotifyRx(uint8 ecuIndex);
 void SC_Heartbeat_Monitor(void);
 
 /**
+ * @brief  Judge heartbeats from now on, without waiting for the rest of the start-up grace
+ * @return None
+ * @note   Called once when the relay closes: each ECU has sent by then, so a silent one is lost, not late.
+ */
+void SC_Heartbeat_EndStartupGrace(void);
+
+/**
  * @brief  Check if a specific ECU has timed out
  *
  * @param  ecuIndex  SC_ECU_CVC, SC_ECU_FZC, or SC_ECU_RZC

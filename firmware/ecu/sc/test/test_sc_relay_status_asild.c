@@ -8,6 +8,7 @@ boolean SC_Heartbeat_IsAllAlive(void) { return FALSE; }
 boolean SC_CAN_GetMessage(uint8 mbIndex, uint8* data, uint8* dlc)
 { (void)mbIndex; (void)data; (void)dlc; return FALSE; }
 void SC_Plausibility_EndStartupGrace(void) {}
+void SC_Heartbeat_EndStartupGrace(void) {}
 
 static uint8 mock_relay_pin;
 

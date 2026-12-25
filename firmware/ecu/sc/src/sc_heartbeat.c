@@ -179,6 +179,16 @@ void SC_Heartbeat_Monitor(void)
     }
 }
 
+void SC_Heartbeat_EndStartupGrace(void)
+{
+    uint8 i;
+
+    hb_startup_grace = 0u;
+    for (i = 0u; i < SC_ECU_COUNT; i++) {
+        hb_counter[i] = hb_age[i];
+    }
+}
+
 boolean SC_Heartbeat_IsTimedOut(uint8 ecuIndex)
 {
     if (ecuIndex >= SC_ECU_COUNT) {

@@ -119,6 +119,27 @@ void test_relay_stays_open_while_current_flows(void)
     TEST_ASSERT_FALSE(SC_Relay_IsKilled());
 }
 
+/** @verifies SWR-SC-004 -- a closed relay needs all heartbeats, also inside the start-up grace (SG-008) */
+void test_a_heartbeat_lost_after_the_close_opens_the_relay_during_the_grace(void)
+{
+    cycle(0x07u);
+    TEST_ASSERT_EQUAL_UINT8(1u, mock_relay_pin);
+    cycles((uint16)(SC_HB_TIMEOUT_TICKS + SC_HB_CONFIRM_TICKS + 1u), 0x03u);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_relay_pin);
+    TEST_ASSERT_TRUE(SC_Relay_IsKilled());
+}
+
+/* The age of a heartbeat at the close counts: the time to the timeout does not start again */
+void test_the_age_of_a_heartbeat_at_the_close_counts(void)
+{
+    cycle(0x04u);
+    cycles((uint16)(SC_HB_TIMEOUT_TICKS - 4u), 0x00u);
+    cycle(0x03u);
+    TEST_ASSERT_EQUAL_UINT8(1u, mock_relay_pin);
+    cycles((uint16)(SC_HB_CONFIRM_TICKS + 4u), 0x03u);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_relay_pin);
+}
+
 void test_relay_stays_open_while_a_heartbeat_is_timed_out(void)
 {
     /* RZC silent through the grace until timed out, then one heartbeat: young, but not recovered */
@@ -170,6 +191,8 @@ int main(void)
     RUN_TEST(test_stale_heartbeat_does_not_count);
     RUN_TEST(test_relay_stays_open_without_motor_current_report);
     RUN_TEST(test_relay_stays_open_while_current_flows);
+    RUN_TEST(test_a_heartbeat_lost_after_the_close_opens_the_relay_during_the_grace);
+    RUN_TEST(test_the_age_of_a_heartbeat_at_the_close_counts);
     RUN_TEST(test_relay_stays_open_while_a_heartbeat_is_timed_out);
     RUN_TEST(test_relay_stays_open_with_a_heartbeat_content_fault);
     RUN_TEST(test_creep_guard_acts_as_soon_as_the_relay_is_closed);
