@@ -91,6 +91,7 @@ static void CanMon_ApplySafeState(void)
 
     /* Continuous buzzer */
     (void)Rte_Write(FZC_SIG_BUZZER_PATTERN, (uint32)FZC_BUZZER_CONTINUOUS);
+    (void)Rte_Write(FZC_SIG_CAN_LOSS, 1u);
 
     /* Report CAN bus-off DTC */
     Dem_ReportErrorStatus(FZC_DTC_CAN_BUS_OFF, DEM_EVENT_STATUS_FAILED);
@@ -124,6 +125,7 @@ void Swc_FzcCanMonitor_Check(void)
             CanMon_Status = FZC_CAN_OK;
             CanMon_SilenceCount = 0u;
             CanMon_ErrWarnCount = 0u;
+            (void)Rte_Write(FZC_SIG_CAN_LOSS, 0u);
         } else {
             CanMon_ApplySafeState();
             return;

@@ -88,6 +88,7 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
         (void)Com_SendSignal(CVC_COM_SIG_CVC_HEARTBEAT_ECU_ID, &ecu_id);
         (void)Rte_Write(CVC_SIG_CVC_HEARTBEAT_ECU_ID, (uint32)ecu_id);
         (void)Com_SendSignal(CVC_COM_SIG_CVC_HEARTBEAT_OPERATING_MODE, &mode);
+        (void)Rte_Write(CVC_SIG_CVC_HEARTBEAT_OPERATING_MODE, (uint32)mode);
     }
 
     /* Com reloads every TX signal from its RTE slot: a value passed only to Com_SendSignal is lost. */
@@ -295,7 +296,7 @@ void Swc_CvcCom_BridgeRxToRte(void)
     (void)Com_ReceiveSignal(CVC_COM_SIG_SC_STATUS_RELAY_ENERGIZED, &sc_relay_byte3);
     /* Com extracts the 1-bit RelayState signal as 0 or 1.
      * 1=energized (OK), 0=de-energized (killed).
-     * On PDU timeout Com zeros shadow → 0 → kill. */
+     * SC_Status has no RX deadline (review F12): a silent SC keeps the last value. */
     {
         (void)Rte_Write(CVC_SIG_SC_RELAY_KILL, (uint32)sc_relay_byte3);
     }

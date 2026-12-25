@@ -72,6 +72,7 @@ typedef uint8           Std_ReturnType;
 /* RTE slots Com transmits from (generated values from Cvc_Cfg.h) */
 #define CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD    31u
 #define CVC_SIG_CVC_HEARTBEAT_ECU_ID             54u
+#define CVC_SIG_CVC_HEARTBEAT_OPERATING_MODE  40u
 #define CVC_SIG_ESTOP_BROADCAST_SOURCE           72u
 #define CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD   150u
 #define CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT      189u
@@ -561,6 +562,15 @@ void test_Bridge_before_init_no_writes(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies SWR-CVC-017 -- Com reloads TX signals from the RTE, so the mode must be written there */
+void test_Heartbeat_mode_goes_through_the_rte(void)
+{
+    mock_rte_signals[CVC_SIG_CVC_HEARTBEAT_OPERATING_MODE] = 0xFFu;
+    Swc_CvcCom_TransmitSchedule(0u);
+    TEST_ASSERT_EQUAL_UINT32((uint32)Swc_VehicleState_GetState(),
+                             mock_rte_signals[CVC_SIG_CVC_HEARTBEAT_OPERATING_MODE]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -597,5 +607,6 @@ int main(void)
     RUN_TEST(test_Bridge_before_init_no_writes);
     RUN_TEST(test_TX_speed_limit_follows_the_vehicle_state);
 
+    RUN_TEST(test_Heartbeat_mode_goes_through_the_rte);
     return UNITY_END();
 }

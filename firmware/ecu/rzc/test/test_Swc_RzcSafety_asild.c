@@ -75,6 +75,7 @@ Com_SignalQualityType Com_GetRxPduQuality(uint8 RxPduId)
 #define RZC_SIG_OVERCURRENT        23u
 #define RZC_SIG_TEMP_FAULT         27u
 #define RZC_SIG_ENCODER_DIR        31u
+#define RZC_SIG_ENCODER_DIR_FAULT  30u
 #define RZC_SIG_ENCODER_STALL      32u
 #define RZC_SIG_VEHICLE_STATE      33u
 #define RZC_SIG_ESTOP_ACTIVE       34u
@@ -255,6 +256,12 @@ Std_ReturnType Can_GetControllerErrorState(uint8 ControllerId,
  * Include source under test (unity include-source pattern)
  * ================================================================== */
 
+/* WdgM gate: each permitted cycle counts as one feed of the watchdog */
+void WdgM_SetTriggerCondition(boolean allowed)
+{
+    if (allowed != FALSE) { mock_dio_wdi_toggle_count++; }
+}
+
 #include "../src/Swc_RzcSafety.c"
 
 /* ==================================================================
@@ -277,6 +284,7 @@ void setUp(void)
     mock_rte_signals[RZC_SIG_OVERCURRENT]      = 0u;
     mock_rte_signals[RZC_SIG_TEMP_FAULT]       = 0u;
     mock_rte_signals[RZC_SIG_ENCODER_DIR]      = 0u;
+    mock_rte_signals[RZC_SIG_ENCODER_DIR_FAULT] = 0u;
     mock_rte_signals[RZC_SIG_ENCODER_STALL]    = 0u;
     mock_rte_signals[RZC_SIG_BATTERY_STATUS]   = 0u;
     mock_rte_signals[RZC_SIG_ESTOP_ACTIVE]     = 0u;
@@ -526,7 +534,7 @@ void test_All_faults_simultaneously(void)
 {
     mock_rte_signals[RZC_SIG_OVERCURRENT]      = 1u;
     mock_rte_signals[RZC_SIG_TEMP_FAULT]       = 1u;
-    mock_rte_signals[RZC_SIG_ENCODER_DIR]      = 1u;
+    mock_rte_signals[RZC_SIG_ENCODER_DIR_FAULT]      = 1u;
     mock_rte_signals[RZC_SIG_ENCODER_STALL]    = 1u;
     mock_rte_signals[RZC_SIG_ESTOP_ACTIVE]     = 1u;
     mock_rte_signals[RZC_SIG_SELF_TEST_RESULT] = (uint32)RZC_SELF_TEST_FAIL;
@@ -685,6 +693,15 @@ void test_CAN_loss_200ms_after_the_first_frame(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies SWR-RZC-024 -- driving in reverse is a direction, not a direction fault */
+void test_Reverse_is_not_a_fault(void)
+{
+    mock_rte_signals[RZC_SIG_ENCODER_DIR] = 1u;
+    run_cycles(10u);
+
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK] & RZC_FAULT_DIRECTION);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -726,5 +743,6 @@ int main(void)
     RUN_TEST(test_CAN_loss_when_never_heard);
     RUN_TEST(test_CAN_loss_200ms_after_the_first_frame);
 
+    RUN_TEST(test_Reverse_is_not_a_fault);
     return UNITY_END();
 }

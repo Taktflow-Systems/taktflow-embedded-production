@@ -24,6 +24,7 @@
  * @copyright Taktflow Systems 2026
  */
 
+#include "Main_Tick.h"
 #include "Std_Types.h"
 #include "Sil_Time.h"
 #include "Icu_Cfg.h"
@@ -249,9 +250,17 @@ int main(void)
     /* ---- Step 6: Main loop — 50ms tick (20 Hz) ---- */
     uint8 hb_tick = 0u;
 
+    uint32 next_us = Sil_Time_GetTickUs();
     while (running != 0) {
         /* Sleep 50ms (50000 microseconds) */
-        Sil_Time_Sleep(50000u); /* 50ms virtual tick */
+        /* Sleep to the next absolute tick so late wake-ups do not add up */
+        next_us += 50000u;
+        if ((sint32)(Sil_Time_GetTickUs() - next_us) > (sint32)(MAIN_TICK_MAX_BACKLOG * 50000u)) {
+            next_us = Sil_Time_GetTickUs();
+        }
+        if ((sint32)(next_us - Sil_Time_GetTickUs()) > 0) {
+            Sil_Time_Sleep(next_us - Sil_Time_GetTickUs());
+        }
 
         /* BSW CAN processing: receive frames from bus */
         Can_MainFunction_Read();

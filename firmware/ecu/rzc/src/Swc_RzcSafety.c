@@ -45,6 +45,7 @@
 
 #include "Can.h"
 #include "Com.h"
+#include "WdgM.h"
 
 /* ==================================================================
  * Constants
@@ -84,7 +85,6 @@
  * ================================================================== */
 
 static uint8   Safety_Initialized;
-static uint8   Safety_WdiToggle;          /* Alternates 0/1 for WDI pin */
 static uint8   Safety_Status;
 static uint8   Safety_CanLossLatched;     /* Once set, stays set until power cycle */
 static uint8   Safety_CanSilenceCounter;  /* Incremented each cycle, reset by NotifyCanRx */
@@ -120,7 +120,6 @@ static boolean Safety_IsBusAlive(void)
 
 void Swc_RzcSafety_Init(void)
 {
-    Safety_WdiToggle         = 0u;
     Safety_WdgFailLatched    = FALSE;
     Safety_Status            = SAFETY_STATUS_OK;
     Safety_CanLossLatched    = FALSE;
@@ -168,7 +167,7 @@ void Swc_RzcSafety_MainFunction(void)
 
     (void)Rte_Read(RZC_SIG_OVERCURRENT, &overcurrent);
     (void)Rte_Read(RZC_SIG_TEMP_FAULT, &overtemp);
-    (void)Rte_Read(RZC_SIG_ENCODER_DIR, &direction_fault);
+    (void)Rte_Read(RZC_SIG_ENCODER_DIR_FAULT, &direction_fault);
     (void)Rte_Read(RZC_SIG_ENCODER_STALL, &stall_fault);
     (void)Rte_Read(RZC_SIG_BATTERY_STATUS, &battery_fault);
     (void)Rte_Read(RZC_SIG_SELF_TEST_RESULT, &self_test_result);
@@ -284,9 +283,10 @@ void Swc_RzcSafety_MainFunction(void)
      * ---------------------------------------------------------- */
     wdg_feed_ok = TRUE;
 
-    /* Condition 1: No critical fault */
+    /* Condition 1: No critical fault. CAN silence is not a feed condition (SWR-RZC-023):
+     * a reset would clear the power-cycle latch of SWR-RZC-024 */
     if ((fault_mask & (RZC_FAULT_OVERCURRENT | RZC_FAULT_OVERTEMP |
-                       RZC_FAULT_DIRECTION | RZC_FAULT_CAN)) != 0u) {
+                       RZC_FAULT_DIRECTION)) != 0u) {
         wdg_feed_ok = FALSE;
     }
 
@@ -305,10 +305,10 @@ void Swc_RzcSafety_MainFunction(void)
         wdg_feed_ok = FALSE;
     }
 
+    /* WdgM owns the WDI pin (SWR-BSW-021); this is its safety input */
+    WdgM_SetTriggerCondition((boolean)wdg_feed_ok);
+
     if (wdg_feed_ok == TRUE) {
-        /* Toggle WDI pin */
-        Safety_WdiToggle = (uint8)(Safety_WdiToggle ^ 1u);
-        Dio_WriteChannel(RZC_SAFETY_WDI_CHANNEL, Safety_WdiToggle);
         Safety_WdgFailLatched = FALSE;
     } else {
         /* Do not feed watchdog -- will trigger HW reset.

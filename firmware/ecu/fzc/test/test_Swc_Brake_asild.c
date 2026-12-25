@@ -48,6 +48,7 @@ typedef uint8           Std_ReturnType;
 #define FZC_SIG_BRAKE_FAULT        21u
 #define FZC_SIG_VEHICLE_STATE      26u
 #define FZC_SIG_ESTOP_ACTIVE       27u
+#define FZC_SIG_CAN_LOSS           60u
 #define FZC_SIG_MOTOR_CUTOFF       29u
 #define FZC_SIG_BRAKE_PWM_DISABLE  32u
 #define FZC_SIG_BRAKE_COMMAND_E_2_E_ALIVE_COUNTER  33u
@@ -1315,6 +1316,14 @@ void test_Oscillation_DTC_reported(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies SWR-FZC-024 -- after CAN loss, returning commands do not release the brake */
+void test_Canloss_holds_full_brake_against_fresh_commands(void)
+{
+    mock_rte_signals[FZC_SIG_CAN_LOSS] = 1u;
+    run_cycles(0u, 50u);
+    TEST_ASSERT_EQUAL_UINT16(100u, mock_pwm_last_duty);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1390,5 +1399,6 @@ int main(void)
     RUN_TEST(test_Brake_fault_sent_on_CAN);
     RUN_TEST(test_Oscillation_DTC_reported);
 
+    RUN_TEST(test_Canloss_holds_full_brake_against_fresh_commands);
     return UNITY_END();
 }

@@ -23,6 +23,7 @@
  * @standard AUTOSAR, ISO 26262 Part 6
  * @copyright Taktflow Systems 2026
  */
+#include "Main_Tick.h"
 #include "Std_Types.h"
 #include "Fzc_Cfg.h"
 
@@ -617,16 +618,16 @@ int main(void)
 
         /* 1ms task: RTE scheduler (dispatches runnables internally)
          * Main_Hw_GetTick() returns microseconds; 1ms = 1000us */
-        if ((tick_us - last_1ms_us) >= 1000u)
+        while ((tick_us - last_1ms_us) >= 1000u)
         {
-            last_1ms_us = tick_us;
+            last_1ms_us = Main_TickAdvance(last_1ms_us, tick_us, 1000u);
             Rte_MainFunction();
         }
 
         /* 10ms tasks: CanTp, Dcm, BswM, UART timeout monitoring */
         if ((tick_us - last_10ms_us) >= 10000u)
         {
-            last_10ms_us = tick_us;
+            last_10ms_us = Main_TickAdvance(last_10ms_us, tick_us, 10000u);
             CanTp_MainFunction();
             Dcm_MainFunction();
             BswM_MainFunction();
@@ -637,7 +638,7 @@ int main(void)
         /* 100ms tasks: WdgM, Dem (DTC broadcast) */
         if ((tick_us - last_100ms_us) >= 100000u)
         {
-            last_100ms_us = tick_us;
+            last_100ms_us = Main_TickAdvance(last_100ms_us, tick_us, 100000u);
             WdgM_MainFunction();
             Dem_MainFunction();
         }
@@ -645,7 +646,7 @@ int main(void)
         /* 5s debug task: platform-specific status print (UART on STM32, no-op on POSIX) */
         if ((tick_us - last_5s_us) >= 5000000u)
         {
-            last_5s_us = tick_us;
+            last_5s_us = Main_TickAdvance(last_5s_us, tick_us, 5000000u);
             Main_Hw_DebugPrintStatus(tick_us);
         }
     }

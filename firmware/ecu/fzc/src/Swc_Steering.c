@@ -299,6 +299,7 @@ void Swc_Steering_MainFunction(void)
     uint8           new_fault;
     uint16          plaus_diff;
     uint8           new_cmd_received;
+    uint32          can_loss;
 
     if (Steering_Initialized != TRUE) {
         return;
@@ -341,6 +342,11 @@ void Swc_Steering_MainFunction(void)
         }
     } else {
         Steering_RecoveryCount = 0u;
+        /* TSR-024: three failed E2E checks ask for the safe default now */
+        if ((Steering_FirstCmdReceived == TRUE) &&
+            (Com_GetRxPduQuality(FZC_COM_RX_STEER_COMMAND) == COM_SIGNAL_QUALITY_E2E_FAIL)) {
+            Steering_CmdTimeoutCounter = STEER_TIMEOUT_CYCLES;
+        }
         if ((Steering_FirstCmdReceived == TRUE) && (Steering_CmdTimeoutCounter < 0xFFFFu)) {
             Steering_CmdTimeoutCounter++;
         }
@@ -355,6 +361,13 @@ void Swc_Steering_MainFunction(void)
         cmd_angle = (sint16)((uint16)rte_cmd_raw);
     } else {
         cmd_angle = Steering_CommandAngle;
+    }
+
+    /* SWR-FZC-024: CAN loss commands centre until power cycle */
+    can_loss = 0u;
+    (void)Rte_Read(FZC_SIG_CAN_LOSS, &can_loss);
+    if (can_loss != 0u) {
+        cmd_angle = 0;
     }
 
     Steering_PrevCommandAngle = cmd_angle;

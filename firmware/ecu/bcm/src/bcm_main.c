@@ -16,6 +16,7 @@
  * @standard AUTOSAR, ISO 26262 Part 6 (QM)
  * @copyright Taktflow Systems 2026
  */
+#include "Main_Tick.h"
 #include "Std_Types.h"
 #include "Sil_Time.h"
 #include "Bcm_Cfg.h"
@@ -233,9 +234,17 @@ int main(void)
     bcm_hb_alive_counter = 0u;
     {
     uint8 hb_tick = 0u;
+    uint32 next_us = Sil_Time_GetTickUs();
     while (shutdown_requested == 0u) {
         /* Sleep 10ms (10000 microseconds) */
-        Sil_Time_Sleep((uint32)BCM_RTE_PERIOD_MS * 1000u); /* tick from codegen */
+        /* Sleep to the next absolute tick so late wake-ups do not add up */
+        next_us += (uint32)BCM_RTE_PERIOD_MS * 1000u;
+        if ((sint32)(Sil_Time_GetTickUs() - next_us) > (sint32)(MAIN_TICK_MAX_BACKLOG * (uint32)BCM_RTE_PERIOD_MS * 1000u)) {
+            next_us = Sil_Time_GetTickUs();
+        }
+        if ((sint32)(next_us - Sil_Time_GetTickUs()) > 0) {
+            Sil_Time_Sleep(next_us - Sil_Time_GetTickUs());
+        }
 
         /* BSW CAN processing: receive frames from bus */
         Can_MainFunction_Read();

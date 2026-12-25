@@ -26,6 +26,7 @@ typedef unsigned short  uint16;
 typedef unsigned int   uint32;
 typedef signed short    sint16;
 typedef uint8           Std_ReturnType;
+typedef uint8           boolean;
 
 #define E_OK        0u
 #define E_NOT_OK    1u
@@ -723,5 +724,17 @@ int main(void)
 #define IOHWAB_H
 #define COM_H
 #define DEM_H
+#define WDGM_H
+
+/* WdgM gate: a permitted cycle is recorded like the WDI toggle WdgM makes for it */
+void WdgM_SetTriggerCondition(boolean allowed)
+{
+    if (allowed != FALSE) {
+        mock_dio_write_count++;
+        mock_dio_toggle_count++;
+        mock_dio_last_channel = FZC_DIO_WATCHDOG_CH;
+        mock_dio_last_level   = (uint8)(mock_dio_last_level ^ 1u);
+    }
+}
 
 #include "../src/Swc_FzcSafety.c"

@@ -44,6 +44,7 @@ typedef uint8           Std_ReturnType;
  * ================================================================== */
 
 #define FZC_SIG_STEER_CMD          16u
+#define FZC_SIG_CAN_LOSS           60u
 #define FZC_SIG_BRAKE_CMD          19u
 #define FZC_SIG_BUZZER_PATTERN     28u
 #define FZC_SIG_COUNT              36u

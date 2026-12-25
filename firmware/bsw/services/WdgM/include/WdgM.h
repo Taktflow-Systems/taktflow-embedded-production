@@ -56,6 +56,9 @@ typedef struct {
 void WdgM_Init(const WdgM_ConfigType* ConfigPtr);
 Std_ReturnType WdgM_CheckpointReached(WdgM_SupervisedEntityIdType SEId);
 void WdgM_MainFunction(void);
+
+/** Safety gate of the external watchdog trigger; WdgM is the only writer of the WDI pin */
+void WdgM_SetTriggerCondition(boolean Allowed);
 Std_ReturnType WdgM_GetLocalStatus(WdgM_SupervisedEntityIdType SEId,
                                     WdgM_LocalStatusType* StatusPtr);
 WdgM_GlobalStatusType WdgM_GetGlobalStatus(void);

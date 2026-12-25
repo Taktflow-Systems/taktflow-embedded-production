@@ -13,6 +13,7 @@
  * @standard AUTOSAR, ISO 26262 Part 6
  * @copyright Taktflow Systems 2026
  */
+#include "Main_Tick.h"
 #include "Std_Types.h"
 #include "Cvc_Cfg.h"
 #ifdef SIL_DIAG
@@ -606,7 +607,7 @@ int main(void)
          * If these ran after RTE, PERIODIC TX would send stale/zero values. */
         if ((tick_us - last_10ms_us) >= 10000u)
         {
-            last_10ms_us = tick_us;
+            last_10ms_us = Main_TickAdvance(last_10ms_us, tick_us, 10000u);
             Spi_Hw_PollUdp();  /* Drain UDP pedal/E-Stop override socket */
             Swc_CvcCom_BridgeRxToRte();
             Swc_CvcCom_TransmitSchedule(tick_us / 1000u);
@@ -619,16 +620,16 @@ int main(void)
 
         /* 1ms task: RTE scheduler (dispatches runnables internally)
          * Main_Hw_GetTick() returns microseconds; 1ms = 1000us */
-        if ((tick_us - last_1ms_us) >= 1000u)
+        while ((tick_us - last_1ms_us) >= 1000u)
         {
-            last_1ms_us = tick_us;
+            last_1ms_us = Main_TickAdvance(last_1ms_us, tick_us, 1000u);
             Rte_MainFunction();
         }
 
         /* 100ms tasks: WdgM, Dem (DTC broadcast) */
         if ((tick_us - last_100ms_us) >= 100000u)
         {
-            last_100ms_us = tick_us;
+            last_100ms_us = Main_TickAdvance(last_100ms_us, tick_us, 100000u);
             WdgM_MainFunction();
             Dem_MainFunction();
             FiM_MainFunction();
@@ -637,7 +638,7 @@ int main(void)
         /* 5s debug task */
         if ((tick_us - last_5s_us) >= 5000000u)
         {
-            last_5s_us = tick_us;
+            last_5s_us = Main_TickAdvance(last_5s_us, tick_us, 5000000u);
             Main_Hw_DebugPrintStatus(tick_us);
 #ifdef SIL_DIAG
             (void)fprintf(stderr, "[MAIN] t=%us com_tx_calls=%u hb_sends=%u vs_sends=%u\n",

@@ -161,6 +161,7 @@ void Swc_Brake_MainFunction(void)
 {
     uint32 brake_cmd_raw;
     uint32 estop_active;
+    uint32 can_loss;
     uint8  brake_cmd;
     uint8  new_fault;
     uint8  deviation;
@@ -181,6 +182,7 @@ void Swc_Brake_MainFunction(void)
     new_fault     = FZC_BRAKE_NO_FAULT;
     brake_cmd_raw = 0u;
     estop_active  = 0u;
+    can_loss      = 0u;
 
     /* ----------------------------------------------------------
      * Step 1: Read brake command. SWR-FZC-011: freshness is Com's reception
@@ -212,6 +214,11 @@ void Swc_Brake_MainFunction(void)
             }
         }
     } else {
+        /* TSR-024: three failed E2E checks ask for full brake now */
+        if ((Brake_FirstCmdReceived == TRUE) &&
+            (Com_GetRxPduQuality(FZC_COM_RX_BRAKE_COMMAND) == COM_SIGNAL_QUALITY_E2E_FAIL)) {
+            Brake_CmdTimeoutCounter = BRAKE_TIMEOUT_CYCLES;
+        }
         /* Com clears the slot on loss: hold the last command; a higher internal request applies */
         if (brake_cmd_raw < Brake_PrevBrakeCmd) {
             brake_cmd_raw = Brake_PrevBrakeCmd;
@@ -238,6 +245,13 @@ void Swc_Brake_MainFunction(void)
      * Step 2: Read E-stop flag from RTE
      * ---------------------------------------------------------- */
     (void)Rte_Read(FZC_SIG_ESTOP_ACTIVE, &estop_active);
+
+    /* SWR-FZC-024: after a CAN loss returning commands are ignored until power cycle */
+    (void)Rte_Read(FZC_SIG_CAN_LOSS, &can_loss);
+    if (can_loss != 0u) {
+        brake_cmd             = BRAKE_CMD_MAX;
+        Brake_AutoBrakeActive = TRUE;
+    }
 
     if (estop_active != 0u) {
         /* E-stop: immediate 100% brake, latched */

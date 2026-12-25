@@ -127,6 +127,10 @@ ecus:
         period_ms: 10
         priority: 6
         wdgm_se_id: 0
+      Swc_CanMonitor_MainFunction:
+        period_ms: 10
+        priority: 5
+        wdgm_se_id: 0xFF
       Swc_VehicleState_MainFunction:
         period_ms: 10
         priority: 5
@@ -217,6 +221,7 @@ ecus:
       - SAFETY_STATUS
       - HEARTBEAT_ALIVE
       - FAULT_MASK
+      - CAN_LOSS
 
     rte_aliases:
       FZC_SIG_STEER_CMD:          Steer_Command_SteerAngleCmd
@@ -374,6 +379,11 @@ ecus:
       - ENCODER_DIR
       - ENCODER_STALL
       - TEMP_FAULT
+      - ENCODER_DIR_FAULT
+      # Own slots: these must not share with a received or sent signal
+      - SELF_TEST_RESULT
+      - FAULT_MASK
+      - SAFETY_STATUS
 
     # RTE signal aliases — maps application-level names to DBC signal names.
     # Codegen emits: #define RZC_SIG_BATTERY_MV  RZC_SIG_BATTERY_STATUS_BATTERY_VOLTAGE_M_V
@@ -393,10 +403,7 @@ ecus:
       RZC_SIG_BATTERY_STATUS:   Battery_Status_Level
       RZC_SIG_VEHICLE_STATE:    Vehicle_State_Mode
       RZC_SIG_ESTOP_ACTIVE:     EStop_Broadcast_Active
-      RZC_SIG_FAULT_MASK:       Vehicle_State_FaultMask
-      RZC_SIG_SELF_TEST_RESULT: RZC_Heartbeat_FaultStatus
       RZC_SIG_HEARTBEAT_ALIVE:  RZC_Heartbeat_E2E_AliveCounter
-      RZC_SIG_SAFETY_STATUS:    SC_Status_RelayEnergized
       RZC_SIG_CMD_TIMEOUT:      Torque_Request_PedalFault
       RZC_SIG_BATTERY_SOC:      Battery_Status_Level
 

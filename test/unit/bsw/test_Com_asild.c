@@ -110,6 +110,8 @@ void setUp(void)
     test_config.txPduCount   = 2u;
     test_config.rxPduConfig  = test_rx_pdus;
     test_config.rxPduCount   = 1u;
+    test_config.rxSignalConfig = NULL_PTR;
+    test_config.rxSignalCount  = 0u;
 
     Com_Init(&test_config);
 }
@@ -592,6 +594,107 @@ void test_Com_MainFunction_Tx_E2E_protect_applied(void)
  * Test runner
  * ================================================================== */
 
+/* ==================================================================
+ * TSR-024: a frame whose E2E status is not OK is not used
+ * ================================================================== */
+
+static uint16 sig_wide_buf;
+static uint8  sig_tx_only_buf;
+
+static const Com_SignalConfigType e2e_rx_signals[] = {
+    {  0u,   16u,     8u,  COM_UINT8,  0u,   &sig_torque_buf,  COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
+    {  1u,   24u,    16u,  COM_UINT16, 0u,   &sig_wide_buf,    COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
+};
+static const Com_RxPduConfigType e2e_rx_lenient[] = {
+    { 0u, 8u, 100u, TRUE, 5u, 2u, COM_DEM_EVENT_NONE, 3u, 10u },
+};
+static E2E_StateType tx_e2e;
+
+static void setup_e2e_wide(void)
+{
+    test_config.rxSignalConfig = e2e_rx_signals;
+    test_config.rxSignalCount  = 2u;
+    test_config.rxPduConfig    = e2e_rx_lenient;
+    Com_Init(&test_config);
+    tx_e2e.Counter = 0u;
+}
+
+static void rx_frame(uint8 value, uint16 wide, boolean good)
+{
+    E2E_ConfigType cfg = { 5u, 2u, 8u };
+    uint8 d[8] = {0u};
+    PduInfoType pdu = { d, 8u };
+    d[2] = value;
+    d[3] = (uint8)wide;
+    d[4] = (uint8)(wide >> 8u);
+    (void)E2E_Protect(&cfg, &tx_e2e, d, 8u);
+    if (good == FALSE) { d[1] ^= 0x01u; }
+    Com_RxIndication(0u, &pdu);
+}
+
+/** @verifies TSR-024 -- one bad frame: the last valid value stays */
+void test_Com_E2E_bad_frame_is_not_unpacked(void)
+{
+    setup_e2e_wide();
+    rx_frame(50u, 0x1234u, TRUE);
+    rx_frame(100u, 0x5678u, FALSE);
+
+    TEST_ASSERT_EQUAL_UINT8(50u, sig_torque_buf);
+    TEST_ASSERT_EQUAL_HEX16(0x1234u, sig_wide_buf);
+    TEST_ASSERT_EQUAL(COM_SIGNAL_QUALITY_FRESH, Com_GetRxPduQuality(0u));
+}
+
+/** @verifies TSR-024 -- three bad frames in a row: safe default, all bytes of it */
+void test_Com_E2E_three_bad_frames_give_safe_default(void)
+{
+    setup_e2e_wide();
+    rx_frame(50u, 0x1234u, TRUE);
+    rx_frame(100u, 0x5678u, FALSE);
+    rx_frame(100u, 0x5678u, FALSE);
+    TEST_ASSERT_EQUAL_UINT8(50u, sig_torque_buf);
+    rx_frame(100u, 0x5678u, FALSE);
+
+    TEST_ASSERT_EQUAL_UINT8(0u, sig_torque_buf);
+    TEST_ASSERT_EQUAL_HEX16(0u, sig_wide_buf);
+    TEST_ASSERT_EQUAL(COM_SIGNAL_QUALITY_E2E_FAIL, Com_GetRxPduQuality(0u));
+}
+
+/** @verifies TSR-024 -- bad frames do not restart the deadline, also inside start-up */
+void test_Com_E2E_bad_frames_do_not_restart_deadline(void)
+{
+    uint8 i;
+    setup_e2e_wide();
+    rx_frame(50u, 0x1234u, TRUE);
+    for (i = 0u; i < 10u; i++) {
+        if ((i % 2u) == 0u) { rx_frame(100u, 0x5678u, FALSE); }
+        Com_MainFunction_Rx();
+    }
+
+    TEST_ASSERT_TRUE(Com_GetRxPduQuality(0u) != COM_SIGNAL_QUALITY_FRESH);
+    TEST_ASSERT_EQUAL_HEX16(0u, sig_wide_buf);
+}
+
+/** @verifies SWR-BSW-016 -- the deadline clears RX signals only, not a TX signal with the same PDU id */
+void test_Com_RxTimeout_leaves_tx_signals(void)
+{
+    static const Com_SignalConfigType all[] = {
+        { 0u, 16u, 8u, COM_UINT8, 0u, &sig_tx_only_buf, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
+    };
+    setup_e2e_wide();
+    test_config.signalConfig = all;
+    test_config.signalCount  = 1u;
+    Com_Init(&test_config);
+    rx_frame(50u, 0x1234u, TRUE);
+    sig_tx_only_buf = 0x77u;
+    {
+        uint8 i;
+        for (i = 0u; i < 60u; i++) { Com_MainFunction_Tx(); }
+        for (i = 0u; i < 11u; i++) { Com_MainFunction_Rx(); }
+    }
+
+    TEST_ASSERT_EQUAL_HEX8(0x77u, sig_tx_only_buf);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -630,6 +733,10 @@ int main(void)
     RUN_TEST(test_Com_GetRxPduQuality_initial_timed_out);
     RUN_TEST(test_Com_GetRxPduQuality_invalid_pdu);
     RUN_TEST(test_Com_MainFunction_Tx_E2E_protect_applied);
+    RUN_TEST(test_Com_E2E_bad_frame_is_not_unpacked);
+    RUN_TEST(test_Com_E2E_three_bad_frames_give_safe_default);
+    RUN_TEST(test_Com_E2E_bad_frames_do_not_restart_deadline);
+    RUN_TEST(test_Com_RxTimeout_leaves_tx_signals);
 
     return UNITY_END();
 }

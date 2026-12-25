@@ -35,6 +35,7 @@
 #include "IoHwAb.h"
 #include "Com.h"
 #include "Dem.h"
+#include "WdgM.h"
 
 /* SIL diagnostic logging — compile with -DSIL_DIAG to enable */
 #ifdef SIL_DIAG
@@ -59,7 +60,6 @@
  * ================================================================== */
 
 static uint8   Safety_Initialized;
-static uint8   Safety_WdiToggle;     /* Alternates 0/1 for WDI pin */
 static uint8   Safety_Status;
 static uint8   Safety_SelfTestDone;
 
@@ -75,7 +75,6 @@ static uint16  Safety_GraceCounter;
 
 void Swc_FzcSafety_Init(void)
 {
-    Safety_WdiToggle    = 0u;
     Safety_Status       = SAFETY_STATUS_OK;
     Safety_SelfTestDone = FALSE;
     /* Grace counter: 0 on bare metal (transparent), >0 on SIL */
@@ -230,11 +229,10 @@ void Swc_FzcSafety_MainFunction(void)
 
     /* Condition 4: Main loop executing (implicit — we are here) */
 
-    if (wdg_feed_ok == TRUE) {
-        /* Toggle WDI pin */
-        Safety_WdiToggle = (uint8)(Safety_WdiToggle ^ 1u);
-        Dio_WriteChannel(SAFETY_WDI_CHANNEL, Safety_WdiToggle);
-    } else {
+    /* WdgM owns the WDI pin (SWR-BSW-021); this is its safety input */
+    WdgM_SetTriggerCondition((boolean)wdg_feed_ok);
+
+    if (wdg_feed_ok == FALSE) {
         /* Do not feed watchdog — will trigger HW reset */
         Dem_ReportErrorStatus(FZC_DTC_WATCHDOG_FAIL, DEM_EVENT_STATUS_FAILED);
         fault_mask |= FZC_FAULT_WATCHDOG;

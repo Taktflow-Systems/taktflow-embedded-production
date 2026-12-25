@@ -39,6 +39,7 @@ typedef uint8           Std_ReturnType;
  * ================================================================== */
 
 #define FZC_SIG_STEER_CMD          16u
+#define FZC_SIG_CAN_LOSS           60u
 #define FZC_SIG_STEER_ANGLE        17u
 #define FZC_SIG_STEER_FAULT        18u
 #define FZC_SIG_VEHICLE_STATE      26u
@@ -1207,6 +1208,14 @@ void test_Recovery_needs_sequential_alive(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies SWR-FZC-024 -- after CAN loss, returning commands do not steer */
+void test_Canloss_holds_centre_against_fresh_commands(void)
+{
+    mock_rte_signals[FZC_SIG_CAN_LOSS] = 1u;
+    run_cycles(30, 0, 100u);
+    TEST_ASSERT_EQUAL_UINT16(FZC_STEER_PWM_CENTER_US, mock_pwm_last_duty);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1288,6 +1297,7 @@ int main(void)
     RUN_TEST(test_Recovery_needs_five_valid_commands);
     RUN_TEST(test_Recovery_needs_sequential_alive);
 
+    RUN_TEST(test_Canloss_holds_centre_against_fresh_commands);
     return UNITY_END();
 }
 

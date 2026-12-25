@@ -207,4 +207,5 @@ void Swc_Encoder_MainFunction(void)
     (void)Rte_Write(RZC_SIG_MOTOR_SPEED,   (uint32)Enc_SpeedRpm);
     (void)Rte_Write(RZC_SIG_ENCODER_DIR,   (uint32)Enc_Direction);
     (void)Rte_Write(RZC_SIG_ENCODER_STALL, (uint32)Enc_StallFault);
+    (void)Rte_Write(RZC_SIG_ENCODER_DIR_FAULT, (uint32)Enc_DirFault);
 }

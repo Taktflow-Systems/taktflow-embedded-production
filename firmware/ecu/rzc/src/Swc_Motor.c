@@ -53,6 +53,7 @@
 
 /** Cycles of those that pass before Com reports TIMED_OUT (30 ms deadline of Torque_Request) */
 #define MOTOR_CMD_COM_DEADLINE_CYCLES  3u
+#define MOTOR_ALIVE_STALL_LIMIT        2u  /* 10 ms jitter between sender and this task */
 
 /* ==================================================================
  * Module State (all static file-scope -- ASIL D: no dynamic memory)
@@ -78,6 +79,12 @@ static uint8   Motor_FaultLatched;
 
 /** Shoot-through fault latch (permanent until power cycle) */
 static uint8   Motor_ShootThroughLatched;
+
+/** CAN bus loss seen: motor off until a power cycle (SWR-RZC-024) */
+static uint8   Motor_CanLossLatched;
+
+/** Cycles with a fresh PDU but an alive counter that did not advance */
+static uint8   Motor_AliveStallCycles;
 
 /** Command timeout counter (cycles since last new command) */
 static uint16  Motor_CmdTimeoutCycles;
@@ -195,6 +202,8 @@ void Swc_Motor_Init(void)
     Motor_Fault              = RZC_MOTOR_NO_FAULT;
     Motor_FaultLatched       = FALSE;
     Motor_ShootThroughLatched = FALSE;
+    Motor_CanLossLatched     = FALSE;
+    Motor_AliveStallCycles   = 0u;
     Motor_CmdTimeoutCycles   = 0u;
     Motor_CmdTimedOut        = FALSE;
     Motor_RecoveryCount      = 0u;
@@ -234,6 +243,8 @@ void Swc_Motor_MainFunction(void)
     uint8  enable_motor;
     uint8  new_cmd_received;
     uint32 cmd_alive;
+    uint32 safety_faults;
+    Com_SignalQualityType cmd_quality;
 
     /* ----------------------------------------------------------
      * Guard: not initialized -> safe state
@@ -266,6 +277,22 @@ void Swc_Motor_MainFunction(void)
         derating_pct = 100u;
     }
 
+    /* SWR-RZC-024: the safety component reports CAN loss; off until power cycle */
+    safety_faults = 0u;
+    (void)Rte_Read(RZC_SIG_FAULT_MASK, &safety_faults);
+    if ((safety_faults & (uint32)RZC_FAULT_CAN) != 0u) {
+        Motor_CanLossLatched = TRUE;
+    }
+    if (Motor_CanLossLatched == TRUE) {
+        Motor_DisableOutputs();
+        Motor_Direction      = RZC_DIR_STOP;
+        Motor_DutyPct        = 0u;
+        Motor_DeadtimeActive = FALSE;
+        Motor_RecoveryCount  = 0u;
+        Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)Motor_Fault);
+        return;
+    }
+
     /* ----------------------------------------------------------
      * Step 2: If ESTOP or INIT or SHUTDOWN -> immediate disable
      * ---------------------------------------------------------- */
@@ -275,6 +302,7 @@ void Swc_Motor_MainFunction(void)
         Motor_DisableOutputs();
         Motor_Direction = RZC_DIR_STOP;
         Motor_DutyPct   = 0u;
+        Motor_RecoveryCount = 0u;
 
         /* Write safe outputs to RTE */
         Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)Motor_Fault);
@@ -318,13 +346,22 @@ void Swc_Motor_MainFunction(void)
      * Com's reception status. A steady value is not a lost command. */
     new_cmd_received = FALSE;
 
-    if (Com_GetRxPduQuality(RZC_COM_RX_TORQUE_REQUEST) == COM_SIGNAL_QUALITY_FRESH) {
+    cmd_quality = Com_GetRxPduQuality(RZC_COM_RX_TORQUE_REQUEST);
+    if (cmd_quality == COM_SIGNAL_QUALITY_FRESH) {
         cmd_alive = 0u;
         (void)Rte_Read(RZC_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER, &cmd_alive);
         new_cmd_received       = (cmd_alive != Motor_CmdAlive) ? TRUE : FALSE;
         Motor_CmdAlive         = cmd_alive;
         Motor_CmdSeen          = TRUE;
         Motor_CmdTimeoutCycles = 0u;
+        /* Recovery needs consecutive commands: a counter that stands still breaks the run */
+        if (new_cmd_received == TRUE) {
+            Motor_AliveStallCycles = 0u;
+        } else if (Motor_AliveStallCycles < MOTOR_ALIVE_STALL_LIMIT) {
+            Motor_AliveStallCycles++;
+        } else {
+            Motor_RecoveryCount = 0u;
+        }
     } else {
         Motor_RecoveryCount = 0u;   /* recovery needs consecutive valid commands */
         if ((Motor_CmdSeen == TRUE) && (Motor_CmdTimeoutCycles < 0xFFFFu)) {
@@ -333,6 +370,11 @@ void Swc_Motor_MainFunction(void)
     }
 
     Motor_PrevTorqueCmd = torque_cmd;
+
+    /* TSR-024: three failed E2E checks ask for the safe default now, not after the timeout */
+    if ((cmd_quality == COM_SIGNAL_QUALITY_E2E_FAIL) && (Motor_CmdSeen == TRUE)) {
+        Motor_CmdTimeoutCycles = MOTOR_CMD_TIMEOUT_CYCLES;
+    }
 
     if (Motor_CmdTimedOut == FALSE) {
         /* Check for timeout condition */

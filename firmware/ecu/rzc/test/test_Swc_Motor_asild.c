@@ -81,6 +81,7 @@ typedef enum {
 #define RZC_SIG_CMD_TIMEOUT        39u
 #define RZC_SIG_OVERCURRENT        40u
 #define RZC_SIG_TEMP_FAULT         41u
+#define RZC_FAULT_CAN            0x08u
 
 /* ==================================================================
  * Motor constants (from Rzc_Cfg.h)
@@ -1125,6 +1126,29 @@ void test_Overcurrent_sets_MotorFault(void)
     TEST_ASSERT_EQUAL_UINT32(RZC_MOTOR_OVERCURRENT, mock_rte_signals[RZC_SIG_MOTOR_FAULT]);
 }
 
+/** @verifies SWR-RZC-016 -- frames with a counter that stands still do not count towards recovery */
+void test_Repeated_frames_do_not_recover(void)
+{
+    drive_at_50();
+    lose_messages();
+    run_cycles(20u);
+    messages_return();
+    mock_frames_arrive = 0u;
+    run_cycles(50u);
+
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_motor_pwm_last_duty);
+}
+
+/** @verifies TSR-024 -- an E2E failure status stops the motor in the same cycle */
+void test_E2E_fail_status_stops_at_once(void)
+{
+    drive_at_50();
+    mock_rx_quality = COM_SIGNAL_QUALITY_E2E_FAIL;
+    run_cycles(1u);
+
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_motor_pwm_last_duty);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1193,6 +1217,8 @@ int main(void)
     RUN_TEST(test_Rapid_direction_reversal);
     RUN_TEST(test_Outputs_reach_the_signals_Com_sends);
 
+    RUN_TEST(test_Repeated_frames_do_not_recover);
+    RUN_TEST(test_E2E_fail_status_stops_at_once);
     return UNITY_END();
 }
 

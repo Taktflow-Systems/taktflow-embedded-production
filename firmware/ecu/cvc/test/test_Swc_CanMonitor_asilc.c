@@ -20,6 +20,13 @@ typedef unsigned char   uint8;
 typedef unsigned short  uint16;
 typedef unsigned int   uint32;
 typedef uint8           Std_ReturnType;
+typedef uint8           boolean;
+typedef uint16          PduIdType;
+typedef enum {
+    COM_SIGNAL_QUALITY_FRESH = 0,
+    COM_SIGNAL_QUALITY_E2E_FAIL,
+    COM_SIGNAL_QUALITY_TIMED_OUT
+} Com_SignalQualityType;
 
 #define E_OK        0u
 #define E_NOT_OK    1u
@@ -52,6 +59,10 @@ extern uint8           Swc_CanMonitor_Check(uint8 isBusOff, uint32 rxMsgCount,
                                              uint8 errorWarning, uint32 currentTimeMs);
 extern Std_ReturnType  Swc_CanMonitor_Recovery(uint32 currentTimeMs);
 extern uint8           Swc_CanMonitor_GetStatus(void);
+extern void            Swc_CanMonitor_MainFunction(void);
+#define CVC_EVT_CAN_TIMEOUT_DUAL   5u
+static uint8 mock_rx_fresh;
+static uint8 mock_event;
 
 /* ==================================================================
  * Test Configuration
@@ -224,6 +235,31 @@ void test_CanMonitor_recovery_window_resets(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies SWR-CVC-024 -- no frames for 200 ms after reception began: SAFE_STOP event */
+void test_CanMonitor_runnable_reports_silence(void)
+{
+    uint8 i;
+    Swc_CanMonitor_Init();
+    mock_event = 0xFFu;
+    mock_rx_fresh = 1u;
+    for (i = 0u; i < 100u; i++) { Swc_CanMonitor_MainFunction(); }
+    TEST_ASSERT_EQUAL_UINT8(0xFFu, mock_event);
+    mock_rx_fresh = 0u;
+    for (i = 0u; i < 25u; i++) { Swc_CanMonitor_MainFunction(); }
+    TEST_ASSERT_EQUAL_UINT8(CVC_EVT_CAN_TIMEOUT_DUAL, mock_event);
+}
+
+/** @verifies SWR-CVC-024 -- start-up silence before the peers send is not a bus loss */
+void test_CanMonitor_runnable_waits_for_peers(void)
+{
+    uint8 i;
+    Swc_CanMonitor_Init();
+    mock_event = 0xFFu;
+    mock_rx_fresh = 0u;
+    for (i = 0u; i < 100u; i++) { Swc_CanMonitor_MainFunction(); }
+    TEST_ASSERT_EQUAL_UINT8(0xFFu, mock_event);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -239,6 +275,8 @@ int main(void)
     RUN_TEST(test_CanMonitor_recovery_success);
     RUN_TEST(test_CanMonitor_recovery_3_failures_shutdown);
     RUN_TEST(test_CanMonitor_recovery_window_resets);
+    RUN_TEST(test_CanMonitor_runnable_reports_silence);
+    RUN_TEST(test_CanMonitor_runnable_waits_for_peers);
 
     return UNITY_END();
 }
@@ -252,4 +290,27 @@ int main(void)
 #define STD_TYPES_H
 #define SWC_CANMONITOR_H
 
+/* Keep the BSW headers out: this file has its own types */
+#define PLATFORM_TYPES_H
+#define STD_TYPES_H
+#define COM_H
+#define CAN_H
+#define CVC_CFG_H
+#define CVC_APP_H
+#define SWC_VEHICLESTATE_H
+#define CVC_COM_RX_FZC_HEARTBEAT     0u
+#define CVC_COM_RX_RZC_HEARTBEAT     1u
+#define CVC_COM_RX_LIDAR_DISTANCE   10u
+#define CVC_COM_RX_MOTOR_CURRENT    12u
+static uint8 mock_event;
+Com_SignalQualityType Com_GetRxPduQuality(PduIdType pdu)
+{
+    (void)pdu;
+    return (mock_rx_fresh != 0u) ? COM_SIGNAL_QUALITY_FRESH : COM_SIGNAL_QUALITY_TIMED_OUT;
+}
+Std_ReturnType Can_GetControllerErrorState(uint8 c, uint8* s) { (void)c; *s = 0u; return E_OK; }
+void Swc_VehicleState_OnEvent(uint8 event) { mock_event = event; }
+
 #include "../src/Swc_CanMonitor.c"
+
+

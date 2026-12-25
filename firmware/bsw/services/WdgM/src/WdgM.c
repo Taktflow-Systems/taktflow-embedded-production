@@ -24,6 +24,7 @@ typedef struct {
 static const WdgM_ConfigType*  wdgm_config = NULL_PTR;
 static WdgM_SeStateType        wdgm_se_state[WDGM_MAX_SE];
 static boolean                 wdgm_initialized = FALSE;
+static boolean                 wdgm_trigger_allowed = TRUE;
 static WdgM_GlobalStatusType   wdgm_global_status = WDGM_GLOBAL_STATUS_FAILED;
 
 /* Dem event ID for watchdog expiry */
@@ -53,7 +54,13 @@ void WdgM_Init(const WdgM_ConfigType* ConfigPtr)
     }
 
     wdgm_global_status = WDGM_GLOBAL_STATUS_OK;
+    wdgm_trigger_allowed = TRUE;
     wdgm_initialized = TRUE;
+}
+
+void WdgM_SetTriggerCondition(boolean Allowed)
+{
+    wdgm_trigger_allowed = Allowed;
 }
 
 Std_ReturnType WdgM_CheckpointReached(WdgM_SupervisedEntityIdType SEId)
@@ -131,7 +138,9 @@ void WdgM_MainFunction(void)
 
     if (all_ok != FALSE) {
         wdgm_global_status = WDGM_GLOBAL_STATUS_OK;
-        (void)Dio_FlipChannel(wdgm_config->wdtDioChannel);
+        if (wdgm_trigger_allowed != FALSE) {
+            (void)Dio_FlipChannel(wdgm_config->wdtDioChannel);
+        }
     } else {
         wdgm_global_status = WDGM_GLOBAL_STATUS_FAILED;
         /* Do NOT feed watchdog — TPS3823 will reset MCU */
