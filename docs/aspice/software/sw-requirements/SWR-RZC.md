@@ -135,7 +135,7 @@ The RZC software shall configure ADC1 channel 1 for motor current sensing at 1 k
 - **Verification method**: Unit test + SIL + fault injection
 - **Status**: draft
 
-The RZC software shall compare the filtered motor current against the overcurrent threshold (25000 mA default, calibratable). A debounce counter shall increment each 1 ms sample that exceeds the threshold and reset when below. When the counter reaches 10 (10 ms continuous overcurrent), the software shall disable the motor driver (SWR-RZC-001 disable sequence) within 1 ms and log a DTC via Dem with freeze-frame data (current value, torque request, temperature, vehicle state). Motor re-enable shall require current below threshold for 500 ms and a CVC reset command. The BTS7960 hardware current limit (43A trip) provides a backup cutoff independent of software.
+The RZC software shall compare the filtered motor current against the overcurrent threshold (25000 mA default, calibratable). A debounce counter shall increment each 1 ms sample that exceeds the threshold and reset when below. When the counter reaches 10 (10 ms continuous overcurrent), the software shall disable the motor driver (SWR-RZC-001 disable sequence) within 1 ms and log a DTC via Dem with freeze-frame data (current value, torque request, temperature, vehicle state). The motor shall stay disabled until a power cycle (changed 2026-12-25, SD-36, review open). The BTS7960 hardware current limit (43A trip) provides a backup cutoff independent of software.
 
 ---
 
@@ -420,7 +420,7 @@ The RZC software shall suppress heartbeat transmission under the same conditions
 - **Verification method**: Unit test + fault injection + PIL
 - **Status**: draft
 
-The RZC software shall toggle the TPS3823 WDI pin under the same four-condition check as SWR-CVC-023: main loop complete, stack canary intact, RAM test passed, CAN not bus-off. No other condition stops the feed, not overcurrent, overtemperature, a direction fault or SHUTDOWN (changed 2026-12-25, SD-30, review open).
+The RZC software shall toggle the TPS3823 WDI pin under the first three conditions of SWR-CVC-023: main loop complete, stack canary intact, RAM test passed. No other condition stops the feed, not overcurrent, overtemperature, a direction fault, SHUTDOWN or bus-off (changed 2026-12-25, SD-30, SD-32, review open).
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-RZC-023 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Watchdog requirement SWR-RZC-023 is correctly ASIL D, consistent with the external watchdog being a last-resort safety mechanism. The four-condition check before TPS3823 WDI toggle is identical to the CVC and FZC watchdog requirements, ensuring uniform watchdog behavior across all STM32 zone controllers. Traces to SYS-027, TSR-031, and SSR-RZC-013 are consistent with the watchdog safety chain.

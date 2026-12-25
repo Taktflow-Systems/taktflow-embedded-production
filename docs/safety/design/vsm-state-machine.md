@@ -45,7 +45,7 @@ No way back: LIMP holds until a restart. SAFE_STOP never returns to INIT. The wa
 | SELF_TEST_FAIL | 1 | INIT → SAFE_STOP | D | — |
 | PEDAL_FAULT_SINGLE | 2 | RUN → DEGRADED | D | HE-001 (SG-001) |
 | PEDAL_FAULT_DUAL | 3 | RUN/DEGRADED/LIMP → SAFE_STOP | D | HE-001 (SG-001) |
-| CAN_TIMEOUT_SINGLE | 4 | RUN/DEGRADED → SAFE_STOP | D | HE-012 (SG-008) |
+| CAN_TIMEOUT_SINGLE | 4 | RUN/DEGRADED/LIMP → SAFE_STOP | D | HE-012 (SG-008) |
 | CAN_TIMEOUT_DUAL | 5 | RUN/DEGRADED/LIMP → SAFE_STOP | D | HE-012 (SG-008) |
 | ESTOP | 6 | RUN/DEGRADED/LIMP → SAFE_STOP | B | HE-020 (SG-008) |
 | **SC_KILL** | 7 | **ANY → SHUTDOWN** | D | HE-012 (SG-008) |
@@ -74,7 +74,8 @@ No way back: LIMP holds until a restart. SAFE_STOP never returns to INIT. The wa
   5 cycles (50 ms) in a row.
 - **Fault bits**: a steering or brake fault is present when the status message or the FZC heartbeat says so. A lost
   heartbeat keeps its own reaction.
-- **After an obstacle or a cutoff request**: the torque stays 0 until the pedal was in its dead zone once.
+- **After an obstacle or a cutoff request**: the torque stays 0 until the pedal was in its dead zone once. The same
+  holds when RUN begins (SD-34).
 
 ## Key Design Decisions
 
@@ -133,5 +134,5 @@ sets it does not compile.
 ## Known Issues
 
 1. **16 pre-existing test failures** in `test_Swc_VehicleState_asild.c` — stale mock signal IDs and CAN_TIMEOUT severity expectation mismatch. Need investigation.
-2. **NVM persistence not implemented** — SSR-CVC-019 deferred.
+2. **NVM persistence not implemented** — SSR-CVC-019 deferred. A fault that is still present blocks the start (SD-35).
 3. **CAN_TIMEOUT_SINGLE goes to SAFE_STOP** — some tests expect LIMP. Need to verify against HARA whether single-zone CAN loss is minor (LIMP) or critical (SAFE_STOP).

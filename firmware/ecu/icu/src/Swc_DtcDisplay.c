@@ -11,9 +11,9 @@
  *           Each entry stores the 24-bit DTC code, ISO 14229 status
  *           byte, and timestamp.
  *
- *           DTC_Broadcast format (packed in uint32 signal):
- *             bits 31..8 = 24-bit DTC code
- *             bits  7..0 = status byte
+ *           DTC_Broadcast carries two signals (SD-26):
+ *             Number = 24-bit DTC code
+ *             Status = status byte
  *
  *           Status bits per ISO 14229:
  *             bit 0 = testFailed (active)
@@ -43,7 +43,7 @@ static DtcEntry_t dtc_buffer[DTC_MAX_ENTRIES];  /**< Circular DTC buffer  */
 static uint8      dtc_count;                     /**< Current entry count  */
 static uint8      dtc_write_idx;                 /**< Next write position  */
 static uint32     tick_counter;                  /**< Monotonic tick count */
-static uint32     last_broadcast;                /**< Last processed value */
+static uint32     last_broadcast;                /**< Last processed code and status */
 static boolean    initialized;                   /**< Init flag            */
 
 /* ==================================================================
@@ -91,7 +91,9 @@ void Swc_DtcDisplay_Init(void)
 
 void Swc_DtcDisplay_50ms(void)
 {
-    uint32 broadcast_raw = 0u;
+    uint32 number = 0u;
+    uint32 status = 0u;
+    uint32 broadcast_raw;
     uint32 dtc_code;
     uint8  dtc_status;
     uint8  existing_idx;
@@ -102,16 +104,16 @@ void Swc_DtcDisplay_50ms(void)
 
     tick_counter++;
 
-    /* Read DTC broadcast signal */
-    (void)Rte_Read(ICU_SIG_DTC_BROADCAST, &broadcast_raw);
+    (void)Rte_Read(ICU_SIG_DTC_BROADCAST_NUMBER, &number);
+    (void)Rte_Read(ICU_SIG_DTC_BROADCAST_STATUS, &status);
+
+    dtc_code      = number & 0x00FFFFFFu;
+    dtc_status    = (uint8)(status & 0xFFu);
+    broadcast_raw = (dtc_code != 0u) ? ((dtc_code << 8u) | (uint32)dtc_status) : 0u;
 
     /* Only process non-zero broadcasts that differ from last */
     if ((broadcast_raw != 0u) && (broadcast_raw != last_broadcast)) {
         last_broadcast = broadcast_raw;
-
-        /* Extract DTC code (bits 31..8) and status (bits 7..0) */
-        dtc_code   = (broadcast_raw >> 8u) & 0x00FFFFFFu;
-        dtc_status = (uint8)(broadcast_raw & 0xFFu);
 
         /* Check if this DTC already exists in the buffer */
         existing_idx = DtcDisplay_FindByCode(dtc_code);

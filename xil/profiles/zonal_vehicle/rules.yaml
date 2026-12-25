@@ -363,11 +363,13 @@ rules:
     requirement: FSR-014
     why: >-
       Receivers time their supervision from the periods of the DBC. The DBC gives no tolerance: 20 percent and 2 ms
-      for scheduling and arbitration.
+      for scheduling and arbitration. SC_Status tells a change of the relay at once, so that the CVC brakes sooner
+      (SD-01); the period starts again there.
     tolerance_pct: 20
     slack_ms: 2
     startup_ms: 1000
     ignore: [FZC_Virtual_Sensors, RZC_Virtual_Sensors, CVC_Heartbeat, FZC_Heartbeat, RZC_Heartbeat]
+    early_on_change: [SC_Status.RelayEnergized]
 
   - id: heartbeat_cycle_time
     kind: cycle_time
@@ -705,12 +707,12 @@ rules:
     kind: forbidden_while
     requirement: FSR-018
     why: >-
-      SD-31: a Safety Controller that fails lets the relay drop and cannot report it. The CVC takes 300 ms without a new
-      SC_Status as an open relay; with two cycles of 10 ms each for CVC and FZC and 50 ms for the servo that is 390 ms.
+      SD-31: a Safety Controller that fails lets the relay drop and cannot report it. The CVC takes 350 ms without a new
+      SC_Status as an open relay; with two cycles of 10 ms each for CVC and FZC and 50 ms for the servo that is 440 ms.
     while: {all: [{signal: truth.relay_closed, eq: 0}, *rolling]}
     require: *braked
     excused_by: [*brake_position, *no_supply]
-    settle_ms: 400
+    settle_ms: 450
 
   - id: steering_follows_command
     kind: reaction

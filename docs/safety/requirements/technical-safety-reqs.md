@@ -764,7 +764,11 @@ Each physical ECU shall toggle the TPS3823 WDI (watchdog input) pin at a rate su
 1. The main control loop has completed one full iteration (all runnables executed).
 2. The stack canary value (a known constant written at stack initialization) matches the expected value (not overwritten by stack overflow).
 3. A RAM integrity check of a 32-byte test pattern has passed (verifies RAM is not corrupted).
-4. The CAN controller status register indicates the controller is not in bus-off state.
+4. CVC and SC only: the CAN controller status register indicates the controller is not in bus-off state.
+
+FZC and RZC keep feeding at bus-off: brake and motor-off are latched there, and a reset would clear the latch.
+
+**Changed 2026-12-25 (SD-32)**: condition 4 held for every ECU. Review of the new text by the safety owner is open.
 
 If any condition fails, the watchdog shall not be toggled, and the TPS3823 shall reset the MCU after the timeout period expires.
 
@@ -919,7 +923,7 @@ The CVC shall broadcast the current vehicle state on CAN message ID 0x100 at a f
 - **Verification method**: Test (unit test + power-cycle test)
 - **Status**: draft
 
-The CVC shall store the current vehicle state machine state and the active fault bitmask in a dedicated non-volatile memory region (flash sector or backup SRAM with battery) before entering SAFE_STOP or SHUTDOWN. On startup, the CVC shall read the persisted state. If the persisted state is SAFE_STOP or SHUTDOWN with active faults, the CVC shall not transition to RUN until the faults have been acknowledged and cleared. The NVM write shall use a dual-copy scheme with CRC protection: two copies of the state are written, and on read, both copies are compared; if they disagree, the copy with a valid CRC is used.
+The CVC shall store the current vehicle state machine state and the active fault bitmask in a dedicated non-volatile memory region (flash sector or backup SRAM with battery) before entering SAFE_STOP or SHUTDOWN. On startup, the CVC shall read the persisted state. If the persisted state is SAFE_STOP or SHUTDOWN with active faults, the CVC shall not transition to RUN while a fault is present (SD-35). The NVM write shall use a dual-copy scheme with CRC protection: two copies of the state are written, and on read, both copies are compared; if they disagree, the copy with a valid CRC is used.
 
 **Rationale**: State persistence prevents "reset-washing" of faults, where a quick power cycle clears the fault state and allows the system to resume without addressing the underlying problem. The dual-copy CRC scheme protects against NVM corruption.
 

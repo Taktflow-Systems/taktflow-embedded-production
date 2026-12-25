@@ -1097,13 +1097,18 @@ class CycleTime(PerMessage):
     """Each cyclic message appears and keeps its period. A "world" event names the nodes; without one all count.
 
     late_intervals in that event is what a world on wall-clock time allows its host per message: count or share
-    of the intervals, whichever is more, none longer than max_ms. Simulated time allows none."""
+    of the intervals, whichever is more, none longer than max_ms. Simulated time allows none.
+    early_on_change names signals whose change is told at once: that frame may come early, never late."""
 
     REQUIRED = {"tolerance_pct", "slack_ms", "startup_ms"}
-    OPTIONAL = {"ignore", "only"}
+    OPTIONAL = {"ignore", "only", "early_on_change"}
 
     def setup(self, spec, ctx, where):
         self.only = frozenset(ctx.message(name, where).name for name in spec.get("only", []))
+        keys = [ctx.signal(name, where) for name in spec.get("early_on_change", [])]
+        self.at_once = {key.split(".")[0]: key for key in keys}
+        self.told: dict[str, Any] = {}
+        self.changed: set[str] = set()  # messages whose last frame told a change
         super().setup(spec, ctx, where)
         self.share, self.slack_us = spec["tolerance_pct"] / 100, spec["slack_ms"] * 1000
         self.startup_us = spec["startup_ms"] * 1000
@@ -1119,7 +1124,16 @@ class CycleTime(PerMessage):
         if isinstance(item, Event) and item.kind == "world":
             self.nodes = frozenset(str(node).lower() for node in item.data.get("nodes", ()))
             self.allowed = item.data.get("late_intervals", {})
+        elif isinstance(item, Frame) and not from_test(item) and item.id in self.messages:
+            self._note_change(self.messages[item.id].name, signals or {})
         super().feed(item, signals)
+
+    def _note_change(self, name: str, signals: Mapping[str, Any]) -> None:
+        value = signals.get(self.at_once.get(name))
+        self.changed.discard(name)
+        if value is not None and value != self.told.setdefault(name, value):
+            self.changed.add(name)
+            self.told[name] = value
 
     def selects(self, info):
         return info.cyclic and info.period_ms > 0 and (not self.only or info.name in self.only)
@@ -1140,6 +1154,8 @@ class CycleTime(PerMessage):
         since, seen = self._counted_from(name, last), last
         if since != last:
             low, last = 0, since  # after a disturbance only the wait for the next frame counts
+        if name in self.changed:
+            low = 0
         previous, self.before[name] = self.before.get(name), seen
         # On a late host the frame after a late one comes early: both together still cover two periods.
         if self.allowed and t - last < low and previous is not None and t - previous >= 2 * low:

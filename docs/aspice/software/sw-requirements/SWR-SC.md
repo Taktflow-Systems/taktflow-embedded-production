@@ -608,7 +608,7 @@ listen-only constraint of SWR-SC-001. The following firmware enforcement applies
 enforced via static analysis (cppcheck custom rule `sc-tx-isolation`).
 
 Rationale: CAN ID 0x013 (SC_Status) is a status broadcast without a control signal. The CVC acts on it: an open relay,
-or 300 ms without a new alive counter, gives SHUTDOWN and full brake (SD-31). The other ECUs need not act on it.
+or 350 ms without a new alive counter, gives SHUTDOWN and full brake (SD-31). The other ECUs need not act on it.
 **Changed 2026-12-25 (SD-31)**: "zone ECUs are not required to act on it" to the text above. Review of the new text by
 the safety owner is open.
  This change enables

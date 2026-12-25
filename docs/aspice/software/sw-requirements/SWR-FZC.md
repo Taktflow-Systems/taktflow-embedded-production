@@ -411,7 +411,7 @@ The FZC software shall suppress heartbeat transmission under the same conditions
 - **Verification method**: Unit test + fault injection + PIL
 - **Status**: draft
 
-The FZC software shall toggle the TPS3823 WDI pin under the same four-condition check as SWR-CVC-023: main loop complete, stack canary intact, RAM test passed, CAN not bus-off. The toggle shall alternate HIGH/LOW each iteration. No other condition stops the feed, not SHUTDOWN and not a steering or brake fault (changed 2026-12-25, SD-30, review open).
+The FZC software shall toggle the TPS3823 WDI pin under the first three conditions of SWR-CVC-023: main loop complete, stack canary intact, RAM test passed. The toggle shall alternate HIGH/LOW each iteration. No other condition stops the feed, not SHUTDOWN, not a steering or brake fault and not bus-off (changed 2026-12-25, SD-30, SD-32, review open).
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-FZC-023 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Watchdog requirement SWR-FZC-023 is correctly ASIL D, consistent with the external watchdog being a last-resort safety mechanism. The four-condition check (main loop, stack canary, RAM test, CAN status) before toggling the TPS3823 WDI mirrors the CVC approach in SWR-CVC-023, ensuring design consistency across zone ECUs. The alternating HIGH/LOW toggle pattern ensures the watchdog detects a stuck GPIO as well as a stuck main loop. Traces to SYS-027, TSR-031, and SSR-FZC-020 are consistent with the watchdog safety chain.

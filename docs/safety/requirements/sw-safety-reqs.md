@@ -793,9 +793,9 @@ The FZC software shall suppress heartbeat transmission under the same conditions
 - **Verified by**: TC-FZC-038
 - **Status**: draft
 
-The FZC software shall toggle the TPS3823 WDI pin under the same four-condition check as SSR-CVC-013: main loop complete, stack canary intact, RAM test passed, CAN not bus-off. The toggle shall alternate HIGH/LOW each iteration. No other condition stops the feed, not SHUTDOWN and not a steering or brake fault.
+The FZC software shall toggle the TPS3823 WDI pin under the first three conditions of SSR-CVC-013: main loop complete, stack canary intact, RAM test passed. The toggle shall alternate HIGH/LOW each iteration. No other condition stops the feed, not SHUTDOWN, not a steering or brake fault and not bus-off.
 
-**Changed 2026-12-25 (SD-30)**: stated that no further condition stops the feed. Review of the new text by the safety owner is open.
+**Changed 2026-12-25 (SD-30, SD-32)**: stated that no further condition stops the feed; the condition "CAN not bus-off" is withdrawn, because the reset would clear the brake latch. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-FZC-020 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies FZC watchdog feed matching SSR-CVC-013 four-condition check. ASIL D is correct per TSR-031. Consistent watchdog conditioning across all zone ECUs. Traces to Swc_Watchdog_Feed() are consistent. No gaps identified.
@@ -942,7 +942,9 @@ The RZC software shall configure ADC1 channel 1 for motor current sensing at 1 k
 - **Verified by**: TC-RZC-006, TC-RZC-007, TC-RZC-008
 - **Status**: draft
 
-The RZC software shall compare the filtered motor current against the overcurrent threshold (25000 mA default, calibratable). A debounce counter shall increment each 1 ms sample that exceeds the threshold and reset when below. When the counter reaches 10 (10 ms continuous overcurrent), the software shall disable the motor driver (SSR-RZC-001 disable sequence) within 1 ms and log a DTC via Dem. Motor re-enable shall require current below threshold for 500 ms and a CVC reset command.
+The RZC software shall compare the filtered motor current against the overcurrent threshold (25000 mA default, calibratable). A debounce counter shall increment each 1 ms sample that exceeds the threshold and reset when below. When the counter reaches 10 (10 ms continuous overcurrent), the software shall disable the motor driver (SSR-RZC-001 disable sequence) within 1 ms and log a DTC via Dem. The motor shall stay disabled until a power cycle.
+
+**Changed 2026-12-25 (SD-36)**: "current below threshold for 500 ms and a CVC reset command" to the text above; that command does not exist. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-RZC-004 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies overcurrent detection with 25A threshold, 10 ms (10-sample) debounce, 1 ms disable reaction, and 500 ms recovery + CVC reset. ASIL A is correct per TSR-006. The 10 ms continuous overcurrent threshold is appropriate for motor protection. The 25A threshold matches the ACS723 20A variant range (can measure up to ~20A linearly). Consider whether the 25A threshold exceeds the ACS723 20A measurement range -- the sensor saturates around 20A. Traces to Swc_Current_CheckOvercurrent() are consistent.
@@ -1090,9 +1092,9 @@ The RZC software shall suppress heartbeat transmission under the same conditions
 - **Verified by**: TC-RZC-021
 - **Status**: draft
 
-The RZC software shall toggle the TPS3823 WDI pin under the same four-condition check as SSR-CVC-013: main loop complete, stack canary intact, RAM test passed, CAN not bus-off. No other condition stops the feed, not overcurrent, overtemperature, a direction fault or SHUTDOWN.
+The RZC software shall toggle the TPS3823 WDI pin under the first three conditions of SSR-CVC-013: main loop complete, stack canary intact, RAM test passed. No other condition stops the feed, not overcurrent, overtemperature, a direction fault, SHUTDOWN or bus-off.
 
-**Changed 2026-12-25 (SD-30)**: stated that no further condition stops the feed. Review of the new text by the safety owner is open.
+**Changed 2026-12-25 (SD-30, SD-32)**: stated that no further condition stops the feed; the condition "CAN not bus-off" is withdrawn, because the reset would clear the motor latch. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-RZC-013 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies RZC watchdog feed matching SSR-CVC-013 four-condition check. ASIL D is correct per TSR-031. The consistent four-condition pattern across all zone ECUs ensures uniform safety integrity monitoring. Traces to Swc_Watchdog_Feed() are consistent. No gaps identified.

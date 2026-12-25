@@ -2,7 +2,7 @@ name: "TCU UDS Diagnostic Session Control"
 id: "HIL-024"
 description: >
   Verifies that the TCU responds to a UDS DiagSessionControl request
-  sent via functional addressing (0x7DF) with a response on 0x644
+  sent via functional addressing (0x7DF) with a response on 0x7EB (SD-26)
   within the required time window.
 verifies:
   - "SWR-TCU-002"
@@ -32,7 +32,7 @@ verdicts:
   - type: can_message
     can_id: 0x015
     timeout_sec: 2
-    description: "TCU heartbeat present (UDS response 0x644 pending — Dcm not yet implemented in vECU)"
+    description: "TCU heartbeat present (UDS response 0x7EB pending — Dcm not yet implemented in vECU)"
 
 teardown:
   - action: reset

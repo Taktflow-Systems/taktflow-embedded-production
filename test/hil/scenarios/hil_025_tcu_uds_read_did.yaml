@@ -3,7 +3,7 @@ id: "HIL-025"
 description: >
   Verifies that the TCU responds to a UDS ReadDataByIdentifier request
   for the vehicle state DID (0xF190) sent via functional addressing
-  (0x7DF) with a response on 0x644.
+  (0x7DF) with a response on 0x7EB (SD-26).
 verifies:
   - "SWR-TCU-005"
 asil: "QM"
@@ -30,7 +30,7 @@ steps:
 verdicts:
   - type: can_message
     can_id: 0x015
-    description: "TCU heartbeat present (UDS ReadDID 0x644 pending — Dcm not yet implemented in vECU)"
+    description: "TCU heartbeat present (UDS ReadDID 0x7EB pending — Dcm not yet implemented in vECU)"
 
 teardown:
   - action: reset

@@ -463,6 +463,21 @@ def test_a_world_on_wall_clock_time_may_forgive_its_host_a_few_late_intervals(co
     assert bool(failed) is (status is FAIL)
 
 
+@pytest.mark.parametrize("times, opens_at, status", [
+    ((2000, 2100, 2130, 2230, 2330), 2130, PASS),
+    ((2000, 2100, 2130, 2230, 2330), None, FAIL),
+    ((2000, 2100, 2130, 2160, 2260), 2130, FAIL),
+    ((2000, 2100, 2300, 2400, 2500), 2300, FAIL),
+    ((2000, 2100, 2130, 2330, 2430), 2130, FAIL),
+], ids=["relay-opens", "no-change", "early-again", "change-told-late", "gap-after-the-change"])
+def test_sc_status_may_come_early_only_with_a_relay_change(times, opens_at, status):
+    relay = [(t, 1) for t in range(0, 2000, 100)] + [(t, int(opens_at is None or t < opens_at)) for t in times]
+    items = [frame(t, "SC_Status", RelayEnergized=value) for t, value in relay]
+    failed = [v for v in cycle_verdicts(items, times[-1] + 20)
+              if v.status is FAIL and v.message.startswith("SC_Status: interval")]
+    assert bool(failed) is (status is FAIL)
+
+
 @pytest.mark.parametrize("known", [[], [world(*NODES)]], ids=["nodes-unknown", "nodes-known"])
 def test_a_cyclic_message_that_never_appears_fails_and_is_named(known):
     items = known + all_cyclic(4000, without=("Motor_Current",))
@@ -1635,16 +1650,16 @@ def test_with_the_relay_open_the_brake_is_on_after_200_ms_unless_its_supply_or_s
     assert rolling(600, stimulus(50, "node.kill", node="fzc")) is FAIL
 
 
-def test_a_safety_controller_that_cannot_report_the_open_relay_leaves_400_ms():
-    """SD-31: the CVC needs 300 ms to notice; the rule for a reported relay does not judge this."""
+def test_a_safety_controller_that_cannot_report_the_open_relay_leaves_450_ms():
+    """SD-31: the CVC needs 350 ms to notice; the rule for a reported relay does not judge this."""
     def rolling(name, brake_from):
         items = [mode(50, RUN), frame(60, "SC_Status", RelayEnergized=1),
                  *held(100, brake_from - 10, relay_closed=0, speed_mps=1.0, brake_pct=0),
                  *held(brake_from, 900, relay_closed=0, speed_mps=1.0, brake_pct=50)]
         return rule(name, items, 900)
 
-    assert rolling("brake_with_silent_sc", 510) is PASS and rolling("brake_with_silent_sc", 520) is FAIL
-    assert rolling("brake_with_open_relay", 520) is not FAIL
+    assert rolling("brake_with_silent_sc", 560) is PASS and rolling("brake_with_silent_sc", 570) is FAIL
+    assert rolling("brake_with_open_relay", 570) is not FAIL
 
 
 @pytest.mark.parametrize("name", ["obstacle_braking", "obstacle_braking_force"])

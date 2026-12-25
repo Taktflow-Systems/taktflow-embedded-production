@@ -51,7 +51,12 @@ S). This document gives the answer to each question, the reason, and the design 
 | SD-28 | Watchdog wiring of the SC | Its reset must not look like a power-on | R18 |
 | SD-29 | Driver steering and braking, D1 to D9 | All nine proposals accepted | XP-51 |
 | SD-30 | An RZC with an overcurrent stops feeding its watchdog | It keeps feeding; new row R38, found while writing this | R38 |
-| SD-31 | The Safety Controller itself fails: the relay drops and nobody brakes | The CVC watches `SC_Status`: silent for 300 ms counts as relay open; new row R39 | R39 |
+| SD-31 | The Safety Controller itself fails: the relay drops and nobody brakes | The CVC watches `SC_Status`: silent for 350 ms counts as relay open; new row R39 | R39 |
+| SD-32 | Watchdog of FZC and RZC at bus-off | It is fed: a reset would clear the brake and motor latches | review of SDP-04, SDP-05 |
+| SD-33 | Lost zone heartbeat in LIMP | SAFE_STOP, as in RUN and DEGRADED | review of SDP-03 |
+| SD-34 | Pedal already pressed when RUN begins | No torque until the pedal was in its dead zone once | review of SDP-03 |
+| SD-35 | Stored SAFE_STOP keeps the CVC in INIT after a restart (SWR-CVC-013) | Not built; a fault that is still present blocks the start (SD-14) | review of SDP-03 |
+| SD-36 | Motor back on after an overcurrent "by a CVC reset command" | Only a power cycle; that command does not exist | review of SDP-04 |
 
 ## 2. Corrections to the first answers
 
@@ -127,9 +132,12 @@ Reading the code for this design changed three answers:
 
 - `Swc_Motor`: torque = min(request, mode limit, derating percent). The derating no longer multiplies.
 - The derating is told to the CVC with `Motor_Temperature` every 100 ms; the requirement becomes 200 ms.
-- **Watchdog**: SWR-RZC-023 names four conditions: main loop complete, stack canary, RAM test, not bus-off. The code also
-  stopped feeding for overcurrent, overtemperature, a direction fault and SHUTDOWN. The reset after 1.6 s clears the
-  overcurrent latch and the motor may start again. The extra conditions go away, as in the FZC (R30).
+- **Watchdog**: three conditions stay: main loop complete, stack canary, RAM test. The code also stopped feeding for
+  overcurrent, overtemperature, a direction fault and SHUTDOWN. The reset after 1.6 s clears the overcurrent latch and
+  the motor may start again. The extra conditions go away, as in the FZC (R30).
+- **Bus-off** (SD-32) was the fourth condition of SWR-RZC-023 and goes away for the same reason: the motor is latched off at
+  bus-off, a reset forgets it.
+- **Overcurrent** (SD-36): the motor stays off until a power cycle.
 
 ### 3.5 Vehicle state machine of the CVC (SD-07 to SD-09, SD-12 to SD-14, SD-19)
 
@@ -150,15 +158,19 @@ Reading the code for this design changed three answers:
 - **Battery that stays critical**: DEGRADED, LIMP and SAFE_STOP follow each other within 30 ms. LIMP cannot be driven then:
   the RZC has switched the motor off (SWR-RZC-018), and SAFE_STOP applies the brake.
 - **Silent Safety Controller** (SD-31): a dead SC lets the relay drop and cannot say so. When the alive counter of `SC_Status`
-  (every 100 ms) stands still for 300 ms the CVC takes the relay as open: SHUTDOWN and full brake. Counted from the first
-  received `SC_Status` on. A frozen SC is found in the same way, before its watchdog resets it after 1.6 s.
+  (every 100 ms) stands still for 350 ms the CVC takes the relay as open: SHUTDOWN and full brake. Two lost messages in a
+  row end exactly at 300 ms and must not stop the vehicle. Counted from the first received `SC_Status` on. A frozen SC is found in the same way, before its watchdog resets it after 1.6 s.
 - **Fault bits**: a steering or brake fault is present when the status message or the heartbeat of the FZC says so. A
   lost heartbeat keeps its own reaction.
 - **No way back**: `safety-goals.md` 6.2 names the ignition cycle as the only exit of SS-MOTOR-OFF, and FSR-019 allows only
   SHUTDOWN. Decision 4 of `vsm-state-machine.md` is withdrawn. The demonstration build without production timing keeps the
   automatic recovery (`CVC_SAFE_STOP_AUTO_RECOVERY` in its platform header), because nobody can cycle its ignition. A
   target build that sets it does not compile.
-- **After an obstacle or a cutoff request**: the torque stays 0 until the pedal was in its dead zone once.
+- **After an obstacle or a cutoff request**: the torque stays 0 until the pedal was in its dead zone once. The same
+  holds when RUN begins (SD-34): a pedal that is already pressed must not set the vehicle off.
+- **Lost zone heartbeat in LIMP** (SD-33): SAFE_STOP. LIMP holds until a restart, so it needs every reaction RUN has.
+- **After a restart** (SD-35): the vehicle state is not stored. INIT waits for a self-test, both heartbeats, a closed relay
+  and no active fault. What is lost: a fault that is not present any more is not remembered, only its trouble code is.
 
 ### 3.6 Front zone: steering, brake, obstacle (SD-10, SD-18, SD-20 to SD-22)
 
@@ -177,7 +189,8 @@ Reading the code for this design changed three answers:
   - The warning zone starts 50 cm earlier, at 100 cm or more. The emergency zone stays 20 cm.
   - The speed is `Motor_Status.MotorSpeed_RPM`; the FZC becomes a receiver. Lost for 300 ms: 400 cm.
   - Mass, brake force, wheel and gear are assumptions of the simulation. They have to be measured on the vehicle.
-- **Watchdog**: bus-off is added to the conditions, SHUTDOWN is taken out (SWR-FZC-023).
+- **Watchdog**: SHUTDOWN is taken out of the conditions (SWR-FZC-023), and bus-off too (SD-32): the brake is latched on at
+  bus-off, and an FZC after a reset does not brake before it has received a first command. SG-004 is ASIL D.
 
 ### 3.7 Lidar that reads too far (SD-05)
 
