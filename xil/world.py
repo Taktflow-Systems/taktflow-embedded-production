@@ -143,7 +143,7 @@ class World:
         self.plant.reset(scenario.seed)
         self.engine.start(self.manifest.nodes, list(self.profile.probes()), scenario.seed)
         info = {"scenario": scenario.to_dict(), "scenario_id": scenario.id, "world": self.manifest.name,
-                "manifest": self.manifest.to_dict(), "programs": dict(getattr(self.engine, "programs", {})),
+                "manifest": self.manifest.to_dict(), "programs": dict(getattr(self.engine, "program_hashes", {})),
                 "reproducible": "clock.virtual" in self.engine.capabilities}
         for sink in self.sinks:
             sink.begin(info)

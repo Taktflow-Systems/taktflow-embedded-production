@@ -1,0 +1,47 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Messages between the preload library (shim.c) and the kernel (kernel.c): one SOCK_SEQPACKET connection per program. */
+#ifndef XIL_LOCKSTEP_PROTOCOL_H
+#define XIL_LOCKSTEP_PROTOCOL_H
+
+#include <stdint.h>
+
+#define XP_GRANT 1u  /* kernel to program: it is now time_us, here is what arrived */
+#define XP_WAIT 2u   /* program to kernel: wake me at time_us, here is what I sent */
+#define XP_REFUSE 3u /* program to kernel: it made a call the engine does not serve */
+
+#define XP_FRAMES 1024
+#define XP_TX_FRAMES 256
+#define XP_DGRAMS 32
+#define XP_DGRAM_LEN 256
+#define XP_POKES 32
+#define XP_PROBE_BYTES 1024
+#define XP_TEXT 256
+
+struct xp_head {
+    uint32_t type, nframes;
+    uint64_t time_us; /* on the clock of the node */
+    uint32_t extra;   /* GRANT: datagrams; WAIT: probe bytes; REFUSE: text bytes */
+    uint32_t npoke;
+};
+
+struct xp_frame {
+    uint8_t bus, dlc, pad[2];
+    uint32_t id; /* as in struct can_frame, flags included */
+    uint8_t data[8];
+};
+
+struct xp_dgram {
+    uint16_t port, len;
+    uint8_t data[XP_DGRAM_LEN];
+};
+
+struct xp_poke {
+    uint64_t offset; /* from the load base of the program */
+    uint32_t len;
+    uint8_t data[4];
+};
+
+#define XP_MAX (sizeof(struct xp_head) + XP_FRAMES * sizeof(struct xp_frame) + XP_DGRAMS * sizeof(struct xp_dgram) \
+                + XP_POKES * sizeof(struct xp_poke))
+
+#endif
