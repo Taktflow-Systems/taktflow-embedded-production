@@ -9,15 +9,20 @@ status thresholds, steering tracking/faults, brake tracking/faults,
 motor limiting in degraded/limp states, vehicle state transitions.
 """
 
+import asyncio
 import time
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from plant_sim.battery_model import BatteryModel
-from plant_sim.motor_model import MotorModel
-from plant_sim.steering_model import SteeringModel
-from plant_sim.brake_model import BrakeModel
+from gateway.plant_sim_py.battery_model import BatteryModel
+from gateway.plant_sim_py.motor_model import MotorModel
+from gateway.plant_sim_py.steering_model import SteeringModel
+from gateway.plant_sim_py.brake_model import BrakeModel
+from gateway.plant_sim_py.simulator import PlantSimulator
+
+DBC = str(Path(__file__).resolve().parents[1] / "taktflow_vehicle.dbc")
 
 
 # ---------------------------------------------------------------------------
@@ -63,17 +68,12 @@ class TestBatteryModel:
         assert b.soc == 5
         assert b.status == 0  # critical_UV
 
-    def test_inject_voltage_expires(self):
+    def test_injected_voltage_holds_until_it_is_cleared(self):
         b = BatteryModel()
         b.inject_voltage(8500, 5)
-
-        # Simulate time passing beyond timeout
-        b._override_ts = time.monotonic() - 10.0  # 10s ago, timeout is 8s
-        b.update(0, 0.01)
-
-        # Should revert to nominal physics
-        assert b.voltage_mv == 12600
-        assert b.status == 2  # normal
+        for _ in range(1000):  # 10 s, longer than the old 8 s time limit
+            b.update(0, 0.01)
+        assert b.voltage_mv == 8500
 
     def test_clear_override(self):
         b = BatteryModel()
@@ -328,3 +328,46 @@ class TestBrakeModel:
         assert b.fault
         b.clear_fault()
         assert not b.fault
+
+
+# ---------------------------------------------------------------------------
+# Frame ownership
+# ---------------------------------------------------------------------------
+
+class _RecordingBus:
+    """Stands in for the CAN bus and stops the main loop after some ticks."""
+
+    def __init__(self, ticks):
+        self.ticks = ticks
+        self.sent = set()
+
+    def recv(self, timeout=0):
+        self.ticks -= 1
+        if self.ticks < 0:
+            raise KeyboardInterrupt
+        return None
+
+    def send(self, msg):
+        self.sent.add(msg.arbitration_id)
+
+    def shutdown(self):
+        pass
+
+
+class TestPlantFrameOwnership:
+    # Sensor stimuli, plus two frames no software ECU can produce yet:
+    # the FZC build has no lidar input and no brake fault DTC.
+    PLANT_FRAMES = {
+        "FZC_Virtual_Sensors", "RZC_Virtual_Sensors",
+        "Lidar_Distance", "DTC_Broadcast",
+    }
+
+    def test_plant_sends_no_other_ecu_frame(self):
+        sim = PlantSimulator(DBC)
+        sim.brake.fault = True
+        bus = _RecordingBus(ticks=40)
+        with patch("can.interface.Bus", return_value=bus), \
+                patch.object(PlantSimulator, "_init_mqtt"):
+            asyncio.run(sim.run())
+        names = {sim.encoder.db.get_message_by_frame_id(i).name for i in bus.sent}
+        assert names == self.PLANT_FRAMES

@@ -681,6 +681,18 @@ void test_Encoder_max_speed(void)
     TEST_ASSERT_EQUAL_UINT32(6000u, mock_rte_signals[RZC_SIG_ENCODER_SPEED]);
 }
 
+/** @verifies SWR-RZC-012: the speed reaches the RTE signal that Motor_Status packs */
+void test_Speed_published_to_motor_status_signal(void)
+{
+    Swc_Encoder_MainFunction();
+
+    /* 60 counts per 10ms = 1000 RPM */
+    mock_encoder_count = 60u;
+    Swc_Encoder_MainFunction();
+
+    TEST_ASSERT_EQUAL_UINT32(1000u, mock_rte_signals[RZC_SIG_MOTOR_SPEED]);
+}
+
 /* ==================================================================
  * Test runner
  * ================================================================== */
@@ -695,6 +707,7 @@ int main(void)
     RUN_TEST(test_Zero_speed);
     RUN_TEST(test_Speed_direction_forward);
     RUN_TEST(test_Speed_direction_reverse);
+    RUN_TEST(test_Speed_published_to_motor_status_signal);
 
     /* SWR-RZC-013: Stall Detection */
     RUN_TEST(test_Stall_detected);

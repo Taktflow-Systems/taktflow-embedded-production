@@ -271,27 +271,6 @@ class PlantSimulator:
     # TX methods — all use self.encoder.encode() (DBC + E2E)
     # ------------------------------------------------------------------
 
-    def _tx_motor_status(self):
-        """Send Motor_Status (0x300) every 20ms."""
-        fault_bits = 0
-        if self.motor.overcurrent:
-            fault_bits |= 0x01
-        if self.motor.overtemp:
-            fault_bits |= 0x02
-        if self.motor.stall_fault:
-            fault_bits |= 0x04
-
-        data = self.encoder.encode("Motor_Status", {
-            "Motor_Status_TorqueEcho": int(min(100, self.motor.duty_pct)),
-            "Motor_Status_MotorSpeed_RPM": self.motor.rpm_int,
-            "Motor_Status_MotorDirection": self.motor.direction & 0xFF,
-            "Motor_Status_MotorEnable": 1 if self.motor.enabled else 0,
-            "Motor_Status_MotorFaultStatus": fault_bits,
-        })
-        self.bus.send(can.Message(
-            arbitration_id=self.encoder.get_id("Motor_Status"),
-            data=data, is_extended_id=False))
-
     def _tx_motor_current(self):
         """Send Motor_Current (0x301) every 10ms."""
         data = self.encoder.encode("Motor_Current", {
@@ -604,24 +583,11 @@ class PlantSimulator:
                     self.vehicle_state = VS_RUN
                     log.info("Vehicle state -> RUN (faults cleared)")
 
-                # TX schedule
-                # Every 10ms: lidar, virtual sensors
+                # TX schedule, every 10ms: virtual sensors, and lidar because the
+                # FZC software build has no lidar input of its own
                 self._tx_lidar_distance()
                 self._tx_fzc_virtual_sensors()
                 self._tx_rzc_virtual_sensors()
-
-                # Motor_Status (0x300) re-added at 20 Hz: RZC firmware is
-                # the nominal authority but its encoder count -> RPM chain
-                # loses the plant-sim virtual-sensor speed in this SIL
-                # build, so Motor_Status_MotorSpeed_RPM broadcasts as 0 and
-                # the UI speed gauge stays pinned. Plant-sim already owns
-                # the ground-truth physics RPM; TXing here makes the demo
-                # dashboard match reality while the RZC encoder-feeder wiring
-                # is fixed separately. Last frame on the bus wins on the
-                # gateway decoder side; if RZC ever starts reporting
-                # non-zero speed the two will agree.
-                if self._tick % 2 == 0:
-                    self._tx_motor_status()
 
                 # Every tick (10ms): DTC check — must be frequent enough
                 # to catch transient faults before physics model clears them

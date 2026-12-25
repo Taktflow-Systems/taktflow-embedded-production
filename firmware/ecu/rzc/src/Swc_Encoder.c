@@ -203,6 +203,8 @@ void Swc_Encoder_MainFunction(void)
 
     /* ---- Step 11: Write outputs to RTE --------------------------- */
     (void)Rte_Write(RZC_SIG_ENCODER_SPEED, (uint32)Enc_SpeedRpm);
+    /* Com packs Motor_Status from its own RTE signal, not from ENCODER_SPEED */
+    (void)Rte_Write(RZC_SIG_MOTOR_SPEED,   (uint32)Enc_SpeedRpm);
     (void)Rte_Write(RZC_SIG_ENCODER_DIR,   (uint32)Enc_Direction);
     (void)Rte_Write(RZC_SIG_ENCODER_STALL, (uint32)Enc_StallFault);
 }
