@@ -795,6 +795,7 @@ void test_Fault_stays_reported_while_the_servo_is_disabled(void)
     run_cycles(0, 0, 10u);
     TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[FZC_SIG_STEER_PWM_DISABLE]);
     TEST_ASSERT_EQUAL_UINT32(FZC_STEER_SPI_FAIL, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+    TEST_ASSERT_EQUAL_UINT8(DEM_EVENT_STATUS_FAILED, mock_dem_event_status[FZC_DTC_STEER_SPI_FAIL]);
 }
 
 /** @verifies SWR-FZC-008 — First persistent fault: neutral PWM (level 1) */

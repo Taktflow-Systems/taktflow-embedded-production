@@ -313,17 +313,16 @@ void test_Watchdog_feed_normal(void)
     TEST_ASSERT_EQUAL_UINT8(FZC_DIO_WATCHDOG_CH, mock_dio_last_channel);
 }
 
-/** @verifies SWR-FZC-025 — No watchdog toggle when any fault is active */
-void test_Watchdog_suppressed_on_fault(void)
+/** @verifies SWR-FZC-023, TSR-013 — a reset would clear the latch of a steering fault */
+void test_Watchdog_fed_with_a_steering_fault(void)
 {
-    /* Set a steering fault */
     mock_steer_fault = 1u;
 
     mock_dio_toggle_count = 0u;
     run_cycles(10u);
 
-    /* Watchdog should NOT toggle when a fault is present */
-    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_toggle_count);
+    TEST_ASSERT_TRUE(mock_dio_toggle_count >= 9u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[FZC_SIG_FAULT_MASK] & FZC_FAULT_WATCHDOG);
 }
 
 /* ==================================================================
@@ -367,8 +366,8 @@ void test_No_faults_clean_mask(void)
 /** @verifies SWR-FZC-025 — DTC reported if watchdog feed conditions fail */
 void test_DTC_on_watchdog_fail(void)
 {
-    /* Trigger a fault that suppresses watchdog feed */
-    mock_brake_fault = 1u;
+    /* SHUTDOWN suppresses the watchdog feed */
+    mock_rte_signals[FZC_SIG_VEHICLE_STATE] = FZC_STATE_SHUTDOWN;
 
     run_cycles(5u);
 
@@ -499,8 +498,8 @@ void test_Fault_single_lidar_only(void)
 }
 
 /** @verifies SWR-FZC-025
- *  Fault injection: watchdog suppressed on brake fault only */
-void test_FaultInj_watchdog_suppressed_brake_fault(void)
+ *  Fault injection: watchdog still fed with a brake fault, whose latch a reset would clear (SWR-FZC-023) */
+void test_FaultInj_watchdog_fed_brake_fault(void)
 {
     mock_steer_fault = 0u;
     mock_brake_fault = 1u;
@@ -509,8 +508,7 @@ void test_FaultInj_watchdog_suppressed_brake_fault(void)
     mock_dio_toggle_count = 0u;
     run_cycles(10u);
 
-    /* Watchdog should NOT toggle (brake is critical) */
-    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_toggle_count);
+    TEST_ASSERT_TRUE(mock_dio_toggle_count >= 9u);
 }
 
 /** @verifies SWR-FZC-025
@@ -722,7 +720,7 @@ int main(void)
 
     /* SWR-FZC-025: Watchdog feed */
     RUN_TEST(test_Watchdog_feed_normal);
-    RUN_TEST(test_Watchdog_suppressed_on_fault);
+    RUN_TEST(test_Watchdog_fed_with_a_steering_fault);
 
     /* SWR-FZC-023: Fault aggregation */
     RUN_TEST(test_Fault_aggregation);
@@ -739,7 +737,7 @@ int main(void)
     RUN_TEST(test_Fault_single_steer_only);
     RUN_TEST(test_Fault_single_brake_only);
     RUN_TEST(test_Fault_single_lidar_only);
-    RUN_TEST(test_FaultInj_watchdog_suppressed_brake_fault);
+    RUN_TEST(test_FaultInj_watchdog_fed_brake_fault);
     RUN_TEST(test_FaultInj_watchdog_feeds_with_lidar_fault_only);
     RUN_TEST(test_Safety_status_fault_on_steer);
     RUN_TEST(test_Safety_status_recovers_to_ok);

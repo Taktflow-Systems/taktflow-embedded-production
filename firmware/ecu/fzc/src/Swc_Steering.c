@@ -599,37 +599,37 @@ void Swc_Steering_MainFunction(void)
     /* Plausibility DTC */
     if (new_fault == FZC_STEER_PLAUSIBILITY) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_PLAUSIBILITY, DEM_EVENT_STATUS_FAILED);
-    } else if (Steering_FaultLatched == FALSE) {
+    } else if (Steering_PwmDisableLevel == 0u) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_PLAUSIBILITY, DEM_EVENT_STATUS_PASSED);
     } else {
-        /* Latch active, no new plausibility fault — no change */
+        /* The servo is off: the fault that did it is present, not healed */
     }
 
     /* Range DTC */
     if (new_fault == FZC_STEER_OUT_OF_RANGE) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_RANGE, DEM_EVENT_STATUS_FAILED);
-    } else if (Steering_FaultLatched == FALSE) {
+    } else if (Steering_PwmDisableLevel == 0u) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_RANGE, DEM_EVENT_STATUS_PASSED);
     } else {
-        /* Latch active — no change */
+        /* The servo is off — no change */
     }
 
     /* Timeout DTC */
     if (new_fault == FZC_STEER_CMD_TIMEOUT) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_TIMEOUT, DEM_EVENT_STATUS_FAILED);
-    } else if (Steering_FaultLatched == FALSE) {
+    } else if (Steering_PwmDisableLevel == 0u) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_TIMEOUT, DEM_EVENT_STATUS_PASSED);
     } else {
-        /* Latch active — no change */
+        /* The servo is off — no change */
     }
 
     /* SPI fail DTC */
     if (new_fault == FZC_STEER_SPI_FAIL) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_SPI_FAIL, DEM_EVENT_STATUS_FAILED);
-    } else if (Steering_FaultLatched == FALSE) {
+    } else if (Steering_PwmDisableLevel == 0u) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_SPI_FAIL, DEM_EVENT_STATUS_PASSED);
     } else {
-        /* Latch active — no change */
+        /* The servo is off — no change */
     }
 }
 

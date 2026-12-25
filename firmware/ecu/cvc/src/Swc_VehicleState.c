@@ -472,7 +472,7 @@ static void Swc_VehicleState_ConfirmFault(
             {
                 uint8 fresh_val = 0u;
                 (void)Com_ReceiveSignal(comSignalId, &fresh_val);
-                /* 0x210 comes at once, 0x201 only every 50 ms: waiting for it misses the 50 ms of SG-004 */
+                /* 0x210 comes at once; waiting for 0x201 misses SG-004. One valid event is enough: fail-safe */
                 if ((fresh_val == 0u) && (faultIdx == CVC_FAULT_IDX_BRAKE))
                 {
                     (void)Com_ReceiveSignal(CVC_COM_SIG_BRAKE_FAULT_FAULT_TYPE, &fresh_val);

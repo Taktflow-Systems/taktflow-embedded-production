@@ -223,27 +223,24 @@ void Swc_FzcSafety_MainFunction(void)
     }
 
     /* ----------------------------------------------------------
-     * Step 4: Watchdog feed — 4 conditions must all be true
+     * Step 4: Watchdog feed — all conditions must be true
+     *         A steering or brake fault is none of them (SWR-FZC-023): a reset
+     *         would clear its latch and switch the servo on again (TSR-013).
      * ---------------------------------------------------------- */
     wdg_feed_ok = TRUE;
 
-    /* Condition 1: No critical fault (steering or brake) */
-    if ((fault_mask & (FZC_FAULT_STEER | FZC_FAULT_BRAKE)) != 0u) {
-        wdg_feed_ok = FALSE;
-    }
-
-    /* Condition 2: Vehicle not in SHUTDOWN */
+    /* Condition 1: Vehicle not in SHUTDOWN */
     if (vehicle_state == FZC_STATE_SHUTDOWN) {
         wdg_feed_ok = FALSE;
     }
 
-    /* Condition 3: Self-test passed (or not yet run) */
+    /* Condition 2: Self-test passed (or not yet run) */
     if ((Safety_SelfTestDone == TRUE) &&
         (self_test_result == FZC_SELF_TEST_FAIL)) {
         wdg_feed_ok = FALSE;
     }
 
-    /* Condition 4: Main loop executing (implicit — we are here) */
+    /* Condition 3: Main loop executing (implicit — we are here) */
 
     /* WdgM owns the WDI pin (SWR-BSW-021); this is its safety input */
     WdgM_SetTriggerCondition((boolean)wdg_feed_ok);
