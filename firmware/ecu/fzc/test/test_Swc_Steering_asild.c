@@ -771,8 +771,8 @@ void test_Fault_latches_zero_output(void)
     TEST_ASSERT_EQUAL_UINT16(FZC_STEER_PWM_CENTER_US, mock_pwm_last_duty);
 }
 
-/** @verifies SWR-FZC-008 — 50 fault-free cycles required to clear latch */
-void test_Latch_clear_requires_50_cycles(void)
+/** @verifies SWR-FZC-006, TSR-013 — the servo stays off until a restart, so its fault stays reported too */
+void test_Fault_stays_reported_while_the_servo_is_disabled(void)
 {
     /* Trigger SPI fault */
     mock_iohwab_result = E_NOT_OK;
@@ -781,17 +781,20 @@ void test_Latch_clear_requires_50_cycles(void)
     uint32 fault = mock_rte_signals[FZC_SIG_STEER_FAULT];
     TEST_ASSERT_EQUAL_UINT32(FZC_STEER_SPI_FAIL, fault);
 
-    /* Restore sensor, run 49 fault-free cycles — latch still active */
+    /* Restore sensor: one good cycle later the servo is still off */
     mock_iohwab_result = E_OK;
-    run_cycles(0, 0, 49u);
+    run_cycles(0, 0, 1u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_SPI_FAIL, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+
+    /* 49 fault-free cycles — latch still active */
+    mock_iohwab_result = E_OK;
+    run_cycles(0, 0, 48u);
     TEST_ASSERT_EQUAL_UINT16(FZC_STEER_PWM_CENTER_US, mock_pwm_last_duty);
 
-    /* 50th cycle: latch clears */
-    run_cycles(0, 0, 1u);
-
-    /* After latch clear, fault should be NO_FAULT */
-    fault = mock_rte_signals[FZC_SIG_STEER_FAULT];
-    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_NO_FAULT, fault);
+    /* The latch clears for the count of fault episodes; the servo does not come back, and the CVC has to know */
+    run_cycles(0, 0, 10u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[FZC_SIG_STEER_PWM_DISABLE]);
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_SPI_FAIL, mock_rte_signals[FZC_SIG_STEER_FAULT]);
 }
 
 /** @verifies SWR-FZC-008 — First persistent fault: neutral PWM (level 1) */
@@ -1268,7 +1271,7 @@ int main(void)
 
     /* SWR-FZC-008: Fault latch / 3-level PWM disable */
     RUN_TEST(test_Fault_latches_zero_output);
-    RUN_TEST(test_Latch_clear_requires_50_cycles);
+    RUN_TEST(test_Fault_stays_reported_while_the_servo_is_disabled);
     RUN_TEST(test_PWM_disable_level1);
     RUN_TEST(test_PWM_disable_level2);
     RUN_TEST(test_PWM_disable_level3);

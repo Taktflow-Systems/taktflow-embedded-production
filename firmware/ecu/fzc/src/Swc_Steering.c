@@ -117,6 +117,9 @@ static uint8    Steering_PlausArmed;
 /** PWM disable level (0=none, 1=neutral, 2=Dio, 3=double-Dio) */
 static uint8    Steering_PwmDisableLevel;
 
+/** The fault that disabled the servo; reported as long as the servo is off */
+static uint8    Steering_DisablingFault;
+
 /** Number of distinct fault episodes (for escalation) */
 static uint8    Steering_FaultEpisodeCount;
 
@@ -274,6 +277,7 @@ void Swc_Steering_Init(const Swc_Steering_ConfigType* ConfigPtr)
     Steering_PrevAngle10        = 0;
     Steering_PlausArmed         = FALSE;
     Steering_PwmDisableLevel    = 0u;
+    Steering_DisablingFault     = FZC_STEER_NO_FAULT;
     Steering_FaultEpisodeCount  = 0u;
     Steering_FirstCmdReceived   = FALSE;
 #ifdef SIL_DIAG
@@ -494,6 +498,7 @@ void Swc_Steering_MainFunction(void)
             Steering_FaultEpisodeCount++;
         }
         Steering_FaultLatched = TRUE;
+        Steering_DisablingFault = new_fault;
         Steering_LatchCounter = 0u;
         output10 = 0;
     } else if (Steering_FaultLatched == TRUE) {
@@ -578,6 +583,11 @@ void Swc_Steering_MainFunction(void)
     /* ----------------------------------------------------------
      * Step 13: Write signals to RTE
      * ---------------------------------------------------------- */
+    /* TSR-013: the servo stays off until a restart. Without its fault the CVC would drive on without steering. */
+    if ((Steering_Fault == FZC_STEER_NO_FAULT) && (Steering_PwmDisableLevel > 0u)) {
+        Steering_Fault = Steering_DisablingFault;
+    }
+
     /* Write current angle (as sint16 cast to uint32) */
     (void)Rte_Write(FZC_SIG_STEER_ANGLE, (uint32)((uint16)((sint16)(Steering_CurrentAngle10 / (sint16)DEG_TO_TENTHS))));
     (void)Rte_Write(FZC_SIG_STEER_FAULT, (uint32)Steering_Fault);
