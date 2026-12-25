@@ -4,7 +4,7 @@
  * @date    2026-02-23
  *
  * @details Simulates AS5048A angle sensors for SIL.  Channel-aware defaults:
- *          - Channel 0 (pedal):    dead-zone oscillation 200-800 (torque = 0)
+ *          - Channel 0 (pedal):    rest angle (torque = 0)
  *          - Channel 1+ (steering): center oscillation 8191 ±40 (0° angle)
  *
  *          When SPI_PEDAL_UDP_PORT env var is set (CVC container only),
@@ -40,21 +40,6 @@
 #define SPI_OVERRIDE_STEP   11u      /**< Oscillation step — must be >= stuckThreshold (10) */
 #define SPI_OVERRIDE_RANGE  40u      /**< Max offset from target angle       */
 
-/* ---- Default dead-zone oscillation state (Channel 0 / pedal sensors) ---- */
-
-/**
- * @brief  Simulated pedal sensor angle — oscillates to avoid stuck detection
- *
- * Range 200-800 of 14-bit (0-16383) keeps pedal position in the torque
- * dead zone (position < 67 -> torque = 0), so simulated vehicle stays
- * stationary.  Step 11 per Spi_Hw_Transmit call.
- * Pedal SWC reads 2 sensors per 10ms cycle = 2 Hw_Transmit calls.
- * Sensor-to-sensor delta = 11 (< plausibility threshold 819).
- * Cycle-to-cycle delta per sensor = 22 (>= stuck threshold 10).
- */
-static uint16 spi_sim_angle = 400u;
-static uint8  spi_sim_up    = 1u;
-
 /* ---- Default center oscillation state (Channel 1+ / steering sensors) ---- */
 
 /**
@@ -62,9 +47,8 @@ static uint8  spi_sim_up    = 1u;
  *
  * Raw 8191 = 14-bit midpoint → 0° actual angle.
  * Oscillation ±40 raw gives ±0.2° — well within 5° plausibility threshold.
- * Without this, channels > 0 would use the pedal dead-zone (200-800) which
- * maps to -44° to -41° steering angle and instantly triggers a plausibility
- * fault against the 0° commanded position.
+ * Without this, channels > 0 would read the pedal rest value, which maps to
+ * -43° and faults against the 0° commanded position.
  */
 static uint16 spi_steer_default_offset = 0u;
 static uint8  spi_steer_default_up     = 1u;
@@ -172,7 +156,7 @@ Std_ReturnType Spi_Hw_Init(void)
  * @details When UDP override is active, returns the target angle with
  *          oscillation (step 7, range +40) to satisfy Swc_Pedal
  *          stuck-detection and plausibility checks.
- *          When no override, oscillates 200-800 (dead zone = torque 0).
+ *          When no override, the pedal reads its rest angle (torque 0).
  */
 Std_ReturnType Spi_Hw_Transmit(uint8 Channel, const uint16* TxBuf,
                                 uint16* RxBuf, uint8 Length)
@@ -291,34 +275,15 @@ Std_ReturnType Spi_Hw_Transmit(uint8 Channel, const uint16* TxBuf,
         }
         else if (Channel == 0u)
         {
-            /* Channel 0 (pedal): dead-zone oscillation (200-800).
-             * Maps to pedal position < 67 → torque = 0, vehicle stays still. */
-            RxBuf[0] = spi_sim_angle & 0x3FFFu;
-
-            if (spi_sim_up != 0u)
-            {
-                spi_sim_angle += 7u;
-                if (spi_sim_angle > 800u)
-                {
-                    spi_sim_up = 0u;
-                }
-            }
-            else
-            {
-                spi_sim_angle -= 7u;
-                if (spi_sim_angle < 200u)
-                {
-                    spi_sim_up = 1u;
-                }
-            }
+            /* Channel 0 (pedal): released. A resting pedal does not move (SWR-CVC-004). */
+            RxBuf[0] = IOHWAB_PEDAL_REST_RAW;
         }
         else
         {
             /* Channel 1+ (steering): center position with oscillation.
              * Raw 8191 = 14-bit midpoint → 0° actual angle.
              * Oscillation ±40 raw → ±0.2° (within 5° plausibility threshold).
-             * Prevents false steering plausibility fault from pedal dead-zone
-             * values (200-800 → -44°) that would fire on every boot. */
+             * A pedal rest value here would read as -43° and fault at boot. */
             uint16 center = 8191u;
             RxBuf[0] = (uint16)((center + spi_steer_default_offset) & 0x3FFFu);
 

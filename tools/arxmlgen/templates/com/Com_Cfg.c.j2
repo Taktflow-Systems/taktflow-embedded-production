@@ -54,6 +54,23 @@ static const Com_SignalConfigType {{ ecu.name }}_rx_signal_config[] = {
 };
 
 #define {{ ecu.prefix }}_COM_RX_SIGNAL_COUNT  (sizeof({{ ecu.name }}_rx_signal_config) / sizeof({{ ecu.name }}_rx_signal_config[0]))
+{% set safe = [] %}
+{% for pdu in ecu.rx_pdus %}
+{% for sig in pdu.signals %}
+{% if sig.e2e_safe_value %}
+{% set _ = safe.append(sig) %}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% if safe %}
+
+/* RX values while the PDU fails E2E; every signal not listed takes 0 */
+static const Com_RxSafeValueType {{ ecu.name }}_rx_safe_values[] = {
+{% for sig in safe %}
+    { {{ ecu.prefix }}_SIG_{{ sig.name | upper_snake }}, {{ sig.e2e_safe_value }}u },
+{% endfor %}
+};
+{% endif %}
 
 /* Legacy combined table — used by Com_SendSignal / Com_ReceiveSignal.
  * TX signals first (indexed by FZC_COM_SIG_* TX defines), then RX signals.
@@ -121,6 +138,10 @@ const Com_ConfigType {{ ecu.name }}_com_config = {
     .rxSignalCount   = {{ ecu.prefix }}_COM_RX_SIGNAL_COUNT,
     .txPduConfig     = {{ ecu.name }}_tx_pdu_config,
     .txPduCount      = (uint8){{ ecu.prefix }}_COM_TX_PDU_COUNT,
+{% if safe %}
+    .rxSafeValues    = {{ ecu.name }}_rx_safe_values,
+    .rxSafeValueCount = (uint8)(sizeof({{ ecu.name }}_rx_safe_values) / sizeof({{ ecu.name }}_rx_safe_values[0])),
+{% endif %}
     .rxPduConfig     = {{ ecu.name }}_rx_pdu_config,
     .rxPduCount      = (uint8){{ ecu.prefix }}_COM_RX_PDU_COUNT,
     .mainFunctionPeriodMs = {{ ecu.rte_period_ms | default(10) }}u,

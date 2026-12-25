@@ -17,7 +17,9 @@ import struct
 
 PEDAL_UDP_PORT = int(os.environ.get("SPI_PEDAL_UDP_PORT", "9100"))
 PEDAL_OVERRIDE_CLEAR = 0xFFFF
-PEDAL_NEUTRAL_ANGLE = 0x0000
+# 0x0000 and 0x3FFF are sensor faults (SSR-CVC-005): the mounted sensor never reaches them (offset assumed)
+PEDAL_NEUTRAL_ANGLE = 410          # IOHWAB_PEDAL_REST_RAW
+PEDAL_FULL_ANGLE = 16383 - 410
 ESTOP_ACTIVATE = 0xE500
 ESTOP_CLEAR = 0xE5FF
 
@@ -37,12 +39,13 @@ def pedal_pct_to_angle(pct: float) -> int:
       10% pedal -> position 100 -> angle 1638
       50% pedal -> position 500 -> angle 8191
       95% pedal -> position 950 -> angle 15563
+      100% pedal -> PEDAL_FULL_ANGLE
     """
     position = int(pct * _POSITION_MAX / 100.0)
     # Ensure above dead zone so torque is non-zero
     position = max(_DEAD_ZONE + 1, min(_POSITION_MAX, position))
     angle = (position * _SENSOR_MAX) // _POSITION_MAX
-    return min(angle, _SENSOR_MAX)
+    return min(angle, PEDAL_FULL_ANGLE)
 
 
 def send_pedal_override(angle: int,

@@ -14,10 +14,15 @@ void Det_ReportError(uint16 ModuleId, uint8 InstanceId, uint8 ApiId, uint8 Error
 void SchM_Enter_Exclusive(void) {}
 void SchM_Exit_Exclusive(void) {}
 
-/* Rte stub */
+/* Rte stub: keeps the last value written per signal for the tests */
+uint32 stub_rte_value[32];
+
+/* cleared by the tests that read it */
 Std_ReturnType Rte_Write(uint16 SignalId, uint32 Value)
 {
-    (void)SignalId; (void)Value;
+    if (SignalId < 32u) {
+        stub_rte_value[SignalId] = Value;
+    }
     return E_OK;
 }
 

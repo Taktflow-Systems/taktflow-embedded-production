@@ -29,6 +29,19 @@ static inline uint32 Main_TickAdvance(uint32 last, uint32 now, uint32 period)
 }
 
 /**
+ * @brief  New "last run" time of a block that runs watchdog supervision cycles
+ * @return last + period, or now when a whole period was lost: a replayed cycle has no checkpoints
+ * @note   Reentrant, no state.
+ */
+static inline uint32 Main_TickSupervision(uint32 last, uint32 now, uint32 period)
+{
+    if ((last == 0u) || ((now - last) >= (2u * period))) {
+        return now;
+    }
+    return last + period;
+}
+
+/**
  * @brief  Call a 1 ms tick function once for every millisecond of a slower loop
  * @param  tick      tick function, e.g. Rte_MainFunction
  * @param  elapsed   loop period in ms

@@ -44,16 +44,6 @@ RX_BRAKE_COMMAND = 0x103
 RX_ESTOP = 0x001
 RX_SC_RELAY_STATUS = 0x013
 
-# DTC codes — 24-bit big-endian, must match firmware Dem_SetDtcCode() values
-# DBC DTC_Broadcast_Number is 16-bit, so only lower 16 bits are sent.
-DTC_OVERCURRENT = 0x00E301   # RZC: Dem_SetDtcCode(RZC_DTC_OVERCURRENT, 0x00E301u)
-DTC_STEER_FAULT = 0x00D001   # FZC: Dem_SetDtcCode(FZC_DTC_STEER_PLAUSIBILITY, 0x00D001u)
-DTC_BRAKE_FAULT = 0x00E202   # FZC: no firmware Dem equivalent yet — keep for plant-sim
-DTC_BATTERY_UV  = 0x00E401   # RZC: Dem_SetDtcCode(RZC_DTC_BATTERY, 0x00E401u)
-
-# ECU source IDs
-ECU_FZC = 2
-ECU_RZC = 3
 
 # Vehicle state codes
 VS_INIT = 0
@@ -87,9 +77,6 @@ class PlantSimulator:
         self.vehicle_state = VS_INIT
         self._startup_ticks = 0  # counts ticks since start (300 = 3s)
 
-        # DTC tracking — only fire each DTC once until cleared
-        self._active_dtcs: set[int] = set()
-        self._dtc_occurrence: dict[int, int] = {}
 
         # Timing counters (10ms base tick)
         self._tick = 0
@@ -189,7 +176,6 @@ class PlantSimulator:
             self.steering.reset_state()
             self.brake.reset_state()
             self.battery.reset_state()
-            self._active_dtcs.clear()
             # Reset vehicle state machine — without this, plant-sim stays
             # stuck in SAFE_STOP/LIMP/DEGRADED after fault injection tests,
             # causing physics to apply emergency braking indefinitely.
@@ -216,7 +202,6 @@ class PlantSimulator:
                     self.steering.clear_fault()
                     self.brake.clear_fault()
                     self.battery.clear_override()
-                    self._active_dtcs.clear()
                     self.sc_relay_killed = False
                     self.vehicle_state = VS_INIT
                     self._startup_ticks = 0
@@ -318,38 +303,6 @@ class PlantSimulator:
             arbitration_id=self.encoder.get_id("Battery_Status"),
             data=data, is_extended_id=False))
 
-    def _send_dtc(self, dtc_code: int, ecu_source: int):
-        """Send DTC_Broadcast (0x500, 8 bytes, no E2E). Only fires once per DTC."""
-        if dtc_code in self._active_dtcs:
-            return
-        self._active_dtcs.add(dtc_code)
-        count = self._dtc_occurrence.get(dtc_code, 0) + 1
-        self._dtc_occurrence[dtc_code] = count
-
-        data = self.encoder.encode("DTC_Broadcast", {
-            "DTC_Broadcast_Number": dtc_code & 0xFFFF,
-            "DTC_Broadcast_Status": 0x01,
-            "DTC_Broadcast_ECU_Source": ecu_source & 0xFF,
-            "DTC_Broadcast_OccurrenceCount": min(255, count),
-            "DTC_Broadcast_FreezeFrame0": 0,
-            "DTC_Broadcast_FreezeFrame1": 0,
-        })
-        self.bus.send(can.Message(
-            arbitration_id=self.encoder.get_id("DTC_Broadcast"),
-            data=data, is_extended_id=False))
-        log.info("DTC 0x%06X from ECU %d (occurrence %d)", dtc_code, ecu_source, count)
-
-    def _check_and_send_dtcs(self):
-        """Check fault conditions and send DTCs for faults that have no
-        firmware Dem equivalent yet.  DTCs handled by ECU firmware:
-          - Overcurrent (0xE301): RZC Swc_Motor.c
-          - Battery UV  (0xE401): RZC Swc_Battery.c
-          - Steer fault (0xD001): FZC Swc_Steering.c
-        Only brake fault still needs plant-sim DTC (no FZC Dem for it yet).
-        """
-        if self.brake.fault:
-            self._send_dtc(DTC_BRAKE_FAULT, ECU_FZC)
-
     def _tx_steering_status(self):
         """Send Steering_Status (0x200) every 20ms.
 
@@ -409,18 +362,6 @@ class PlantSimulator:
         })
         self.bus.send(can.Message(
             arbitration_id=self.encoder.get_id("Vehicle_State"),
-            data=data, is_extended_id=False))
-
-    def _tx_lidar_distance(self):
-        """Send Lidar_Distance (0x220) every 10ms."""
-        data = self.encoder.encode("Lidar_Distance", {
-            "Lidar_Distance_Range_cm": self.lidar.distance_cm,
-            "Lidar_Distance_SignalStrength": self.lidar.signal_strength,
-            "Lidar_Distance_ObstacleZone": self.lidar.obstacle_zone,
-            "Lidar_Distance_SensorStatus": 0x01 if self.lidar.fault else 0x00,
-        })
-        self.bus.send(can.Message(
-            arbitration_id=self.encoder.get_id("Lidar_Distance"),
             data=data, is_extended_id=False))
 
     def _tx_fzc_virtual_sensors(self):
@@ -583,15 +524,9 @@ class PlantSimulator:
                     self.vehicle_state = VS_RUN
                     log.info("Vehicle state -> RUN (faults cleared)")
 
-                # TX schedule, every 10ms: virtual sensors, and lidar because the
-                # FZC software build has no lidar input of its own
-                self._tx_lidar_distance()
+                # TX schedule, every 10ms: sensor stimuli only, all other frames have an owning ECU
                 self._tx_fzc_virtual_sensors()
                 self._tx_rzc_virtual_sensors()
-
-                # Every tick (10ms): DTC check — must be frequent enough
-                # to catch transient faults before physics model clears them
-                self._check_and_send_dtcs()
 
                 self._tick += 1
 

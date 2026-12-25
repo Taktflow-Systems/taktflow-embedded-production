@@ -13,12 +13,19 @@
 static jmp_buf loop_left;
 static uint32  mock_slots[256];
 static uint16  mock_ticks;
+static uint32  mock_rte_calls;
 
 /** @verifies SWR-BCM-012 -- alive counter and ECU id are in the slots Com sends */
 void test_heartbeat_reaches_the_signals_com_sends(void)
 {
     TEST_ASSERT_EQUAL_UINT32(6u, mock_slots[BCM_SIG_BCM_HEARTBEAT_ECU_ID]);
     TEST_ASSERT_EQUAL_UINT32(1u, mock_slots[BCM_SIG_BCM_HEARTBEAT_ALIVE_COUNTER]);
+}
+
+/** @verifies SWR-BCM-012 -- the 1 ms scheduler gets every millisecond of the 10 ms loop */
+void test_scheduler_runs_once_per_millisecond(void)
+{
+    TEST_ASSERT_EQUAL_UINT32((uint32)TICKS_TO_RUN * BCM_RTE_PERIOD_MS, mock_rte_calls);
 }
 
 void setUp(void) { }
@@ -32,6 +39,7 @@ int main(void)
 
     UNITY_BEGIN();
     RUN_TEST(test_heartbeat_reaches_the_signals_com_sends);
+    RUN_TEST(test_scheduler_runs_once_per_millisecond);
     return UNITY_END();
 }
 
@@ -61,7 +69,7 @@ void Sil_Time_Sleep(uint32 us) { mock_now_us += us; }
 uint32 Sil_Time_GetTickUs(void) { return mock_now_us; }
 void Can_MainFunction_Read(void) { }
 void Com_MainFunction_Rx(void) { }
-void Rte_MainFunction(void) { }
+void Rte_MainFunction(void) { mock_rte_calls++; }
 void Can_MainFunction_Write(void) { }
 
 void Com_MainFunction_Tx(void)

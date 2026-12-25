@@ -355,12 +355,8 @@ class _RecordingBus:
 
 
 class TestPlantFrameOwnership:
-    # Sensor stimuli, plus two frames no software ECU can produce yet:
-    # the FZC build has no lidar input and no brake fault DTC.
-    PLANT_FRAMES = {
-        "FZC_Virtual_Sensors", "RZC_Virtual_Sensors",
-        "Lidar_Distance", "DTC_Broadcast",
-    }
+    # Sensor stimuli only: every other frame has an owning ECU in the DBC (XP-02).
+    PLANT_FRAMES = {"FZC_Virtual_Sensors", "RZC_Virtual_Sensors"}
 
     def test_plant_sends_no_other_ecu_frame(self):
         sim = PlantSimulator(DBC)

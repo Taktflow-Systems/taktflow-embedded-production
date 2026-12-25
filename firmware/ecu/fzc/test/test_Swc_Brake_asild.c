@@ -1092,6 +1092,16 @@ void test_Timeout_when_frames_fail_E2E(void)
     TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_CMD_TIMEOUT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
 }
 
+/** @verifies TSR-024 -- the E2E failure of the command asks for full brake on the first cycle */
+void test_E2E_fail_brakes_at_once(void)
+{
+    run_cycles(30u, 3u);
+    mock_rx_quality = COM_SIGNAL_QUALITY_E2E_FAIL;
+    Swc_Brake_MainFunction();
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_CMD_TIMEOUT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    TEST_ASSERT_EQUAL_UINT16(100u, mock_pwm_last_duty);
+}
+
 /** @verifies SWR-FZC-011 -- the last valid brake force is held until the timeout */
 void test_Command_held_while_reception_gap(void)
 {
@@ -1384,6 +1394,7 @@ int main(void)
 
     RUN_TEST(test_Timeout_when_frames_stop_and_value_stays);
     RUN_TEST(test_Timeout_when_frames_fail_E2E);
+    RUN_TEST(test_E2E_fail_brakes_at_once);
     RUN_TEST(test_Command_held_while_reception_gap);
     RUN_TEST(test_Internal_brake_request_applies_without_reception);
     RUN_TEST(test_Auto_brake_not_released_without_commands);

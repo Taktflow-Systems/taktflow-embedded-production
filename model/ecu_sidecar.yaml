@@ -3,6 +3,11 @@
 # ============================================================
 
 # Routing overrides for multi-sender messages (DBC allows only one sender)
+# Value a receiver takes when the E2E check of the PDU fails for good (default 0).
+# An E-stop that cannot be read is active (SG-008).
+com_e2e_safe_values:
+  EStop_Broadcast_Active: 1
+
 message_routing:
   DTC_Broadcast:
     additional_tx_ecus: [fzc, rzc, sc, bcm, icu, tcu]
@@ -147,9 +152,10 @@ ecus:
         period_ms: 10
         priority: 2
         wdgm_se_id: 0xFF
+      # Above the CAN monitor: it must see the stopped controller before CanSM restarts it (SWR-CVC-024)
       Can_MainFunction_BusOff:
         period_ms: 10
-        priority: 1
+        priority: 6
         wdgm_se_id: 0xFF
 
     # OSEK OS config (S-OS-11). bsw_slot_periods = super-loop BSW slots

@@ -44,7 +44,8 @@ static const char * const diag_event_names[CVC_EVT_COUNT] = {
     "ESTOP", "SC_KILL",
     "FAULT_CLR", "CAN_RESTORED", "VEH_STOPPED",
     "MOTOR_CUTOFF", "BRAKE_FAULT", "STEER_FAULT",
-    "BATT_WARN", "BATT_CRIT", "CREEP"
+    "BATT_WARN", "BATT_CRIT", "CREEP",
+    "THERMAL_WARN", "THERMAL_LIMP", "THERMAL_STOP"
 };
 #else
 #define VSM_DIAG(fmt, ...) ((void)0)
@@ -95,7 +96,10 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_STEERING_FAULT     -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_WARN       -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_CRIT       -> (invalid)    */
-        CVC_STATE_INVALID      /* EVT_CREEP_FAULT        -> (invalid)    */
+        CVC_STATE_INVALID,     /* EVT_CREEP_FAULT        -> (invalid)    */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
+        CVC_STATE_INVALID      /* EVT_THERMAL_STOP       */
     },
     /* CVC_STATE_RUN */
     {
@@ -115,7 +119,10 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_SAFE_STOP,   /* EVT_STEERING_FAULT     -> SAFE_STOP (ASIL D)   */
         CVC_STATE_DEGRADED,    /* EVT_BATTERY_WARN       -> DEGRADED (graceful degradation) */
         CVC_STATE_LIMP,        /* EVT_BATTERY_CRIT       -> LIMP (reduced torque + speed limit) */
-        CVC_STATE_SAFE_STOP    /* EVT_CREEP_FAULT        -> SAFE_STOP    */
+        CVC_STATE_SAFE_STOP,   /* EVT_CREEP_FAULT        -> SAFE_STOP    */
+        CVC_STATE_DEGRADED,    /* EVT_THERMAL_WARN       */
+        CVC_STATE_DEGRADED,    /* EVT_THERMAL_LIMP       */
+        CVC_STATE_SAFE_STOP    /* EVT_THERMAL_STOP       */
     },
     /* CVC_STATE_DEGRADED */
     {
@@ -135,7 +142,10 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_SAFE_STOP,   /* EVT_STEERING_FAULT     -> SAFE_STOP    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_WARN       -> (already degraded) */
         CVC_STATE_LIMP,        /* EVT_BATTERY_CRIT       -> LIMP         */
-        CVC_STATE_SAFE_STOP    /* EVT_CREEP_FAULT        -> SAFE_STOP    */
+        CVC_STATE_SAFE_STOP,   /* EVT_CREEP_FAULT        -> SAFE_STOP    */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
+        CVC_STATE_LIMP,        /* EVT_THERMAL_LIMP       */
+        CVC_STATE_SAFE_STOP    /* EVT_THERMAL_STOP       */
     },
     /* CVC_STATE_LIMP */
     {
@@ -155,7 +165,10 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_SAFE_STOP,   /* EVT_STEERING_FAULT     -> SAFE_STOP    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_WARN       -> (invalid)    */
         CVC_STATE_SAFE_STOP,   /* EVT_BATTERY_CRIT       -> SAFE_STOP    */
-        CVC_STATE_SAFE_STOP    /* EVT_CREEP_FAULT        -> SAFE_STOP    */
+        CVC_STATE_SAFE_STOP,   /* EVT_CREEP_FAULT        -> SAFE_STOP    */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
+        CVC_STATE_SAFE_STOP    /* EVT_THERMAL_STOP       */
     },
     /* CVC_STATE_SAFE_STOP */
     {
@@ -175,7 +188,10 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_STEERING_FAULT     -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_WARN       -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_CRIT       -> (invalid)    */
-        CVC_STATE_INVALID      /* EVT_CREEP_FAULT        -> (invalid)    */
+        CVC_STATE_INVALID,     /* EVT_CREEP_FAULT        -> (invalid)    */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
+        CVC_STATE_INVALID      /* EVT_THERMAL_STOP       */
     },
     /* CVC_STATE_SHUTDOWN */
     {
@@ -195,7 +211,10 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_STEERING_FAULT     -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_WARN       -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_BATTERY_CRIT       -> (invalid)    */
-        CVC_STATE_INVALID      /* EVT_CREEP_FAULT        -> (invalid)    */
+        CVC_STATE_INVALID,     /* EVT_CREEP_FAULT        -> (invalid)    */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
+        CVC_STATE_INVALID      /* EVT_THERMAL_STOP       */
     }
 };
 
@@ -399,6 +418,7 @@ void Swc_VehicleState_OnEvent(uint8 event)
             case CVC_EVT_PEDAL_FAULT_DUAL:   latch_idx = CVC_LATCH_IDX_PEDAL_DUAL;   break;
             case CVC_EVT_CAN_TIMEOUT_DUAL:   latch_idx = CVC_LATCH_IDX_CAN_DUAL;     break;
             case CVC_EVT_BATTERY_CRIT:       latch_idx = CVC_LATCH_IDX_BATTERY_CRIT; break;
+            case CVC_EVT_THERMAL_STOP:       latch_idx = CVC_LATCH_IDX_THERMAL;      break;
             default: break;
         }
         if (latch_idx != 0xFFu)
@@ -509,6 +529,7 @@ void Swc_VehicleState_MainFunction(void)
     uint32 motor_speed     = 0u;
     uint32 torque_request  = 0u;
     uint32 pedal_position  = 0u;
+    uint32 derating        = 100u;
 
     if (initialized != TRUE)
     {
@@ -529,6 +550,12 @@ void Swc_VehicleState_MainFunction(void)
     (void)Rte_Read(CVC_SIG_MOTOR_SPEED,    &motor_speed);
     (void)Rte_Read(CVC_SIG_TORQUE_REQUEST, &torque_request);
     (void)Rte_Read(CVC_SIG_PEDAL_POSITION, &pedal_position);
+    (void)Rte_Read(CVC_SIG_MOTOR_TEMPERATURE_DERATING_PERCENT, &derating);
+
+    /* Before the first frame and after a timeout Com holds 0, which is no derating report */
+    if (Com_GetRxPduQuality(CVC_COM_RX_MOTOR_TEMPERATURE) == COM_SIGNAL_QUALITY_TIMED_OUT) {
+        derating = 100u;
+    }
 
     /* If Motor_Status PDU timed out, Com zeroed motor_fault_rzc to 0.
      * Treat timed-out signal as fault (1) — not "OK" (0). Prevents false
@@ -748,6 +775,30 @@ void Swc_VehicleState_MainFunction(void)
     }
 #endif
 
+    /* Motor derating of the RZC decides the vehicle state (TSR-009) */
+#ifndef PLATFORM_HIL
+    if ((current_state != CVC_STATE_INIT) && (post_init_grace_counter == 0u))
+    {
+        if (derating == 0u)
+        {
+            Swc_VehicleState_OnEvent(CVC_EVT_THERMAL_STOP);
+        }
+        else if (derating == 50u)
+        {
+            /* From RUN this gives DEGRADED first, then LIMP: one step at a time (FSR-019) */
+            Swc_VehicleState_OnEvent(CVC_EVT_THERMAL_LIMP);
+        }
+        else if (derating == 75u)
+        {
+            Swc_VehicleState_OnEvent(CVC_EVT_THERMAL_WARN);
+        }
+        else
+        {
+            /* Full power: nothing to report; LIMP has no way back (FSR-019) */
+        }
+    }
+#endif
+
     /* Creep guard (SG-012 / HE-017 ASIL D) — detect torque at standstill
      * without driver intent.  Uses latching detection: once torque appears
      * while motor is at standstill, keep counting even as motor spins up
@@ -803,6 +854,7 @@ void Swc_VehicleState_MainFunction(void)
      *   - pedal_fault    (EVT_PEDAL_FAULT_SINGLE -> DEGRADED)
      *   - motor_cutoff   (EVT_MOTOR_CUTOFF -> DEGRADED)
      *   - battery_status (EVT_BATTERY_WARN -> DEGRADED) — must be NORMAL(2)
+     *   - derating       (EVT_THERMAL_WARN -> DEGRADED)
      * Also check brake_fault for robustness: if brake_fault is non-zero
      * but not yet confirmed, premature clear would bounce RUN->SAFE_STOP
      * instead of the correct DEGRADED->SAFE_STOP path. */
@@ -811,7 +863,8 @@ void Swc_VehicleState_MainFunction(void)
         (motor_cutoff == 0u) &&
         (motor_fault_rzc == 0u) &&
         (brake_fault == 0u) &&
-        (battery_status == 2u))
+        (battery_status == 2u) &&
+        (derating != 75u) && (derating != 50u) && (derating != 0u))
     {
         Swc_VehicleState_OnEvent(CVC_EVT_FAULT_CLEARED);
     }
@@ -900,7 +953,9 @@ void Swc_VehicleState_MainFunction(void)
             steering_fault, /* CVC_LATCH_IDX_STEERING     */
             pedal_fault,    /* CVC_LATCH_IDX_PEDAL_DUAL   */
             ((fzc_comm == CVC_COMM_TIMEOUT) && (rzc_comm == CVC_COMM_TIMEOUT)) ? 1u : 0u,  /* CVC_LATCH_IDX_CAN_DUAL */
-            (battery_status != 2u) ? 1u : 0u  /* CVC_LATCH_IDX_BATTERY_CRIT — clear when NORMAL(2) */
+            (battery_status != 2u) ? 1u : 0u,  /* CVC_LATCH_IDX_BATTERY_CRIT — clear when NORMAL(2) */
+            0u,                                /* CVC_LATCH_IDX_CREEP        */
+            (derating == 0u) ? 1u : 0u         /* CVC_LATCH_IDX_THERMAL      */
         };
 
         uint8 all_latches_clear = TRUE;

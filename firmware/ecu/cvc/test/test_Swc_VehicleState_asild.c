@@ -42,6 +42,8 @@ typedef uint8 Std_ReturnType;
 #define CVC_SIG_SC_RELAY_KILL     31u
 #define CVC_SIG_BATTERY_STATUS    32u
 #define CVC_SIG_MOTOR_FAULT_RZC   33u
+#define CVC_SIG_MOTOR_TEMPERATURE_DERATING_PERCENT  34u
+#define CVC_COM_RX_MOTOR_TEMPERATURE  13u   /* CAN 0x302 */
 #define CVC_SIG_PEDAL_POSITION    18u
 #define CVC_SIG_MOTOR_SPEED       25u
 /* Heartbeat OperatingMode mirror written each cycle (from Cvc_Cfg.h) */
@@ -77,7 +79,10 @@ typedef uint8 Std_ReturnType;
 #define CVC_EVT_BATTERY_WARN      14u
 #define CVC_EVT_BATTERY_CRIT      15u
 #define CVC_EVT_CREEP_FAULT       16u
-#define CVC_EVT_COUNT             17u
+#define CVC_EVT_THERMAL_WARN      17u
+#define CVC_EVT_THERMAL_LIMP      18u
+#define CVC_EVT_THERMAL_STOP      19u
+#define CVC_EVT_COUNT             20u
 
 #define CVC_COMM_OK                 0u
 #define CVC_COMM_TIMEOUT            1u
@@ -102,7 +107,8 @@ typedef uint8 Std_ReturnType;
 #define CVC_LATCH_IDX_CAN_DUAL          6u
 #define CVC_LATCH_IDX_BATTERY_CRIT      7u
 #define CVC_LATCH_IDX_CREEP             8u
-#define CVC_LATCH_COUNT                 9u
+#define CVC_LATCH_IDX_THERMAL           9u
+#define CVC_LATCH_COUNT                10u
 
 /* ECU IDs (from Cvc_Cfg.h) */
 #define CVC_ECU_ID_CVC              0x01u
@@ -306,6 +312,7 @@ void setUp(void)
     /* Battery status 0 = DISABLE_LOW (critical).  Default to NORMAL(2)
      * so battery-fault logic does not interfere with unrelated tests. */
     mock_rte_signals[CVC_SIG_BATTERY_STATUS] = 2u;
+    mock_rte_signals[CVC_SIG_MOTOR_TEMPERATURE_DERATING_PERCENT] = 100u;
     /* SC relay: 1=energized (OK), 0=killed.  Default to OK so relay-kill
      * logic does not interfere with unrelated tests. */
     mock_rte_signals[CVC_SIG_SC_RELAY_KILL] = 1u;
@@ -371,6 +378,72 @@ static void get_to_run(void)
     {
         Swc_VehicleState_MainFunction();
     }
+}
+
+/* ------------------------------------------------------------------
+ * TSR-009: vehicle state follows the motor derating reported by the RZC
+ * ------------------------------------------------------------------ */
+
+static void run_derating(uint32 percent, uint16 cycles)
+{
+    uint16 i;
+    mock_rte_signals[CVC_SIG_MOTOR_TEMPERATURE_DERATING_PERCENT] = percent;
+    for (i = 0u; i < cycles; i++) {
+        Swc_VehicleState_MainFunction();
+    }
+}
+
+/** @verifies TSR-009 — 75 % (60..79 degC) is DEGRADED and stays DEGRADED */
+void test_Derating_75_is_degraded(void)
+{
+    get_to_run();
+    run_derating(75u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    run_derating(75u, 50u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    run_derating(100u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-009, FSR-019 — 50 % (80..99 degC) is LIMP, one step at a time, with no way back */
+void test_Derating_50_is_limp(void)
+{
+    get_to_run();
+    run_derating(50u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    run_derating(50u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
+    run_derating(100u, 20u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-009 — 0 % (100 degC or sensor fault) is SAFE_STOP */
+void test_Derating_0_is_safe_stop(void)
+{
+    get_to_run();
+    run_derating(0u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+    run_derating(0u, 500u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-009 — a value of a timed out message is not judged */
+void test_Derating_ignored_when_message_timed_out(void)
+{
+    get_to_run();
+    mock_com_rx_pdu_quality[CVC_COM_RX_MOTOR_TEMPERATURE] = COM_SIGNAL_QUALITY_TIMED_OUT;
+    run_derating(0u, 20u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-009 — cooling does not end a DEGRADED state that another fault holds */
+void test_Derating_cleared_keeps_other_fault(void)
+{
+    get_to_run();
+    run_derating(75u, 1u);
+    mock_rte_signals[CVC_SIG_BATTERY_STATUS] = 1u;
+    run_derating(100u, 5u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
 }
 
 /* ==================================================================
@@ -1589,6 +1662,13 @@ int main(void)
     RUN_TEST(test_ConfirmFault_suppressed_during_INIT);
     RUN_TEST(test_INIT_to_RUN_resets_fault_counters);
     RUN_TEST(test_real_fault_after_RUN_fresh_confirmation);
+
+    /* TSR-009: motor derating */
+    RUN_TEST(test_Derating_75_is_degraded);
+    RUN_TEST(test_Derating_50_is_limp);
+    RUN_TEST(test_Derating_0_is_safe_stop);
+    RUN_TEST(test_Derating_ignored_when_message_timed_out);
+    RUN_TEST(test_Derating_cleared_keeps_other_fault);
 
     return UNITY_END();
 }

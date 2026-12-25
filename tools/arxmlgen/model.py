@@ -28,6 +28,7 @@ class Signal:
     max_value: float = 0.0
     e2e_protected: bool = False
     e2e_data_id: int | None = None
+    e2e_safe_value: int = 0  # taken by a receiver when the PDU fails E2E (sidecar com_e2e_safe_values)
 
 
 @dataclass

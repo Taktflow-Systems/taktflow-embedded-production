@@ -164,7 +164,10 @@
 #define CVC_EVT_BATTERY_WARN        14u
 #define CVC_EVT_BATTERY_CRIT        15u
 #define CVC_EVT_CREEP_FAULT         16u
-#define CVC_EVT_COUNT               17u
+#define CVC_EVT_THERMAL_WARN        17u  /* motor derating 75 % (TSR-009) */
+#define CVC_EVT_THERMAL_LIMP        18u  /* motor derating 50 % */
+#define CVC_EVT_THERMAL_STOP        19u  /* motor derating 0 % */
+#define CVC_EVT_COUNT               20u
 #define CVC_STATE_INVALID          0xFFu
 
 /* Pedal fault enum */
@@ -222,7 +225,8 @@
 #define CVC_LATCH_IDX_CAN_DUAL          6u
 #define CVC_LATCH_IDX_BATTERY_CRIT      7u
 #define CVC_LATCH_IDX_CREEP             8u
-#define CVC_LATCH_COUNT                 9u
+#define CVC_LATCH_IDX_THERMAL           9u
+#define CVC_LATCH_COUNT                10u
 
 /* Creep guard */
 #define CVC_CREEP_SPEED_THRESH      50u

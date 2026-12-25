@@ -163,6 +163,44 @@ static void com_clear_signal(const Com_SignalConfigType* sig)
     }
 }
 
+/* Value of a signal while its PDU fails E2E: the configured safe value, else 0 */
+static uint32 com_safe_value(const Com_SignalConfigType* sig)
+{
+    uint8 i;
+    if (com_config->rxSafeValues != NULL_PTR) {
+        for (i = 0u; i < com_config->rxSafeValueCount; i++) {
+            if (com_config->rxSafeValues[i].RteSignalId == sig->RteSignalId) {
+                return com_config->rxSafeValues[i].Value;
+            }
+        }
+    }
+    return 0u;
+}
+
+static void com_apply_safe_value(const Com_SignalConfigType* sig)
+{
+    uint32 value = com_safe_value(sig);
+
+    com_clear_signal(sig);
+    if ((value == 0u) || (sig->ShadowBuffer == NULL_PTR)) {
+        return;
+    }
+    switch (sig->Type) {
+    case COM_UINT8:
+    case COM_BOOL:
+        *((uint8*)sig->ShadowBuffer) = (uint8)value;
+        break;
+    case COM_UINT16:
+        *((uint16*)sig->ShadowBuffer) = (uint16)value;
+        break;
+    case COM_SINT16:
+        *((sint16*)sig->ShadowBuffer) = (sint16)value;
+        break;
+    default:
+        break;
+    }
+}
+
 /* ---- API Implementation ---- */
 
 void Com_Init(const Com_ConfigType* ConfigPtr)
@@ -476,7 +514,7 @@ void Com_RxIndication(PduIdType ComRxPduId, const PduInfoType* PduInfoPtr)
                         }
                         com_e2e_prev_sm[ComRxPduId] = sm_state;
 
-                        /* Safe default for SWCs: zero here; the SWC turns E2E_FAIL into its own safe value */
+                        /* Safe default for SWCs: the configured value per signal, else zero */
                         if ((sm_state == E2E_SM_INVALID) ||
                             (com_e2e_fail_run[ComRxPduId] >= COM_E2E_FAIL_LIMIT)) {
                             const Com_SignalConfigType* sig_table =
@@ -489,9 +527,10 @@ void Com_RxIndication(PduIdType ComRxPduId, const PduInfoType* PduInfoPtr)
                             com_rx_pdu_quality[ComRxPduId] = COM_SIGNAL_QUALITY_E2E_FAIL;
                             for (k = 0u; k < sig_count; k++) {
                                 if (sig_table[k].PduId == ComRxPduId) {
-                                    com_clear_signal(&sig_table[k]);
+                                    com_apply_safe_value(&sig_table[k]);
                                     if (sig_table[k].RteSignalId != COM_RTE_SIGNAL_NONE) {
-                                        (void)Rte_Write((Rte_SignalIdType)sig_table[k].RteSignalId, 0u);
+                                        (void)Rte_Write((Rte_SignalIdType)sig_table[k].RteSignalId,
+                                                        com_safe_value(&sig_table[k]));
                                     }
                                 }
                             }
@@ -841,7 +880,11 @@ void Com_MainFunction_Rx(void)
             uint16 k;
             for (k = 0u; k < sig_count; k++) {
                 if (sig_table[k].PduId == pdu_id) {
-                    com_clear_signal(&sig_table[k]);
+                    if (com_rx_pdu_quality[pdu_id] == COM_SIGNAL_QUALITY_E2E_FAIL) {
+                        com_apply_safe_value(&sig_table[k]);
+                    } else {
+                        com_clear_signal(&sig_table[k]);
+                    }
                 }
             }
 

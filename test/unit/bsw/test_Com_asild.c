@@ -105,6 +105,8 @@ void setUp(void)
     sig_motor_status_buf = 0u;
 
     test_config.signalConfig = test_signals;
+    test_config.rxSafeValues     = NULL_PTR;
+    test_config.rxSafeValueCount = 0u;
     test_config.signalCount  = 3u;
     test_config.txPduConfig  = test_tx_pdus;
     test_config.txPduCount   = 2u;
@@ -695,6 +697,79 @@ void test_Com_RxTimeout_leaves_tx_signals(void)
     TEST_ASSERT_EQUAL_HEX8(0x77u, sig_tx_only_buf);
 }
 
+/* ==================================================================
+ * Safe values and start-up behaviour
+ * ================================================================== */
+
+extern uint32 stub_rte_value[32];
+
+static const Com_SignalConfigType estop_rx_signals[] = {
+    {  0u,   16u,     8u,  COM_UINT8,  0u,   &sig_torque_buf,  3u, COM_NO_UPDATE_BIT },
+    {  1u,   24u,    16u,  COM_UINT16, 0u,   &sig_wide_buf,    4u, COM_NO_UPDATE_BIT },
+};
+static const Com_RxSafeValueType estop_safe[] = { { 3u, 1u } };
+
+static void setup_safe_values(void)
+{
+    setup_e2e_wide();
+    test_config.rxSignalConfig   = estop_rx_signals;
+    test_config.rxSafeValues     = estop_safe;
+    test_config.rxSafeValueCount = 1u;
+    Com_Init(&test_config);
+    stub_rte_value[3] = 0xAAu;
+    stub_rte_value[4] = 0xAAu;
+}
+
+/** @verifies TSR-024, SG-008 -- an active stop stays active through corrupted frames */
+void test_Com_E2E_safe_value_replaces_zero(void)
+{
+    uint8 i;
+    setup_safe_values();
+    rx_frame(1u, 0x1234u, TRUE);
+    for (i = 0u; i < 3u; i++) { rx_frame(1u, 0x1234u, FALSE); }
+
+    TEST_ASSERT_EQUAL_UINT32(1u, stub_rte_value[3]);
+    TEST_ASSERT_EQUAL_UINT8(1u, sig_torque_buf);
+    TEST_ASSERT_EQUAL_UINT32(0u, stub_rte_value[4]);
+}
+
+/** @verifies TSR-024 -- the deadline does not take the safe value away again */
+void test_Com_E2E_safe_value_survives_deadline(void)
+{
+    uint8 i;
+    setup_safe_values();
+    rx_frame(0u, 0u, TRUE);
+    for (i = 0u; i < 3u; i++) { rx_frame(0u, 0u, FALSE); }
+    for (i = 0u; i < 11u; i++) { Com_MainFunction_Rx(); }
+
+    TEST_ASSERT_EQUAL_UINT8(1u, sig_torque_buf);
+    TEST_ASSERT_EQUAL_UINT32(1u, stub_rte_value[3]);
+    TEST_ASSERT_EQUAL(COM_SIGNAL_QUALITY_E2E_FAIL, Com_GetRxPduQuality(0u));
+}
+
+/** @verifies SWR-BSW-016 -- a PDU once received is timed out inside the start-up delay too */
+void test_Com_RxTimeout_inside_startup_after_reception(void)
+{
+    uint8 i;
+    setup_e2e_wide();
+    rx_frame(50u, 0x1234u, TRUE);
+    for (i = 0u; i < 11u; i++) { Com_MainFunction_Rx(); }
+
+    TEST_ASSERT_EQUAL(COM_SIGNAL_QUALITY_TIMED_OUT, Com_GetRxPduQuality(0u));
+    TEST_ASSERT_EQUAL_HEX16(0u, sig_wide_buf);
+}
+
+/** @verifies TSR-024 -- the first intact frame is used, whatever its counter */
+void test_Com_E2E_first_frame_with_counter_offset(void)
+{
+    setup_e2e_wide();
+    tx_e2e.Counter = 7u;
+    rx_frame(50u, 0x1234u, TRUE);
+
+    TEST_ASSERT_EQUAL_UINT8(50u, sig_torque_buf);
+    TEST_ASSERT_EQUAL(COM_SIGNAL_QUALITY_FRESH, Com_GetRxPduQuality(0u));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -737,6 +812,10 @@ int main(void)
     RUN_TEST(test_Com_E2E_three_bad_frames_give_safe_default);
     RUN_TEST(test_Com_E2E_bad_frames_do_not_restart_deadline);
     RUN_TEST(test_Com_RxTimeout_leaves_tx_signals);
+    RUN_TEST(test_Com_E2E_safe_value_replaces_zero);
+    RUN_TEST(test_Com_E2E_safe_value_survives_deadline);
+    RUN_TEST(test_Com_RxTimeout_inside_startup_after_reception);
+    RUN_TEST(test_Com_E2E_first_frame_with_counter_offset);
 
     return UNITY_END();
 }

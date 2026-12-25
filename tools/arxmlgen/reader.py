@@ -1079,6 +1079,12 @@ class ArxmlReader:
 
         sidecar_ecus = sidecar.get("ecus", {})
 
+        safe_values = sidecar.get("com_e2e_safe_values", {}) or {}
+        for ecu in ecus.values():
+            for pdu in ecu.rx_pdus:
+                for sig in pdu.signals:
+                    sig.e2e_safe_value = int(safe_values.get(sig.name, 0))
+
         # Collect all pdu_e2e_map entries into a global map first,
         # so broadcast CAN RX PDUs on other ECUs also get their data IDs.
         global_pdu_e2e_map: dict[str, int] = {}

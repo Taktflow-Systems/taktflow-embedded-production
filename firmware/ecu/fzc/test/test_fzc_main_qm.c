@@ -20,6 +20,12 @@
 #undef Swc_Steering_Init
 
 static jmp_buf main_loop_reached;
+/* Fake time: each wake-up of the main loop runs the script, which moves the tick or ends the loop */
+static uint32 mock_tick_us;
+static uint32 mock_rte_calls;
+static uint32 mock_wdgm_calls;
+static uint8 (*mock_script)(void);
+
 static const WdgM_ConfigType* mock_wdgm_config;
 static const Pwm_ConfigType*    mock_pwm_config;
 static const IoHwAb_ConfigType* mock_iohwab_config;
@@ -87,6 +93,87 @@ void test_wdgm_expiry_event_is_the_watchdog_event(void)
     TEST_ASSERT_EQUAL_UINT8(FZC_DTC_WATCHDOG_FAIL, mock_wdgm_config->expiredDemEventId);
 }
 
+static void run_loop(uint8 (*script)(void))
+{
+    mock_tick_us    = 0u;
+    mock_rte_calls  = 0u;
+    mock_wdgm_calls = 0u;
+    mock_script     = script;
+    if (setjmp(main_loop_reached) == 0) {
+        (void)fzc_main();
+    }
+    mock_script = NULL_PTR;
+}
+
+static uint32 rte_before;
+static uint32 rte_after;
+static uint32 wdgm_before;
+static uint32 wdgm_after;
+
+/* 1 ms wake-ups up to 300 ms, one stall of 600 ms, then ten more wake-ups */
+static uint8 script_stall(void)
+{
+    if (mock_tick_us == 300000u) {
+        wdgm_before = mock_wdgm_calls;
+        mock_tick_us += 600000u;
+        return 1u;
+    }
+    if (mock_tick_us >= 910000u) {
+        wdgm_after = mock_wdgm_calls;
+        return 0u;
+    }
+    mock_tick_us += 1000u;
+    return 1u;
+}
+
+/** @verifies SWR-BSW-021 -- after a stall the supervision runs once, not once per lost period */
+void test_stall_does_not_replay_supervision_cycles(void)
+{
+    run_loop(script_stall);
+    TEST_ASSERT_EQUAL_UINT32(3u, wdgm_before);
+    TEST_ASSERT_EQUAL_UINT32(1u, wdgm_after - wdgm_before);
+}
+
+/* 1 ms wake-ups up to 20 ms, then one wake-up 5 ms later */
+static uint8 script_late_wake(void)
+{
+    if (mock_tick_us == 20000u) {
+        rte_before = mock_rte_calls;
+        mock_tick_us = 25000u;
+        return 1u;
+    }
+    if (mock_tick_us == 25000u) {
+        rte_after = mock_rte_calls;
+        return 0u;
+    }
+    mock_tick_us += 1000u;
+    return 1u;
+}
+
+/** @verifies SWR-BSW-026 -- a late wake-up gives the scheduler every lost millisecond */
+void test_late_wake_catches_up_the_1ms_task(void)
+{
+    run_loop(script_late_wake);
+    TEST_ASSERT_EQUAL_UINT32(5u, rte_after - rte_before);
+}
+
+/* 3 ms wake-ups for 6 s: 100 ms is not a multiple of the step, the first run is at 102 ms */
+static uint8 script_coarse(void)
+{
+    if (mock_tick_us >= 6000000u) {
+        return 0u;
+    }
+    mock_tick_us += 3000u;
+    return 1u;
+}
+
+/** @verifies SWR-BSW-021 -- late wake-ups do not lengthen the supervision period */
+void test_supervision_period_does_not_drift(void)
+{
+    run_loop(script_coarse);
+    TEST_ASSERT_EQUAL_UINT32(59u, mock_wdgm_calls);
+}
+
 void setUp(void) { }
 void tearDown(void) { }
 
@@ -101,6 +188,9 @@ int main(void)
     RUN_TEST(test_servo_pwm_channels_are_configured);
     RUN_TEST(test_wdgm_window_matches_the_runnable_periods);
     RUN_TEST(test_wdgm_expiry_event_is_the_watchdog_event);
+    RUN_TEST(test_stall_does_not_replay_supervision_cycles);
+    RUN_TEST(test_late_wake_catches_up_the_1ms_task);
+    RUN_TEST(test_supervision_period_does_not_drift);
     return UNITY_END();
 }
 
@@ -163,7 +253,7 @@ void IoHwAb_Init(const IoHwAb_ConfigType *a0)
 }
 Std_ReturnType Main_Hw_CanLoopbackTest(void) { return (Std_ReturnType)0; }
 void Main_Hw_DebugPrintStatus(uint32 a0) { (void)a0; }
-uint32 Main_Hw_GetTick(void) { return (uint32)0; }
+uint32 Main_Hw_GetTick(void) { return mock_tick_us; }
 void Main_Hw_MpuConfig(void) {  }
 Std_ReturnType Main_Hw_MpuVerifyTest(void) { return (Std_ReturnType)0; }
 void Main_Hw_PlantStackCanary(void) {  }
@@ -173,11 +263,16 @@ Std_ReturnType Main_Hw_SpiSensorTest(void) { return (Std_ReturnType)0; }
 void Main_Hw_SysTickInit(uint32 a0) { (void)a0; }
 void Main_Hw_SystemClockInit(void) {  }
 Std_ReturnType Main_Hw_UartLidarTest(void) { return (Std_ReturnType)0; }
-void Main_Hw_Wfi(void) { longjmp(main_loop_reached, 1); }
+void Main_Hw_Wfi(void)
+{
+    if ((mock_script == NULL_PTR) || (mock_script() == 0u)) {
+        longjmp(main_loop_reached, 1);
+    }
+}
 void PduR_Init(const PduR_ConfigType *a0) { (void)a0; }
 void Pwm_Init(const Pwm_ConfigType *a0) { (void)a0; mock_pwm_config = a0; }
 void Rte_Init(const Rte_ConfigType *a0) { (void)a0; }
-void Rte_MainFunction(void) {  }
+void Rte_MainFunction(void) { mock_rte_calls++; }
 Std_ReturnType Rte_Write(Rte_SignalIdType a0, uint32 a1)
 {
     (void)a0;
@@ -207,5 +302,5 @@ void Swc_Steering_MainFunction(void) {  }
 void Uart_Init(const Uart_ConfigType *a0) { (void)a0; }
 void Uart_MainFunction(void) {  }
 void WdgM_Init(const WdgM_ConfigType *a0) { (void)a0; mock_wdgm_config = a0; }
-void WdgM_MainFunction(void) {  }
+void WdgM_MainFunction(void) { mock_wdgm_calls++; }
 void Xcp_Init(const Xcp_ConfigType *a0) { (void)a0; }

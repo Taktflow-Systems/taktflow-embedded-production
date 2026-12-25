@@ -874,6 +874,16 @@ void test_Cmd_timeout_triggers_RTC(void)
     TEST_ASSERT_TRUE(angle_after < angle_before);
 }
 
+/** @verifies TSR-024 -- the E2E failure of the command starts the safe default on the first cycle */
+void test_E2E_fail_times_out_at_once(void)
+{
+    run_cycles_tracking(10, 80u);
+    mock_rx_quality = COM_SIGNAL_QUALITY_E2E_FAIL;
+    Swc_Steering_MainFunction();
+    TEST_ASSERT_EQUAL_UINT8(DEM_EVENT_STATUS_FAILED, mock_dem_event_status[FZC_DTC_STEER_TIMEOUT]);
+    TEST_ASSERT_EQUAL_UINT8(1u, mock_dem_event_reported[FZC_DTC_STEER_TIMEOUT]);
+}
+
 /** @verifies SWR-FZC-028 — DTC reported on command timeout */
 void test_Cmd_timeout_reports_DTC(void)
 {
@@ -1266,6 +1276,7 @@ int main(void)
     /* SWR-FZC-028: Command timeout */
     RUN_TEST(test_Cmd_timeout_triggers_RTC);
     RUN_TEST(test_Cmd_timeout_reports_DTC);
+    RUN_TEST(test_E2E_fail_times_out_at_once);
 
     /* SPI failure */
     RUN_TEST(test_SPI_fail_sets_fault);

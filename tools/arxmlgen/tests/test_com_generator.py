@@ -312,10 +312,21 @@ class TestRxDeadlinePeriods:
         assert periods == {"bcm": 10, "tcu": 10, "icu": 50}
 
 
+class TestE2eSafeValues:
+    """SG-008: a corrupted E-stop frame must not read as "released"."""
+
+    def test_estop_active_is_the_safe_value_of_every_receiver(self, generated_files):
+        for name in ("fzc", "rzc"):
+            content = generated_files[name]["Com_Cfg.c"]
+            assert "{ %s_SIG_ESTOP_BROADCAST_ACTIVE, 1u }," % name.upper() in content, name
+            assert ".rxSafeValueCount" in content, name
+
+
 class TestBusOffOrder:
-    """SWR-FZC-024/SWR-RZC-024: the monitor must see the stopped controller before CanSM restarts it."""
+    """SWR-CVC-024/SWR-FZC-024/SWR-RZC-024: the monitor must see the stopped controller before CanSM restarts it."""
 
     def test_busoff_detection_runs_before_the_can_loss_monitor(self, load_model):
-        for name, monitor in (("fzc", "Swc_FzcCanMonitor_Check"), ("rzc", "Swc_RzcSafety_MainFunction")):
+        for name, monitor in (("fzc", "Swc_FzcCanMonitor_Check"), ("rzc", "Swc_RzcSafety_MainFunction"),
+                              ("cvc", "Swc_CanMonitor_MainFunction")):
             prio = {r.name: r.priority for swc in load_model.ecus[name].swcs for r in swc.runnables}
             assert prio["Can_MainFunction_BusOff"] > prio[monitor], name

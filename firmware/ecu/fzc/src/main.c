@@ -638,7 +638,7 @@ int main(void)
         /* 100ms tasks: WdgM, Dem (DTC broadcast) */
         if ((tick_us - last_100ms_us) >= 100000u)
         {
-            last_100ms_us = Main_TickAdvance(last_100ms_us, tick_us, 100000u);
+            last_100ms_us = Main_TickSupervision(last_100ms_us, tick_us, 100000u);
             WdgM_MainFunction();
             Dem_MainFunction();
         }

@@ -63,6 +63,7 @@ extern void            Swc_CanMonitor_MainFunction(void);
 #define CVC_EVT_CAN_TIMEOUT_DUAL   5u
 static uint8 mock_rx_fresh;
 static uint8 mock_event;
+static uint8 mock_err_state;
 
 /* ==================================================================
  * Test Configuration
@@ -260,6 +261,29 @@ void test_CanMonitor_runnable_waits_for_peers(void)
     TEST_ASSERT_EQUAL_UINT8(0xFFu, mock_event);
 }
 
+/** @verifies SWR-CVC-024 -- a CVC that never hears a peer arms after 2 s and then reports silence */
+void test_CanMonitor_runnable_arms_without_any_frame(void)
+{
+    uint16 i;
+    Swc_CanMonitor_Init();
+    mock_event = 0xFFu;
+    mock_rx_fresh = 0u;
+    for (i = 0u; i < 240u; i++) { Swc_CanMonitor_MainFunction(); }
+    TEST_ASSERT_EQUAL_UINT8(CVC_EVT_CAN_TIMEOUT_DUAL, mock_event);
+}
+
+/** @verifies SWR-CVC-024 -- the controller's bus-off reaches the check on the same cycle */
+void test_CanMonitor_runnable_reports_busoff(void)
+{
+    Swc_CanMonitor_Init();
+    mock_event = 0xFFu;
+    mock_rx_fresh = 1u;
+    mock_err_state = 2u;  /* bus-off */
+    Swc_CanMonitor_MainFunction();
+    mock_err_state = 0u;
+    TEST_ASSERT_EQUAL_UINT8(CVC_EVT_CAN_TIMEOUT_DUAL, mock_event);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -277,6 +301,8 @@ int main(void)
     RUN_TEST(test_CanMonitor_recovery_window_resets);
     RUN_TEST(test_CanMonitor_runnable_reports_silence);
     RUN_TEST(test_CanMonitor_runnable_waits_for_peers);
+    RUN_TEST(test_CanMonitor_runnable_arms_without_any_frame);
+    RUN_TEST(test_CanMonitor_runnable_reports_busoff);
 
     return UNITY_END();
 }
@@ -308,7 +334,7 @@ Com_SignalQualityType Com_GetRxPduQuality(PduIdType pdu)
     (void)pdu;
     return (mock_rx_fresh != 0u) ? COM_SIGNAL_QUALITY_FRESH : COM_SIGNAL_QUALITY_TIMED_OUT;
 }
-Std_ReturnType Can_GetControllerErrorState(uint8 c, uint8* s) { (void)c; *s = 0u; return E_OK; }
+Std_ReturnType Can_GetControllerErrorState(uint8 c, uint8* s) { (void)c; *s = mock_err_state; return E_OK; }
 void Swc_VehicleState_OnEvent(uint8 event) { mock_event = event; }
 
 #include "../src/Swc_CanMonitor.c"

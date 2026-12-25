@@ -25,6 +25,9 @@
 
 /* ---- Sensor Channel IDs ---- */
 
+/** 14-bit raw angle of a released pedal: the mounting offset keeps it off the rail (assumed, SSR-CVC-005) */
+#define IOHWAB_PEDAL_REST_RAW        410u
+
 #define IOHWAB_INJECT_PEDAL_0          0u  /**< Pedal angle sensor 0        */
 #define IOHWAB_INJECT_PEDAL_1          1u  /**< Pedal angle sensor 1 (red.) */
 #define IOHWAB_INJECT_STEERING         2u  /**< Steering angle sensor       */
