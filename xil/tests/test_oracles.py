@@ -223,6 +223,11 @@ def motion_streams(name):
             return run + [frame(100, "Brake_Command", BrakeForceCmd=value), *held(700, 950, brake_pct=brake)]
         return {PASS: (force(0, 0), 950), FAIL: (force(0, 50), 950), OPEN: (force(0, 50)[:2], 200),
                 NA: (force(50, 50), 950)}
+    if name == "derating_degrades_state":
+        cool = [mode(900, RUN), truth(900, motor_temp_c=20)]
+        hot = cool + [truth(1000, motor_temp_c=65)]
+        return {PASS: (hot + [mode(1200, DEGRADED)], 2000), FAIL: (hot + [mode(1700, RUN)], 2000),
+                OPEN: (hot, 1400), NA: (cool, 2000)}
     if name == "relay_stays_open":
         def relay(*values):
             return [truth(100 * n, relay_closed=v) for n, v in enumerate(values)]

@@ -132,11 +132,12 @@ def test_the_pedal_and_the_estop_are_datagrams_to_the_cvc_and_end_after_for_ms()
                                                                              ("cvc", 9100, 0xE500)]
     for t_us in (10_000, 20_000, 30_000, 40_000, 50_000):
         profile.sensors(engine, t_us, plant.step(t_us, {}))
-    assert [angle(payload) for _, _, payload in engine.datagrams[2:]] == [0xE5FF, 0]
+    assert [angle(payload) for _, _, payload in engine.datagrams[2:]] == [0xE5FF, 410]
 
 
-@pytest.mark.parametrize("pct, expected", [(0, 0), (1, 1114), (95, 15563), (100, 16383)])
+@pytest.mark.parametrize("pct, expected", [(0, 410), (1, 1114), (95, 15563), (100, 15973)])
 def test_the_pedal_angle_is_the_one_of_the_fault_injector(pct, expected):
+    # 0 and 16383 are the rails of the sensor: a pedal there is a sensor fault (SSR-CVC-005)
     engine = FakeEngine()
     ZonalVehicle().apply(engine, VehiclePlant(), Stimulus("driver.pedal", {"pct": pct}))
     assert angle(engine.datagrams[0][2]) == expected

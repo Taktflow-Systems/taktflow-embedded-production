@@ -154,6 +154,17 @@ rules:
     response: *motor_off
     limit_ms: 500
 
+  - id: derating_degrades_state
+    kind: reaction
+    requirement: TSR-009
+    why: >-
+      From 60 degrees C the current is derated and the vehicle state is DEGRADED (LIMP from 80, SAFE_STOP from 100).
+      Judged from 61 so that sensor noise is not judged, within the 500 ms of SG-006.
+    trigger: {when: {signal: truth.motor_temp_c, ge: 61}}
+    armed_when: {signal: Vehicle_State.Mode, in: [RUN]}
+    response: {signal: Vehicle_State.Mode, in: [DEGRADED, LIMP, SAFE_STOP, SHUTDOWN]}
+    limit_ms: 500
+
   - id: sc_hang_relay_open
     kind: reaction
     requirement: FSR-017
