@@ -382,15 +382,18 @@ void test_Watchdog_feeds_on_motor_faults(void)
     TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[RZC_DTC_WATCHDOG_FAIL]);
 }
 
-/** @verifies SWR-RZC-023 -- bus-off stops the feed and reports the watchdog code */
-void test_Watchdog_stops_on_bus_off(void)
+/** @verifies SWR-RZC-023 -- SD-32: fed at bus-off, a reset would clear the motor latch; the motor stays off */
+void test_Watchdog_fed_at_bus_off(void)
 {
     mock_can_bus_off = CAN_ERRORSTATE_BUSOFF;
     mock_dio_wdi_toggle_count = 0u;
-    run_cycles(10u);
+    run_cycles(200u);
 
-    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_wdi_toggle_count);
-    TEST_ASSERT_EQUAL_UINT8(DEM_EVENT_STATUS_FAILED, mock_dem_event_status[RZC_DTC_WATCHDOG_FAIL]);
+    TEST_ASSERT_EQUAL_UINT8(200u, mock_dio_wdi_toggle_count);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[RZC_DTC_WATCHDOG_FAIL]);
+    TEST_ASSERT_EQUAL_UINT8(DIO_LEVEL_LOW, mock_dio_states[RZC_MOTOR_R_EN_CHANNEL]);
+    TEST_ASSERT_EQUAL_UINT8(DIO_LEVEL_LOW, mock_dio_states[RZC_MOTOR_L_EN_CHANNEL]);
+    TEST_ASSERT_TRUE((mock_rte_signals[RZC_SIG_FAULT_MASK] & RZC_FAULT_CAN) != 0u);
 }
 
 /** @verifies SWR-RZC-024 -- Self-test fail stops WDI toggle */
@@ -737,7 +740,7 @@ int main(void)
     /* SWR-RZC-024: Watchdog feed */
     RUN_TEST(test_Watchdog_feeds_when_healthy);
     RUN_TEST(test_Watchdog_feeds_on_motor_faults);
-    RUN_TEST(test_Watchdog_stops_on_bus_off);
+    RUN_TEST(test_Watchdog_fed_at_bus_off);
     RUN_TEST(test_Watchdog_stops_on_self_test_fail);
     RUN_TEST(test_Watchdog_feeds_in_shutdown);
 

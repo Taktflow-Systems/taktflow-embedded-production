@@ -277,6 +277,7 @@ void setUp(void)
         mock_com_quality_queried[i] = FALSE;
     }
 
+    mock_rte_signals[FZC_SIG_SELF_TEST_RESULT] = FZC_SELF_TEST_PASS;   /* main() writes it before the first cycle */
     Swc_FzcSafety_Init();
 }
 
@@ -379,8 +380,8 @@ void test_No_faults_clean_mask(void)
 /** @verifies SWR-FZC-025 — DTC reported if watchdog feed conditions fail */
 void test_DTC_on_watchdog_fail(void)
 {
-    /* Design 3.6, SWR-FZC-023: bus-off suppresses the watchdog feed, SHUTDOWN no longer does */
-    mock_can_mode = CAN_CS_STOPPED;
+    /* SD-32: bus-off no longer stops the feed, a failed self-test does */
+    mock_rte_signals[FZC_SIG_SELF_TEST_RESULT] = FZC_SELF_TEST_FAIL;
 
     run_cycles(5u);
 
@@ -419,6 +420,8 @@ void test_MainFunction_uninit_safe(void)
     for (i = 0u; i < MOCK_RTE_MAX_SIGNALS; i++) {
         mock_rte_signals[i] = 0u;
     }
+
+    mock_rte_signals[FZC_SIG_SELF_TEST_RESULT] = FZC_SELF_TEST_PASS;
 
     /* Call Init fresh to put module in known state, then verify
      * GetStatus immediately returns safe value. */
@@ -588,21 +591,6 @@ void test_Watchdog_dio_alternates(void)
     TEST_ASSERT_TRUE(level1 != level2);
 }
 
-/** @verifies SWR-FZC-025
- *  Fault injection: DTC reported when watchdog feed suppressed */
-void test_FaultInj_DTC_when_the_feed_stops_at_bus_off(void)
-{
-    mock_steer_fault = 1u;
-    mock_brake_fault = 1u;
-    mock_can_mode = CAN_CS_STOPPED; /* design 3.6: bus-off, not SHUTDOWN */
-
-    run_cycles(3u);
-
-    TEST_ASSERT_EQUAL_UINT8(1u, mock_dem_event_reported[FZC_DTC_WATCHDOG_FAIL]);
-    TEST_ASSERT_EQUAL_UINT8(DEM_EVENT_STATUS_FAILED,
-                            mock_dem_event_status[FZC_DTC_WATCHDOG_FAIL]);
-}
-
 /** @verifies SWR-FZC-023
  *  Fault injection: double Init call resets safety status */
 void test_FaultInj_double_init_resets_status(void)
@@ -727,16 +715,15 @@ void test_Watchdog_fed_in_shutdown(void)
     TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[FZC_DTC_WATCHDOG_FAIL]);
 }
 
-/** @verifies SWR-FZC-023 -- no feed at bus-off, fed again when the controller is back */
-void test_Watchdog_not_fed_at_bus_off(void)
+/** @verifies SWR-FZC-023 -- SD-32: fed at bus-off; a reset would clear the brake latch and nobody brakes (SG-004) */
+void test_Watchdog_fed_at_bus_off(void)
 {
     mock_can_mode = CAN_CS_STOPPED;
     mock_dio_toggle_count = 0u;
-    run_cycles(10u);
-    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_toggle_count);
-    mock_can_mode = CAN_CS_STARTED;
-    run_cycles(10u);
-    TEST_ASSERT_EQUAL_UINT8(10u, mock_dio_toggle_count);
+    run_cycles(200u);
+    TEST_ASSERT_EQUAL_UINT8(200u, mock_dio_toggle_count);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[FZC_DTC_WATCHDOG_FAIL]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[FZC_SIG_FAULT_MASK] & FZC_FAULT_WATCHDOG);
 }
 
 /* ==================================================================
@@ -777,7 +764,6 @@ int main(void)
     RUN_TEST(test_Safety_status_fault_on_steer);
     RUN_TEST(test_Safety_status_recovers_to_ok);
     RUN_TEST(test_Watchdog_dio_alternates);
-    RUN_TEST(test_FaultInj_DTC_when_the_feed_stops_at_bus_off);
     RUN_TEST(test_FaultInj_double_init_resets_status);
 
     /* SWR-FZC-023: RX-quality-based bus-off detection */
@@ -785,7 +771,7 @@ int main(void)
     RUN_TEST(test_RxQuality_timed_out_after_grace_raises_bus_off);
 
     RUN_TEST(test_Watchdog_fed_in_shutdown);
-    RUN_TEST(test_Watchdog_not_fed_at_bus_off);
+    RUN_TEST(test_Watchdog_fed_at_bus_off);
     return UNITY_END();
 }
 

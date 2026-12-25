@@ -147,6 +147,9 @@ typedef enum {
  * BTS7960 enable pin channels (from Rzc_Cfg.h)
  * ================================================================== */
 
+#define RZC_MOTOR_DIR_A_CHANNEL     1u
+#define RZC_MOTOR_DIR_B_CHANNEL     2u
+#define STD_HIGH                    1u
 #define RZC_MOTOR_R_EN_CHANNEL      5u
 #define RZC_MOTOR_L_EN_CHANNEL      6u
 
@@ -246,6 +249,17 @@ static uint8   mock_dio_call_count;
 static uint8   mock_dio_last_channel;
 static uint8   mock_dio_last_level;
 
+/* A channel that reads back high whatever was written, 0xFF = none */
+static uint8 mock_dio_stuck_high;
+
+uint8 Dio_ReadChannel(uint8 Channel)
+{
+    if (Channel == mock_dio_stuck_high) {
+        return 1u;
+    }
+    return (Channel < MOCK_DIO_MAX_CHANNELS) ? mock_dio_state[Channel] : 0u;
+}
+
 void Dio_WriteChannel(uint8 Channel, uint8 Level)
 {
     mock_dio_call_count++;
@@ -325,6 +339,7 @@ void setUp(void)
     mock_motor_pwm_last_duty      = 0u;
 
     /* Reset DIO mock */
+    mock_dio_stuck_high   = 0xFFu;
     mock_dio_call_count   = 0u;
     mock_dio_last_channel = 0xFFu;
     mock_dio_last_level   = 0xFFu;
@@ -1313,6 +1328,90 @@ void test_Cmd_timeout_DTC_reaches_confirmation(void)
     TEST_ASSERT_TRUE(mock_dem_call_count >= 3u);
 }
 
+static void assert_shoot_through_latched(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(RZC_DIR_STOP, mock_motor_pwm_last_direction);
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_motor_pwm_last_duty);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_state[RZC_MOTOR_R_EN_CHANNEL]);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_state[RZC_MOTOR_L_EN_CHANNEL]);
+    TEST_ASSERT_EQUAL_UINT32(RZC_MOTOR_SHOOT_THROUGH, mock_rte_signals[RZC_SIG_MOTOR_FAULT]);
+    TEST_ASSERT_EQUAL_UINT8(DEM_EVENT_STATUS_FAILED, mock_dem_event_status[RZC_DTC_SHOOT_THROUGH]);
+}
+
+/** @verifies SSR-RZC-016 -- both direction outputs seen active: off in the same cycle, until a power cycle */
+void test_Shoot_through_both_directions_latches(void)
+{
+    mock_torque_cmd = 50u;
+    run_cycles(3u);
+    mock_dio_state[1u] = 1u;   /* MotorDirAChannel and MotorDirBChannel of RZC main.c */
+    mock_dio_state[2u] = 1u;
+    run_cycles(1u);
+    assert_shoot_through_latched();
+    mock_dio_state[1u] = 0u;
+    mock_dio_state[2u] = 0u;
+    mock_dem_call_count = 0u;
+    run_cycles(600u);
+    assert_shoot_through_latched();
+    TEST_ASSERT_TRUE(mock_dem_call_count >= 3u);   /* Dem confirms at the third report */
+    Swc_Motor_Init();          /* power cycle */
+    run_cycles(1u);
+    TEST_ASSERT_TRUE(mock_motor_pwm_last_duty > 0u);
+}
+
+/** @verifies SSR-RZC-016 -- one direction output stuck high: seen in the cycle that commands the other one */
+void test_Shoot_through_stuck_output_stops_in_same_cycle(void)
+{
+    mock_dio_stuck_high = 2u;          /* reverse output, forward is what gets commanded */
+    mock_torque_cmd     = 50u;
+    mock_dio_state[1u]  = 1u;          /* stands for the forward write of IoHwAb */
+    run_cycles(1u);
+    assert_shoot_through_latched();
+}
+
+/** @verifies SSR-RZC-016 -- one active direction output is no shoot-through */
+void test_Shoot_through_one_direction_is_no_fault(void)
+{
+    mock_torque_cmd    = 50u;
+    mock_dio_state[1u] = 1u;
+    run_cycles(20u);
+    TEST_ASSERT_TRUE(mock_motor_pwm_last_duty > 0u);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[RZC_DTC_SHOOT_THROUGH]);
+}
+
+/** @verifies SSR-RZC-004 -- no vehicle state, E-stop, lost command or CAN loss ends the overcurrent latch */
+void test_Overcurrent_latch_survives_every_state(void)
+{
+    static const uint32 states[] = { RZC_STATE_INIT, RZC_STATE_SHUTDOWN, RZC_STATE_SAFE_STOP,
+                                     RZC_STATE_DEGRADED, RZC_STATE_LIMP, RZC_STATE_RUN };
+    uint8 i;
+
+    mock_torque_cmd = 50u;
+    run_cycles(2u);
+    mock_rte_signals[RZC_SIG_OVERCURRENT] = 1u;
+    run_cycles(1u);
+    mock_rte_signals[RZC_SIG_OVERCURRENT] = 0u;
+    for (i = 0u; i < (uint8)(sizeof(states) / sizeof(states[0])); i++) {
+        mock_vehicle_state = states[i];
+        run_cycles(100u);
+        assert_off();
+    }
+    mock_estop_active = 1u;
+    run_cycles(10u);
+    mock_estop_active = 0u;
+    mock_torque_cmd = 0u;
+    run_cycles(10u);
+    mock_torque_cmd = 50u;
+    lose_messages();
+    run_cycles(20u);
+    messages_return();
+    run_cycles(100u);
+    mock_rte_signals[RZC_SIG_FAULT_MASK] = RZC_FAULT_CAN;
+    run_cycles(1u);
+    mock_rte_signals[RZC_SIG_FAULT_MASK] = 0u;
+    run_cycles(100u);
+    assert_off();
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1354,6 +1453,10 @@ int main(void)
     RUN_TEST(test_Shoot_through_detected_forces_disable);
     RUN_TEST(test_Shoot_through_reports_DTC);
     RUN_TEST(test_Shoot_through_latches);
+    RUN_TEST(test_Shoot_through_both_directions_latches);
+    RUN_TEST(test_Shoot_through_stuck_output_stops_in_same_cycle);
+    RUN_TEST(test_Shoot_through_one_direction_is_no_fault);
+    RUN_TEST(test_Overcurrent_latch_survives_every_state);
 
     /* SWR-RZC-016: Command Timeout */
     RUN_TEST(test_Steady_torque_with_valid_messages_keeps_driving);

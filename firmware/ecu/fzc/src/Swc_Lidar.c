@@ -57,6 +57,9 @@ typedef char Lidar_AssertThresholdOrder[((FZC_LIDAR_EMERGENCY_CM < FZC_LIDAR_BRA
 #define LIDAR_FAULT_WEIGHT          2u
 #define LIDAR_FAULT_CONFIRM         6u
 
+/* Dem counts from -3 after healthy reports and confirms at +3 */
+#define LIDAR_DTC_REPORTS           6u
+
 /** Sensor status on 0x220: fault, and fault for degradeCycles (SSR-FZC-014 degradation request) */
 #define LIDAR_STATUS_FAULT          1u
 #define LIDAR_STATUS_DEGRADE        2u
@@ -354,6 +357,16 @@ static void Lidar_UpdateZone(uint16 distance)
     }
 }
 
+/* The fault is debounced or confirmed here and may end at once: report until Dem confirms */
+static void Lidar_ReportFault(uint8 event)
+{
+    uint8 r;
+
+    for (r = 0u; r < LIDAR_DTC_REPORTS; r++) {
+        Dem_ReportErrorStatus(event, DEM_EVENT_STATUS_FAILED);
+    }
+}
+
 /* ==================================================================
  * API: Swc_Lidar_Init
  * ================================================================== */
@@ -441,7 +454,7 @@ void Swc_Lidar_MainFunction(void)
      * ---------------------------------------------------------- */
     if (Lidar_TimeoutCounter >= (Lidar_CfgPtr->timeoutMs / LIDAR_CYCLE_MS)) {
         new_fault = 1u;
-        Dem_ReportErrorStatus(FZC_DTC_LIDAR_TIMEOUT, DEM_EVENT_STATUS_FAILED);
+        Lidar_ReportFault(FZC_DTC_LIDAR_TIMEOUT);
         Lidar_TimeoutCounter = Lidar_CfgPtr->timeoutMs / LIDAR_CYCLE_MS; /* Clamp */
     }
 
@@ -469,7 +482,7 @@ void Swc_Lidar_MainFunction(void)
                 Lidar_StuckCounter++;
                 if (Lidar_StuckCounter >= (Lidar_CfgPtr->stuckCycles - 1u)) {
                     new_fault = 1u;
-                    Dem_ReportErrorStatus(FZC_DTC_LIDAR_STUCK, DEM_EVENT_STATUS_FAILED);
+                    Lidar_ReportFault(FZC_DTC_LIDAR_STUCK);
                 }
             } else {
                 Lidar_StuckCounter = 0u;
@@ -498,6 +511,14 @@ void Swc_Lidar_MainFunction(void)
             Lidar_Zone         = FZC_LIDAR_ZONE_FAULT;
             Lidar_HaveZone     = TRUE;
             Lidar_ReleaseCount = 0u;
+            /* A single bad frame is tolerated; the confirmed ones are trouble codes (timeout and stuck above) */
+            if (Lidar_ChecksumError == TRUE) {
+                Lidar_ReportFault(FZC_DTC_LIDAR_CHECKSUM);
+            } else if ((frame_received == TRUE) && (raw_signal < Lidar_CfgPtr->signalMin)) {
+                Lidar_ReportFault(FZC_DTC_LIDAR_SIGNAL_LOW);
+            } else {
+                /* No code of its own here */
+            }
         }
     } else if (frame_received == TRUE) {
         /* Valid frame, no fault */
@@ -511,11 +532,13 @@ void Swc_Lidar_MainFunction(void)
         }
         Lidar_UpdateZone(raw_dist);
 
-        /* Clear DTCs */
-        Dem_ReportErrorStatus(FZC_DTC_LIDAR_TIMEOUT, DEM_EVENT_STATUS_PASSED);
-        Dem_ReportErrorStatus(FZC_DTC_LIDAR_CHECKSUM, DEM_EVENT_STATUS_PASSED);
-        Dem_ReportErrorStatus(FZC_DTC_LIDAR_STUCK, DEM_EVENT_STATUS_PASSED);
-        Dem_ReportErrorStatus(FZC_DTC_LIDAR_SIGNAL_LOW, DEM_EVENT_STATUS_PASSED);
+        /* Clear DTCs; while the sensor is distrusted its fault is not healed */
+        if (Lidar_Distrusted == FALSE) {
+            Dem_ReportErrorStatus(FZC_DTC_LIDAR_TIMEOUT, DEM_EVENT_STATUS_PASSED);
+            Dem_ReportErrorStatus(FZC_DTC_LIDAR_CHECKSUM, DEM_EVENT_STATUS_PASSED);
+            Dem_ReportErrorStatus(FZC_DTC_LIDAR_STUCK, DEM_EVENT_STATUS_PASSED);
+            Dem_ReportErrorStatus(FZC_DTC_LIDAR_SIGNAL_LOW, DEM_EVENT_STATUS_PASSED);
+        }
     } else {
         /* No frame, no fault (yet) — keep previous values */
     }

@@ -277,6 +277,9 @@
  * BTS7960 Enable Pins (independent disable path)
  * ==================================================================== */
 
+/* Logical DIO outputs of the two half bridge directions (IoHwAb), read back by the shoot-through guard */
+#define RZC_MOTOR_DIR_A_CHANNEL     1u     /* RPWM, forward */
+#define RZC_MOTOR_DIR_B_CHANNEL     2u     /* LPWM, reverse */
 #define RZC_MOTOR_R_EN_CHANNEL      5u     /* R_EN GPIO */
 #define RZC_MOTOR_L_EN_CHANNEL      6u     /* L_EN GPIO */
 

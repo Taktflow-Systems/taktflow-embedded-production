@@ -164,8 +164,8 @@ static const IoHwAb_ConfigType iohwab_config = {
     .MotorTempAdcCh  = 1u,   /* ADC1_CH1 (PA1) — NTC thermistor           */
     .BatteryAdcCh    = 2u,   /* ADC1_CH2 (PA2) — voltage divider          */
     .EncoderTimCh    = 0u,   /* TIM4 encoder mode — PB6/PB7               */
-    .MotorDirAChannel = 1u,  /* forward: its own logical output */
-    .MotorDirBChannel = 2u,  /* reverse: its own logical output */
+    .MotorDirAChannel = RZC_MOTOR_DIR_A_CHANNEL,  /* forward: its own logical output */
+    .MotorDirBChannel = RZC_MOTOR_DIR_B_CHANNEL,  /* reverse: its own logical output */
     .EStopDioChannel = 3u,
     .WdiDioChannel   = RZC_SAFETY_WDI_CHANNEL,  /* PB4 TPS3823 WDI */
     .MotorREnChannel = RZC_MOTOR_R_EN_CHANNEL,   /* R_EN GPIO       */
@@ -225,6 +225,18 @@ static const BswM_ConfigType bswm_config = {
  * Self-Test Sequence (SWR-RZC-025)
  * ================================================================== */
 
+#ifndef PLATFORM_HIL
+/* The boot test runs once and Dem confirms only after several reports */
+static void Main_ReportBootFault(Dem_EventIdType id)
+{
+    uint8 r;
+
+    for (r = 0u; r < (uint8)DEM_DEBOUNCE_FAIL_THRESHOLD; r++) {
+        Dem_ReportErrorStatus(id, DEM_EVENT_STATUS_FAILED);
+    }
+}
+#endif /* !PLATFORM_HIL */
+
 /**
  * @brief  Run RZC power-on self-test sequence (8 items)
  * @return RZC_SELF_TEST_PASS if all tests pass, RZC_SELF_TEST_FAIL otherwise
@@ -241,49 +253,49 @@ static uint8 Main_RunSelfTest(void)
     /* Item 2: BTS7960 GPIO toggle — verify R_EN/L_EN control path */
     if (Main_Hw_Bts7960GpioTest() != E_OK)
     {
-        Dem_ReportErrorStatus(RZC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(RZC_DTC_SELF_TEST_FAIL);
         return RZC_SELF_TEST_FAIL;
     }
 
     /* Item 3: ACS723 zero-current calibration */
     if (Main_Hw_Acs723ZeroCalTest() != E_OK)
     {
-        Dem_ReportErrorStatus(RZC_DTC_ZERO_CAL, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(RZC_DTC_ZERO_CAL);
         return RZC_SELF_TEST_FAIL;
     }
 
     /* Item 4: NTC range check — temperature sensor plausibility (-30..150°C) */
     if (Main_Hw_NtcRangeTest() != E_OK)
     {
-        Dem_ReportErrorStatus(RZC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(RZC_DTC_SELF_TEST_FAIL);
         return RZC_SELF_TEST_FAIL;
     }
 
     /* Item 5: Encoder stuck check — verify quadrature encoder responds */
     if (Main_Hw_EncoderStuckTest() != E_OK)
     {
-        Dem_ReportErrorStatus(RZC_DTC_ENCODER, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(RZC_DTC_ENCODER);
         return RZC_SELF_TEST_FAIL;
     }
 
     /* Item 6: CAN loopback — CAN controller self-test */
     if (Main_Hw_CanLoopbackTest() != E_OK)
     {
-        Dem_ReportErrorStatus(RZC_DTC_CAN_BUS_OFF, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(RZC_DTC_CAN_BUS_OFF);
         return RZC_SELF_TEST_FAIL;
     }
 
     /* Item 7: MPU verify — memory protection regions configured */
     if (Main_Hw_MpuVerifyTest() != E_OK)
     {
-        Dem_ReportErrorStatus(RZC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(RZC_DTC_SELF_TEST_FAIL);
         return RZC_SELF_TEST_FAIL;
     }
 
     /* Item 8: RAM pattern — memory integrity check */
     if (Main_Hw_RamPatternTest() != E_OK)
     {
-        Dem_ReportErrorStatus(RZC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(RZC_DTC_SELF_TEST_FAIL);
         return RZC_SELF_TEST_FAIL;
     }
 

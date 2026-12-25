@@ -319,6 +319,7 @@ Std_ReturnType Swc_RzcCom_E2eCheck(uint8 pduId, const uint8 *data, uint8 length)
 
 void Swc_RzcCom_Receive(void)
 {
+    uint8  r;
     uint32 estop_raw;
     uint32 vehicle_raw;
     uint32 torque_raw;
@@ -349,7 +350,10 @@ void Swc_RzcCom_Receive(void)
     {
         /* 3 consecutive E2E failures: safe default = zero torque */
         (void)Rte_Write(RZC_SIG_TORQUE_CMD, 0u);
-        Dem_ReportErrorStatus(RZC_DTC_CAN_BUS_OFF, DEM_EVENT_STATUS_FAILED);
+        /* Debounced by the failure count and a good frame may end it next cycle: report until Dem confirms */
+        for (r = 0u; r < RZCCOM_E2E_FAIL_LIMIT; r++) {
+            Dem_ReportErrorStatus(RZC_DTC_CAN_BUS_OFF, DEM_EVENT_STATUS_FAILED);
+        }
         return;
     }
 

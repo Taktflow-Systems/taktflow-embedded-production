@@ -75,6 +75,9 @@
 /** SD-10: failed readings or commands out of range in a row that are the fault */
 #define STEER_BAD_CYCLES            3u
 
+/* Dem counts from -3 after healthy reports and confirms at +3 */
+#define STEER_TIMEOUT_DTC_REPORTS   6u
+
 /* ==================================================================
  * Module State (all static file-scope — ASIL D: no dynamic memory)
  * ================================================================== */
@@ -300,6 +303,8 @@ void Swc_Steering_Init(const Swc_Steering_ConfigType* ConfigPtr)
 
 void Swc_Steering_MainFunction(void)
 {
+    uint8  servo_off_by;
+    uint8  r;
     Std_ReturnType  ret;
     uint32          rte_cmd_raw;
     sint16          cmd_angle;
@@ -622,8 +627,11 @@ void Swc_Steering_MainFunction(void)
     /* ----------------------------------------------------------
      * Step 14: Report DTCs via Dem
      * ---------------------------------------------------------- */
+    /* The fault that switched the servo off is present until a restart: Dem needs more than one report */
+    servo_off_by = (Steering_PwmDisableLevel > 0u) ? Steering_DisablingFault : FZC_STEER_NO_FAULT;
+
     /* Plausibility DTC */
-    if (new_fault == FZC_STEER_PLAUSIBILITY) {
+    if ((new_fault == FZC_STEER_PLAUSIBILITY) || (servo_off_by == FZC_STEER_PLAUSIBILITY)) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_PLAUSIBILITY, DEM_EVENT_STATUS_FAILED);
     } else if ((Steering_PwmDisableLevel == 0u) && (hold == FALSE)) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_PLAUSIBILITY, DEM_EVENT_STATUS_PASSED);
@@ -632,7 +640,7 @@ void Swc_Steering_MainFunction(void)
     }
 
     /* Range DTC */
-    if (new_fault == FZC_STEER_OUT_OF_RANGE) {
+    if ((new_fault == FZC_STEER_OUT_OF_RANGE) || (servo_off_by == FZC_STEER_OUT_OF_RANGE)) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_RANGE, DEM_EVENT_STATUS_FAILED);
     } else if ((Steering_PwmDisableLevel == 0u) && (hold == FALSE)) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_RANGE, DEM_EVENT_STATUS_PASSED);
@@ -642,7 +650,10 @@ void Swc_Steering_MainFunction(void)
 
     /* Timeout DTC */
     if (new_fault == FZC_STEER_CMD_TIMEOUT) {
-        Dem_ReportErrorStatus(FZC_DTC_STEER_TIMEOUT, DEM_EVENT_STATUS_FAILED);
+        /* Debounced already and may end at once: enough reports to confirm also from a healed counter */
+        for (r = 0u; r < STEER_TIMEOUT_DTC_REPORTS; r++) {
+            Dem_ReportErrorStatus(FZC_DTC_STEER_TIMEOUT, DEM_EVENT_STATUS_FAILED);
+        }
     } else if ((Steering_PwmDisableLevel == 0u) && (hold == FALSE)) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_TIMEOUT, DEM_EVENT_STATUS_PASSED);
     } else {
@@ -650,7 +661,7 @@ void Swc_Steering_MainFunction(void)
     }
 
     /* SPI fail DTC */
-    if (new_fault == FZC_STEER_SPI_FAIL) {
+    if ((new_fault == FZC_STEER_SPI_FAIL) || (servo_off_by == FZC_STEER_SPI_FAIL)) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_SPI_FAIL, DEM_EVENT_STATUS_FAILED);
     } else if ((Steering_PwmDisableLevel == 0u) && (hold == FALSE)) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_SPI_FAIL, DEM_EVENT_STATUS_PASSED);

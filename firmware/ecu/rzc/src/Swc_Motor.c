@@ -16,7 +16,7 @@
  *           6.  Command timeout: no valid command for 100ms (Com reception status)
  *           7.  Determine direction from torque sign
  *           8.  Dead-time sequencing on direction change
- *           9.  Shoot-through protection (software check)
+ *           9.  Shoot-through guard: read back of both direction outputs, at the start and after writing
  *           10. Calculate duty: (abs_torque * MAX_DUTY_PCT) / 100, cap 95%
  *           11. Convert to IoHwAb scale: (duty_pct * PWM_SCALE) / 100
  *           12. Set R_EN/L_EN pins, call IoHwAb_SetMotorPWM
@@ -200,6 +200,30 @@ static void Motor_LatchFaults(void)
     }
 }
 
+/* declared below the guard */
+static void Motor_WriteOutputs(uint16 torque_echo, uint8 direction, uint8 enable, uint8 fault);
+
+/* SSR-RZC-016: both direction outputs read active: motor off at once and latched until a power cycle */
+static boolean Swc_Motor_ShootThroughGuard(void)
+{
+    if ((Dio_ReadChannel(RZC_MOTOR_DIR_A_CHANNEL) == STD_HIGH) &&
+        (Dio_ReadChannel(RZC_MOTOR_DIR_B_CHANNEL) == STD_HIGH)) {
+        Motor_ShootThroughLatched = TRUE;
+    }
+    if (Motor_ShootThroughLatched != TRUE) {
+        return FALSE;
+    }
+
+    Motor_DisableOutputs();
+    Motor_Direction      = RZC_DIR_STOP;
+    Motor_DutyPct        = 0u;
+    Motor_DeadtimeActive = FALSE;
+    Motor_Fault          = RZC_MOTOR_SHOOT_THROUGH;
+    Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)Motor_Fault);
+    Dem_ReportErrorStatus(RZC_DTC_SHOOT_THROUGH, DEM_EVENT_STATUS_FAILED);
+    return TRUE;
+}
+
 /**
  * @brief  Publish the motor state to Motor_Status (0x300) and Motor_Current (0x301).
  * @note   Com sends these RTE slots; a slot nobody writes is sent as 0 (SWR-RZC-007).
@@ -279,6 +303,11 @@ void Swc_Motor_MainFunction(void)
      * Guard: not initialized -> safe state
      * ---------------------------------------------------------- */
     if (Motor_Initialized != TRUE) {
+        return;
+    }
+
+    /* Whatever commanded the outputs since the last cycle is judged before anything else */
+    if (Swc_Motor_ShootThroughGuard() == TRUE) {
         return;
     }
 
@@ -505,28 +534,6 @@ void Swc_Motor_MainFunction(void)
     }
 
     /* ----------------------------------------------------------
-     * Step 9: Shoot-through protection (software check)
-     *         Both RPWM and LPWM must never be non-zero simultaneously.
-     *         The SWC uses exclusive direction logic, so this is a
-     *         defensive safety net. If both would somehow be active,
-     *         force disable and latch.
-     * ---------------------------------------------------------- */
-    if (Motor_ShootThroughLatched == TRUE) {
-        /* Latched: motor stays permanently disabled */
-        Motor_DisableOutputs();
-        Motor_DutyPct   = 0u;
-        Motor_Direction = RZC_DIR_STOP;
-
-        Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)RZC_MOTOR_SHOOT_THROUGH);
-        return;
-    }
-
-    /* Defensive check: direction must be exactly one of FORWARD, REVERSE, or STOP.
-     * If somehow both FORWARD and REVERSE appear active (should never happen
-     * with the exclusive direction logic above), trigger shoot-through latch. */
-    /* This check validates the invariant. In normal code flow, it never triggers. */
-
-    /* ----------------------------------------------------------
      * Step 10: Calculate duty cycle percentage
      * ---------------------------------------------------------- */
     abs_torque = Motor_AbsSint16(derated_torque);
@@ -568,6 +575,11 @@ void Swc_Motor_MainFunction(void)
     } else {
         /* Disable motor: both EN LOW, PWM 0 */
         Motor_DisableOutputs();
+    }
+
+    /* SSR-RZC-016 runtime check of what was just written */
+    if (Swc_Motor_ShootThroughGuard() == TRUE) {
+        return;
     }
 
     /* ----------------------------------------------------------

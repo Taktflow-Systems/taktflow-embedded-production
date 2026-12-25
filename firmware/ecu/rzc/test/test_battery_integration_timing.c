@@ -156,12 +156,10 @@ Std_ReturnType PduR_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr)
         if (len > 8u) { len = 8u; }
         memcpy(pdur_last_payload, PduInfoPtr->SduDataPtr, len);
     }
-    /* Future: multiple DTC broadcasts may happen. We only stamp the first
-     * time we see dtc == 0x00E401 (battery). Bytes are packed big-endian
-     * in low 16 bits by Dem.c: byte0=high, byte1=low. */
-    uint16 dtc_16 = (uint16)(((uint16)pdur_last_payload[0] << 8) |
-                              (uint16)pdur_last_payload[1]);
-    if (dtc_16 == (uint16)(BATTERY_DTC_CODE & 0xFFFFu) &&
+    /* Stamp the first battery broadcast. SD-26: 24 bit code, big endian in bytes 0 to 2 */
+    uint32 dtc = ((uint32)pdur_last_payload[0] << 16) | ((uint32)pdur_last_payload[1] << 8) |
+                 (uint32)pdur_last_payload[2];
+    if (dtc == BATTERY_DTC_CODE &&
         pdur_transmit_battery_cycle == NO_EVENT) {
         /* cycle index is captured via g_current_battery_cycle */
         extern uint16 g_current_battery_cycle;

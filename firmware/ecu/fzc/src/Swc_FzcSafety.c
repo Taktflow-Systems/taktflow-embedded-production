@@ -15,8 +15,8 @@
  *
  *           Watchdog feed conditions (all must be true):
  *           - Main loop is executing (this function called)
- *           - CAN controller not at bus-off (stopped)
- *           - Self-test passed (if completed)
+ *           - Self-test passed; main() writes the result before the first cycle
+ *           Bus-off is no condition (SD-32): a reset would clear the brake latch (SG-004)
  *
  *           All variables are static file-scope. No dynamic memory.
  *
@@ -36,7 +36,6 @@
 #include "Com.h"
 #include "Dem.h"
 #include "WdgM.h"
-#include "Can.h"
 
 /* SIL diagnostic logging — compile with -DSIL_DIAG to enable */
 #ifdef SIL_DIAG
@@ -67,7 +66,6 @@
 
 static uint8   Safety_Initialized;
 static uint8   Safety_Status;
-static uint8   Safety_SelfTestDone;
 
 /** @brief  Post-boot grace counter — suppresses motor cutoff assertion
  *          after boot to absorb startup transients (SC E-Stop, lidar
@@ -82,7 +80,6 @@ static uint16  Safety_GraceCounter;
 void Swc_FzcSafety_Init(void)
 {
     Safety_Status       = SAFETY_STATUS_OK;
-    Safety_SelfTestDone = FALSE;
     /* Grace counter: 0 on bare metal (transparent), >0 on SIL */
     Safety_GraceCounter = FZC_POST_INIT_GRACE_CYCLES;
 
@@ -156,9 +153,7 @@ void Swc_FzcSafety_MainFunction(void)
         }
     }
 
-    /* Self-test fault only if self-test has actually completed */
-    if ((Safety_SelfTestDone == TRUE) &&
-        (self_test_result == FZC_SELF_TEST_FAIL)) {
+    if (self_test_result == FZC_SELF_TEST_FAIL) {
         fault_mask |= FZC_FAULT_SELF_TEST;
     }
 
@@ -226,18 +221,14 @@ void Swc_FzcSafety_MainFunction(void)
      * ---------------------------------------------------------- */
     wdg_feed_ok = TRUE;
 
-    /* Condition 1: CAN not at bus-off; SHUTDOWN keeps the feed (design 3.6) */
-    if (Can_GetControllerMode(0u) == CAN_CS_STOPPED) {
+    /* SD-32: bus-off and SHUTDOWN keep the feed; a reset would clear the brake latch and nobody brakes */
+
+    /* Condition 1: self-test passed (SWR-FZC-023). The resets keep the CVC from its 5 s hold: no RUN */
+    if (self_test_result == FZC_SELF_TEST_FAIL) {
         wdg_feed_ok = FALSE;
     }
 
-    /* Condition 2: Self-test passed (or not yet run) */
-    if ((Safety_SelfTestDone == TRUE) &&
-        (self_test_result == FZC_SELF_TEST_FAIL)) {
-        wdg_feed_ok = FALSE;
-    }
-
-    /* Condition 3: Main loop executing (implicit — we are here) */
+    /* Condition 2: Main loop executing (implicit — we are here) */
 
     /* WdgM owns the WDI pin (SWR-BSW-021); this is its safety input */
     WdgM_SetTriggerCondition((boolean)wdg_feed_ok);

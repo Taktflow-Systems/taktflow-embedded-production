@@ -18,7 +18,6 @@
  *
  *           Watchdog feed conditions of this SWC (all must be true, SD-30):
  *           - Self-test passed, stands for the RAM test (if completed)
- *           - CAN not bus-off
  *           Main loop complete and stack canary are judged by WdgM
  *
  *           All variables are static file-scope. No dynamic memory.
@@ -78,6 +77,9 @@
 
 /** CAN controller ID (only one CAN controller on RZC) */
 #define CAN_CONTROLLER_0        0u
+
+/* Dem confirms at the 3rd report */
+#define SAFETY_WDG_DTC_REPORTS  3u
 
 /* ==================================================================
  * Module State
@@ -275,15 +277,11 @@ void Swc_RzcSafety_MainFunction(void)
         Safety_Status = SAFETY_STATUS_OK;
     }
 
-    /* Step 5: watchdog feed. WdgM judges main loop and stack; here the RAM test and bus-off (SWR-RZC-023) */
+    /* Step 5: watchdog feed. WdgM judges main loop and stack; here the RAM test only (SWR-RZC-023, SD-32) */
     wdg_feed_ok = TRUE;
 
-    /* SD-30: no motor fault, SHUTDOWN or CAN silence here. A reset would clear the latches and restart the motor */
+    /* SD-32, SD-30: no motor fault, SHUTDOWN or CAN loss here. A reset would clear the latches and restart the motor */
     if (self_test_result == RZC_SELF_TEST_FAIL) {
-        wdg_feed_ok = FALSE;
-    }
-
-    if (can_error_state == CAN_ERRORSTATE_BUSOFF) {
         wdg_feed_ok = FALSE;
     }
 
@@ -294,13 +292,12 @@ void Swc_RzcSafety_MainFunction(void)
         Safety_WdgFailLatched = FALSE;
     } else {
         /* Do not feed watchdog -- will trigger HW reset.
-         * Report DTC once per edge: continuous reporting at 10ms produces a
-         * flood of 0x00E802 broadcasts on 0x500 (tens of Hz) that drown
-         * other DTCs in the MQTT rate-limiter on the gateway side. The
-         * watchdog fault is latched; a single edge report per fault entry
-         * is sufficient for diagnostics. */
+         * Once per edge, as often as Dem needs to confirm; the fault is latched */
         if (Safety_WdgFailLatched == FALSE) {
-            Dem_ReportErrorStatus(RZC_DTC_WATCHDOG_FAIL, DEM_EVENT_STATUS_FAILED);
+            uint8 r;
+            for (r = 0u; r < SAFETY_WDG_DTC_REPORTS; r++) {
+                Dem_ReportErrorStatus(RZC_DTC_WATCHDOG_FAIL, DEM_EVENT_STATUS_FAILED);
+            }
             Safety_WdgFailLatched = TRUE;
         }
         fault_mask |= RZC_FAULT_WATCHDOG;

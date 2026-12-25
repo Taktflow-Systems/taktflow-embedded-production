@@ -574,13 +574,14 @@ void Swc_Brake_MainFunction(void)
     /* ----------------------------------------------------------
      * Step 10: Report DTCs via Dem
      * ---------------------------------------------------------- */
-    if (new_fault == FZC_BRAKE_PWM_DEVIATION) {
+    /* A latched fault is still present: Brake_Fault keeps it, and Dem needs more reports than one detection */
+    if (Brake_Fault == FZC_BRAKE_PWM_DEVIATION) {
         Dem_ReportErrorStatus(FZC_DTC_BRAKE_PWM_FAIL, DEM_EVENT_STATUS_FAILED);
         Dem_ReportErrorStatus(FZC_DTC_BRAKE_FAULT, DEM_EVENT_STATUS_FAILED);
-    } else if (new_fault == FZC_BRAKE_CMD_TIMEOUT) {
+    } else if (Brake_Fault == FZC_BRAKE_CMD_TIMEOUT) {
         Dem_ReportErrorStatus(FZC_DTC_BRAKE_TIMEOUT, DEM_EVENT_STATUS_FAILED);
         Dem_ReportErrorStatus(FZC_DTC_BRAKE_FAULT, DEM_EVENT_STATUS_FAILED);
-    } else if (new_fault == FZC_BRAKE_CMD_OSCILLATION) {
+    } else if (Brake_Fault == FZC_BRAKE_CMD_OSCILLATION) {
         Dem_ReportErrorStatus(FZC_DTC_BRAKE_OSCILLATION, DEM_EVENT_STATUS_FAILED);
         Dem_ReportErrorStatus(FZC_DTC_BRAKE_FAULT, DEM_EVENT_STATUS_FAILED);
     } else if (Brake_FaultLatched == FALSE) {
@@ -590,7 +591,7 @@ void Swc_Brake_MainFunction(void)
         Dem_ReportErrorStatus(FZC_DTC_BRAKE_PWM_FAIL, DEM_EVENT_STATUS_PASSED);
         Dem_ReportErrorStatus(FZC_DTC_BRAKE_OSCILLATION, DEM_EVENT_STATUS_PASSED);
     } else {
-        /* Latch still active but no new fault — no DTC report change */
+        /* Latched without a fault code (E-stop): no DTC report change */
     }
 }
 

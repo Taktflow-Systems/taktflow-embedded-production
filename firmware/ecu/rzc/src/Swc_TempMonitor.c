@@ -196,6 +196,11 @@ void Swc_TempMonitor_MainFunction(void)
         return;
     }
 
+    /* TM_TempFault is latched, so the fault is present: Dem needs more reports than one bad reading */
+    if (TM_TempFault == TRUE) {
+        Dem_ReportErrorStatus((uint8)RZC_DTC_OVERTEMP, DEM_EVENT_STATUS_FAILED);
+    }
+
     /* ------------------------------------------------------------ */
     /* 2. Read temperature from IoHwAb                               */
     /* ------------------------------------------------------------ */

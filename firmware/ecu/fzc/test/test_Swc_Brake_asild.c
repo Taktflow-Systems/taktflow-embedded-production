@@ -1702,6 +1702,35 @@ void test_SD21_stuck_under_moving_cvc_command(void)
     }
 }
 
+/** @verifies SWR-FZC-010 -- 0 to 99 % every 100 ms without an obstacle does not hide a servo stuck at 0 or 50 */
+void test_SD21_stuck_under_jumping_command_no_obstacle(void)
+{
+    static const uint8 positions[] = { 0u, 50u };
+    uint8 k;
+    for (k = 0u; k < 2u; k++) {
+        assert_found(positions[k], FZC_LIDAR_ZONE_CLEAR, cmd_alt_100ms_w, "99 first");
+        assert_found(positions[k], FZC_LIDAR_ZONE_CLEAR, cmd_alt_100ms_l, "0 first");
+    }
+}
+
+/** @verifies SWR-FZC-010 -- the same command is no fault for a healthy servo, 50 ms behind at 1 % a cycle */
+void test_SD21_jumping_command_slow_servo_is_no_fault(void)
+{
+    static const cmd_pattern_t patterns[] = { cmd_alt_100ms_w, cmd_alt_100ms_l };
+    uint8  p;
+    uint16 i;
+    for (p = 0u; p < 2u; p++) {
+        setUp();
+        servo_at_rest();
+        servo_step = 10u;
+        run_servo(0u, 5u);
+        for (i = 0u; i < 500u; i++) {
+            run_servo(patterns[p](i), 1u);
+        }
+        TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    }
+}
+
 /* ==================================================================
  * Test runner
  * ================================================================== */
@@ -1809,5 +1838,7 @@ int main(void)
     RUN_TEST(test_SD21_forced_full_brake_is_no_fault);
     RUN_TEST(test_SD21_latch_clears_with_a_slow_healthy_servo);
     RUN_TEST(test_SD21_stuck_under_moving_cvc_command);
+    RUN_TEST(test_SD21_stuck_under_jumping_command_no_obstacle);
+    RUN_TEST(test_SD21_jumping_command_slow_servo_is_no_fault);
     return UNITY_END();
 }

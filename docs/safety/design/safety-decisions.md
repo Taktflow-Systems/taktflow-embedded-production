@@ -138,6 +138,8 @@ Reading the code for this design changed three answers:
 - **Bus-off** (SD-32) was the fourth condition of SWR-RZC-023 and goes away for the same reason: the motor is latched off at
   bus-off, a reset forgets it.
 - **Overcurrent** (SD-36): the motor stays off until a power cycle.
+- **Shoot-through** (SSR-RZC-016): both direction outputs are read back before and after each write. Both on: motor off
+  until a power cycle. The STM32 port cannot read its outputs yet.
 
 ### 3.5 Vehicle state machine of the CVC (SD-07 to SD-09, SD-12 to SD-14, SD-19)
 
@@ -191,6 +193,8 @@ Reading the code for this design changed three answers:
   - Mass, brake force, wheel and gear are assumptions of the simulation. They have to be measured on the vehicle.
 - **Watchdog**: SHUTDOWN is taken out of the conditions (SWR-FZC-023), and bus-off too (SD-32): the brake is latched on at
   bus-off, and an FZC after a reset does not brake before it has received a first command. SG-004 is ASIL D.
+- **Self-test**: a failed one stops the feed. The unit restarts every 1.6 s and the CVC never reaches RUN. A lidar that does
+  not answer is not a failed self-test (SWR-FZC-025 item 3): its own fault stops the vehicle.
 
 ### 3.7 Lidar that reads too far (SD-05)
 
@@ -223,6 +227,9 @@ Nothing is bought by this document.
 | Second distance sensor | range 0.1 to 4 m, other principle than the lidar |
 | SC watchdog | reset output to `nRST` |
 
+- **Reports to `Dem`**: it confirms after three reports. A fault is reported as long as it is present or latched, a boot
+  test three times. Every event has a code of its own from `sw-architecture.md`.
+
 ## 4. Order of time limits (SD-25)
 
 `docs/safety/concept/safety-goals.md` section 5.1 is the source. `ftti-complete.md` and the DBC check of the pipeline follow it:
@@ -245,5 +252,6 @@ Nothing is bought by this document.
 | Lidar reads too far inside its range | SG-007, C | demonstrator, closed area, person at the E-stop | second distance sensor |
 | Current sensor reads low and a switch is shorted | SG-001, D | two faults | second current sensor |
 | The FZC itself fails: nobody drives the brake servo until its watchdog has reset it (1.6 s and its start) | SG-004, D | the SC removes the motor torque within 85 ms | second brake channel |
+| A brake command that jumps faster than every 100 ms hides a stuck servo | SG-004, D | no unit sends such a command | review with XP-51 |
 | No brake without any 12 V supply | SG-004, D | motor torque is gone too | brake that holds without supply |
 | Lost brake command reacts after 110 ms | SG-004, D | note 2 of the functional safety concept | faster timeout with the brake input of XP-51 |
