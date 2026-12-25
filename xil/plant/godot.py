@@ -2,8 +2,10 @@
 """Godot as a plant, protocol xil.plant/1: the simulator connects here and runs one physics tick per message.
 
 The link knows no vehicle. The `model` turns actuator values into forces on the body and body state into sensor
-values; it offers reset, command, observe, truth, apply, capabilities, period_us, mass_kg and range_m. The default
-model, GodotVehicle, takes motor, servos, heat and battery from the Python vehicle plant: one version of them.
+values; it offers reset, command, observe, truth, apply, capabilities, period_us, mass_kg and range_m. A profile
+brings it and the world names it (option model).
+
+In WSL a Windows program (.exe) is started through the interop, hidden with its caller, with Windows paths.
 """
 
 from __future__ import annotations
@@ -12,10 +14,13 @@ import importlib
 import json
 import math
 import os
+import platform
+import re
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -26,6 +31,31 @@ PROTOCOL = "xil.plant/1"
 PROGRAM_VARIABLE = "XIL_GODOT"
 PROJECT_VARIABLE = "XIL_GODOT_PROJECT"
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_WINDOWS_PATH = re.compile(r"^([A-Za-z]:[\\/]|\\\\)")
+_LOOPBACK = "127.0.0.1"
+
+
+def _in_wsl() -> bool:
+    return os.name == "posix" and "microsoft" in platform.release().lower()
+
+
+def _wslpath(flag: str, path: str) -> str:
+    """-u: a Windows path as this Linux sees it; -w: the reverse."""
+    try:
+        done = subprocess.run(["wslpath", flag, path], capture_output=True, text=True, check=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise PlantLinkError(f"cannot translate the path {path}: {exc}") from exc
+    return done.stdout.strip()
+
+
+def _own_address() -> str:
+    """The address of this machine on its default route. A UDP connect sends nothing."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("198.51.100.1", 9))
+        except OSError:
+            return _LOOPBACK
+        return probe.getsockname()[0]
 
 
 class PlantLinkError(RuntimeError):
@@ -79,7 +109,7 @@ class GodotPlant:
     """A Plant whose body moves in Godot; every reset starts a new simulator. start=False waits for a hand start."""
 
     def __init__(self, folder: Path | None = None, command: Sequence[str] = (), project: str = "",
-                 host: str = "127.0.0.1", port: int = 0, window: bool = False, timeout_s: float = 10.0,
+                 host: str = "", port: int = 0, window: bool = False, timeout_s: float = 10.0,
                  start: bool = True, connect_timeout_s: float | None = None, car: int = 0, traffic: bool = False,
                  model: Any = None, model_options: Mapping[str, Any] | None = None,
                  announce: Callable[[str], None] | None = None):
@@ -88,8 +118,11 @@ class GodotPlant:
         self.period_us = self._model.period_us
         self._command, self._start, self._window = list(command), start, window
         project = os.environ.get(PROJECT_VARIABLE) or project
-        self._project = str(Path(folder or ".") / project) if project else ""
+        if project and not _WINDOWS_PATH.match(project):
+            project = str(Path(folder or ".") / project)
+        self._project = project
         self._host, self.port, self._asked_port = host, port, port
+        self._found = ""  # the address a started simulator reached, tried first at the next reset
         self._timeout_s = timeout_s
         self._connect_timeout_s = connect_timeout_s or (60.0 if start else 600.0)
         self._car, self._traffic = car, traffic
@@ -99,14 +132,36 @@ class GodotPlant:
         self._log: Any = None
         self.hello: Mapping[str, Any] = {}
 
-    def arguments(self, port: int, seed: int) -> list[str]:
+    def arguments(self, port: int, seed: int, host: str = "") -> list[str]:
         """The simulator command line after the program."""
         out = [] if self._window else ["--headless"]
-        address = "127.0.0.1" if self._host == "0.0.0.0" else self._host
+        host = host or self._host or _LOOPBACK
+        address = _LOOPBACK if host == "0.0.0.0" else host
         project = self._project if self._start else "<vehicle-sim>/godot"
         out += ["--path", project, "--fixed-fps", str(1_000_000 // self.period_us),
                 "--", f"--xil={address}:{port}", f"--seed={seed}", f"--car={self._car}"]
         return out if self._traffic else [*out, "--no-traffic"]
+
+    def line(self, port: int, seed: int, host: str) -> list[str]:
+        """The whole command line that starts the simulator."""
+        program = self._program()
+        arguments = self.arguments(port, seed, host)
+        if self._windows_from_wsl(program):
+            if _WINDOWS_PATH.match(program[0]):
+                program = [_wslpath("-u", program[0]), *program[1:]]
+            if "--path" in arguments and not _WINDOWS_PATH.match(self._project):
+                arguments[arguments.index("--path") + 1] = _wslpath("-w", self._project)
+        return program + arguments
+
+    def _windows_from_wsl(self, program: list[str]) -> bool:
+        return _in_wsl() and program[0].lower().endswith(".exe")
+
+    def _hosts(self) -> list[str]:
+        """Addresses to listen on, in the order to try them."""
+        if self._host or not self._start or not self._windows_from_wsl(self._program()):
+            return [self._host or _LOOPBACK]
+        # Windows reaches WSL over localhost forwarding or mirrored networking, else at the address of WSL itself.
+        return list(dict.fromkeys(filter(None, (self._found, _LOOPBACK, _own_address()))))
 
     def _program(self) -> list[str]:
         program = self._command or ([os.environ[PROGRAM_VARIABLE]] if os.environ.get(PROGRAM_VARIABLE) else [])
@@ -122,32 +177,47 @@ class GodotPlant:
         self._seq = 0
         self._ticks = 0
         self._truth: Mapping[str, float] = {}
-        program = self._program() if self._start else []
-        try:
-            sock = self._accept(program, seed)
-            self._link = Link(sock, self._timeout_s)
-            self._handshake(seed)
-        except PlantLinkError as exc:
-            said = self._said()
-            self.close()
-            raise PlantLinkError(f"{exc}{said}") from exc
+        if self._start:
+            self._program()
+        failures = []
+        for host in self._hosts():
+            try:
+                self._link = Link(self._accept(host, seed), self._timeout_s)
+                self._handshake(seed)
+            except PlantLinkError as exc:
+                connected, said = self._link is not None, self._said()
+                self.close()
+                failures.append(f"{exc}{said}")
+                if connected:  # another address cannot mend a simulator that answers wrongly
+                    break
+            else:
+                self._found = host
+                return
+        raise PlantLinkError("\n".join(failures))
 
-    def _accept(self, program: list[str], seed: int) -> socket.socket:
+    def _accept(self, host: str, seed: int) -> socket.socket:
         with socket.socket() as server:
             if os.name == "posix":  # a fixed port must serve the next run at once
                 server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            server.bind((self._host, self._asked_port))
+            server.bind((host, self._asked_port))
             server.listen(1)
-            server.settimeout(self._connect_timeout_s)
             self.port = server.getsockname()[1]
             if self._start:
-                self._launch(program + self.arguments(self.port, seed))
+                self._launch(self.line(self.port, seed, host))
             else:
-                self._announce("start the simulator: <godot> " + " ".join(self.arguments(self.port, seed)))
-            try:
-                return server.accept()[0]
-            except TimeoutError as exc:
-                raise PlantLinkError(f"no simulator connected within {self._connect_timeout_s:g} s") from exc
+                self._announce("start the simulator: <godot> " + " ".join(self.arguments(self.port, seed, host)))
+            server.settimeout(0.1)
+            deadline = time.monotonic() + self._connect_timeout_s
+            while True:
+                ended = self._process.poll() if self._process is not None else None
+                try:
+                    return server.accept()[0]
+                except TimeoutError:
+                    pass
+                if ended is not None:
+                    raise PlantLinkError(f"the simulator ended with code {ended} before it connected")
+                if time.monotonic() >= deadline:
+                    raise PlantLinkError(f"no simulator connected within {self._connect_timeout_s:g} s")
 
     def _launch(self, line: list[str]) -> None:
         self._log = tempfile.TemporaryFile()
@@ -235,74 +305,10 @@ class GodotPlant:
 
 
 def _model(model: Any, options: Mapping[str, Any]) -> Any:
-    """A model object, "module:Class" as a world manifest names it, or the vehicle."""
+    """A model object, or "module:Class" as a world manifest names it."""
     if model is None:
-        return GodotVehicle(**options)
+        raise ValueError("the Godot plant needs a drive model: set the option model (module:Class)")
     if not isinstance(model, str):
         return model
     module, _, name = model.partition(":")
     return getattr(importlib.import_module(module), name)(**options)
-
-
-class GodotVehicle:
-    """The Python vehicle plant with its motion replaced by the rigid body of the scene.
-
-    Its names, stimuli, sensors and truth stay; obstacle_m is what the scene's ray cast sees.
-    """
-
-    range_m = 100.0
-
-    def __init__(self, **parameters: float):
-        from xil.profiles.zonal_vehicle.plant import VehiclePlant
-
-        self._car = VehiclePlant(**parameters)
-        self.capabilities = self._car.capabilities
-        self.period_us = self._car.period_us
-        self.mass_kg = self._car.parameters.mass_kg
-        self._dt = self.period_us / 1e6
-        self._place: dict[str, float | None] | None = None
-        self._placed = False
-
-    def reset(self, seed: int) -> None:
-        self._car.reset(seed)
-        self._place, self._placed = None, False
-
-    def apply(self, stimulus: Stimulus) -> None:
-        self._car.apply(stimulus)
-        if stimulus.action == "env.obstacle":
-            self._place, self._placed = {"distance_m": self._car.obstacle_m}, True
-
-    def command(self, t_us: int, actuators: Mapping[str, float]) -> Mapping[str, Any]:
-        """Forces for this tick: motor and servos from the plant, resistances from its parameters."""
-        from xil.profiles.zonal_vehicle.plant import GRAVITY
-
-        car, p = self._car, self._car.parameters
-        car._t_us = t_us
-        car._expire()
-        drive = car._motor(actuators)
-        car._servos(actuators, self._dt)
-        angle = math.atan(car._value("env.grade", 0.0) / 100.0)
-        weight = p.mass_kg * GRAVITY
-        resist = (weight * math.cos(angle) * p.rolling_coefficient + p.drag_n_per_mps2 * car.speed ** 2
-                  + p.viscous_n_per_mps * abs(car.speed))
-        brake = p.brake_force_n * car.brake_pct / 100.0
-        if "plant.stall" in car._effects:
-            drive, brake = 0.0, 4.0 * weight
-        out = {"drive_force_n": drive, "brake_force_n": brake, "resist_force_n": resist,
-               "slope_force_n": weight * math.sin(angle), "steer_deg": car.steer_deg}
-        if self._placed and "env.obstacle" not in car._effects:
-            self._place, self._placed = {"distance_m": None}, False
-        if self._place is not None:
-            out["obstacle"], self._place = self._place, None
-        return out
-
-    def observe(self, t_us: int, body: Mapping[str, float], truth: Mapping[str, float]) -> Mapping[str, float]:
-        car, p = self._car, self._car.parameters
-        car.speed, car.position = body["speed_mps"], truth["position_m"]
-        car.rpm = abs(car.speed) / p.wheel_radius_m * p.gear_ratio * 60.0 / (2.0 * math.pi)
-        car.obstacle_m = body["obstacle_m"] if body["obstacle_m"] < self.range_m else None
-        car._heat_and_battery(self._dt)
-        return car._sensors()
-
-    def truth(self) -> Mapping[str, float]:
-        return self._car.truth()

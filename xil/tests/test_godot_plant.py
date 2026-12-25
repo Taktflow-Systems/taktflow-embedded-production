@@ -4,13 +4,20 @@
 import json
 import os
 import socket
+import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
+from xil import registry
 from xil.contract import Plant, Stimulus, Unsupported
+from xil.plant import godot as link
 from xil.plant.godot import PROTOCOL, GodotPlant, PlantLinkError
+from xil.profiles.zonal_vehicle.godot import GodotVehicle
+
+VEHICLE = "xil.profiles.zonal_vehicle.godot:GodotVehicle"
 
 HELLO = {"type": "hello", "protocol": PROTOCOL, "physics_ticks_per_second": 100, "car": 0, "seed": 5,
          "traffic": False}
@@ -54,15 +61,15 @@ def answer(step, speed, ticks):
 class FakeGodot(threading.Thread):
     """Connects like the simulator and answers each step through `reply(step, ticks)`; None closes."""
 
-    def __init__(self, port, hello=None, reply=None):
+    def __init__(self, port, hello=None, reply=None, host="127.0.0.1"):
         super().__init__(daemon=True)
-        self.port, self.hello = port, hello or HELLO
+        self.port, self.hello, self.host = port, hello or HELLO, host
         self.reply = reply or (lambda step, ticks: answer(step, ticks * 0.5, ticks))
         self.received: list[dict] = []
         self.start()
 
     def run(self):
-        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as link, link.makefile("rwb") as stream:
+        with socket.create_connection((self.host, self.port), timeout=10) as link, link.makefile("rwb") as stream:
             self._send(stream, self.hello)
             welcome = self._read(stream)
             if welcome is None or welcome["type"] != "welcome":
@@ -217,6 +224,109 @@ def test_starting_needs_a_program(monkeypatch):
         GodotPlant(model=Model()).reset(1)
 
 
+def test_the_plant_knows_no_vehicle_and_needs_a_model():
+    assert "profiles" not in Path(link.__file__).read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="model"):
+        registry.create("plant", "godot")
+    plant = registry.create("plant", "godot", model=VEHICLE)
+    assert plant.period_us == 10_000 and "env.obstacle" in plant.capabilities
+
+
+def test_the_vehicle_model_turns_actuators_into_forces_and_body_state_into_sensors():
+    model = GodotVehicle()
+    model.reset(3)
+    model.apply(Stimulus("env.obstacle", {"distance_m": 8.0}))
+    out = model.command(0, DRIVE)
+    assert out["drive_force_n"] > 0 and out["brake_force_n"] == 0 and out["obstacle"] == {"distance_m": 8.0}
+    sensors = model.observe(0, {"speed_mps": 1.0, "obstacle_m": 7.5}, {"position_m": 0.5})
+    assert sensors["motor_rpm"] > 1000 and model.truth()["obstacle_m"] == 7.5 and model.truth()["position_m"] == 0.5
+    model.apply(Stimulus("plant.stall"))
+    out = model.command(10_000, DRIVE)
+    assert out["drive_force_n"] == 0 and out["brake_force_n"] == pytest.approx(4.0 * model.mass_kg * 9.81)
+    assert "obstacle" not in out
+
+
+# ---- the platform in WSL, the simulator a Windows program ----
+
+
+class Ended:
+    """A started program that has already ended, or one that runs on."""
+
+    def __init__(self, code):
+        self.returncode = code
+
+    def poll(self):
+        return self.returncode
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def kill(self):
+        pass
+
+
+@pytest.fixture
+def wsl(monkeypatch):
+    monkeypatch.setattr(link, "_in_wsl", lambda: True)
+    monkeypatch.setattr(link, "_wslpath", lambda flag, path: f"{flag}({path})")
+    monkeypatch.setattr(link, "_own_address", lambda: "127.0.0.2")
+    monkeypatch.delenv("XIL_GODOT_PROJECT", raising=False)
+
+
+@pytest.mark.parametrize("program, started", [
+    ("C:/tools/godot_console.exe", "-u(C:/tools/godot_console.exe)"),
+    ("/mnt/c/tools/godot_console.exe", "/mnt/c/tools/godot_console.exe"),
+])
+def test_in_wsl_the_windows_program_gets_windows_paths(wsl, program, started):
+    plant = GodotPlant(model=Model(), command=[program], project="/mnt/h/sim/godot")
+    line = plant.line(1234, 5, "127.0.0.1")
+    assert line[0] == started and line[1] == "--headless"
+    assert line[line.index("--path") + 1] == f"-w({Path('/mnt/h/sim/godot')})" and "--xil=127.0.0.1:1234" in line
+
+
+def test_in_wsl_a_windows_project_path_is_passed_as_it_is(wsl, tmp_path):
+    plant = GodotPlant(folder=tmp_path, model=Model(), command=["g.exe"], project="H:/sim/godot")
+    line = plant.line(1234, 5, "127.0.0.1")
+    assert line[line.index("--path") + 1] == "H:/sim/godot"
+
+
+def test_in_wsl_a_linux_program_gets_linux_paths(wsl):
+    plant = GodotPlant(model=Model(), command=["/usr/bin/godot"], project="/opt/sim/godot")
+    line = plant.line(1234, 5, "127.0.0.1")
+    assert line[0] == "/usr/bin/godot" and line[line.index("--path") + 1] == str(Path("/opt/sim/godot"))
+
+
+def test_in_wsl_the_address_that_answers_is_found_and_kept(wsl, monkeypatch):
+    tried, clients = [], []
+
+    def launch(self, line):
+        address = next(part for part in line if part.startswith("--xil=")).partition("=")[2]
+        host, _, port = address.rpartition(":")
+        tried.append(host)
+        self._process = Ended(1 if host == "127.0.0.1" else None)
+        if host != "127.0.0.1":
+            clients.append(FakeGodot(int(port), host=host))
+
+    monkeypatch.setattr(GodotPlant, "_launch", launch)
+    plant = GodotPlant(model=Model(), command=["g.exe"], project="/mnt/h/sim", timeout_s=2.0, connect_timeout_s=5.0)
+    try:
+        for _ in range(2):
+            plant.reset(5)
+            assert plant.step(0, {})["speed_mps"] == 0.5
+    finally:
+        plant.close()
+    assert tried == ["127.0.0.1", "127.0.0.2", "127.0.0.2"]
+
+
+def test_a_program_that_ends_before_it_connects_is_named_at_once():
+    plant = GodotPlant(model=Model(), command=[sys.executable, "-c", "raise SystemExit(7)"], project="x")
+    plant.arguments = lambda *args: []
+    started = time.perf_counter()
+    with pytest.raises(PlantLinkError, match="ended with code 7 before it connected"):
+        plant.reset(1)
+    assert time.perf_counter() - started < 20
+
+
 # ---- a real headless Godot: XIL_GODOT names the console program, XIL_GODOT_PROJECT the folder godot/ ----
 
 real = pytest.mark.skipif(not (os.environ.get("XIL_GODOT") and os.environ.get("XIL_GODOT_PROJECT")),
@@ -241,7 +351,7 @@ def drive(plant, legs=LEGS, seed=3):
 
 @pytest.fixture
 def godot():
-    plant = GodotPlant()
+    plant = GodotPlant(model=VEHICLE)
     yield plant
     plant.close()
 
@@ -274,7 +384,7 @@ def test_the_body_moves_as_the_python_plant_computes_it(godot):
 @real
 @pytest.mark.parametrize("traffic", [False, True])
 def test_two_runs_with_equal_inputs_give_equal_values(traffic):
-    plant = GodotPlant(traffic=traffic)
+    plant = GodotPlant(model=VEHICLE, traffic=traffic)
     try:
         first, second = drive(plant)[0], drive(plant)[0]
     finally:

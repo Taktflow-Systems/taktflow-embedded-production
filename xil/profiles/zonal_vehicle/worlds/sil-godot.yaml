@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Like sil.yaml, with the car moved by Godot (docs/platform/godot.md). Needs XIL_GODOT, the console program.
+# In WSL a Windows program (.exe) may be named; it is started headless with Windows paths.
 schema: xil.world/1
 name: sil-godot
 profile: zonal_vehicle
@@ -8,8 +9,9 @@ engine: {kind: lockstep}
 plant:
   kind: godot
   options:
+    model: xil.profiles.zonal_vehicle.godot:GodotVehicle
     project: ../../../../../taktflow-vehicle-sim/godot   # or XIL_GODOT_PROJECT
-    # start: false and port: 7400 wait for a simulator started by hand, e.g. in Windows while the world runs in WSL
+    # start: false and port: 7400 wait for a simulator started by hand
 nodes:
   cvc:
     binding: software

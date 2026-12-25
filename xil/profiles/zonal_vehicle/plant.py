@@ -128,14 +128,47 @@ class VehiclePlant:
         return self._effects[name][0] if name in self._effects else otherwise
 
     def step(self, t_us: int, actuators: Mapping[str, float]) -> Mapping[str, float]:
-        dt = self.period_us / 1e6
+        self.advance(t_us)
+        self._move(self.actuate(actuators), self.period_us / 1e6)
+        return self.sense()
+
+    def advance(self, t_us: int) -> None:
+        """Start of a period: the time of the stimuli, and the end of those that are over."""
         self._t_us = t_us
         self._expire()
-        drive_force = self._motor(actuators)
-        self._servos(actuators, dt)
-        self._move(drive_force, dt)
-        self._heat_and_battery(dt)
+
+    def actuate(self, actuators: Mapping[str, float]) -> float:
+        """Motor and servos for one period; returns the force at the wheels, positive forwards."""
+        force = self._motor(actuators)
+        self._servos(actuators, self.period_us / 1e6)
+        return force
+
+    def road_forces(self) -> tuple[float, float, float]:
+        """Forces along the road: slope (positive against forwards), resistance and brake (both against the motion)."""
+        p = self.parameters
+        angle = math.atan(self._value("env.grade", 0.0) / 100.0)
+        weight = p.mass_kg * GRAVITY
+        resist = (weight * math.cos(angle) * p.rolling_coefficient + p.drag_n_per_mps2 * self.speed ** 2
+                  + p.viscous_n_per_mps * abs(self.speed))
+        return weight * math.sin(angle), resist, p.brake_force_n * self.brake_pct / 100.0
+
+    def has_effect(self, action: str) -> bool:
+        """Whether a stimulus of this name is still active."""
+        return action in self._effects
+
+    def follow(self, speed_mps: float, position_m: float, obstacle_m: float | None) -> None:
+        """Takes the motion of a body that something else moved, in place of the motion equation."""
+        self.speed, self.position, self.obstacle_m = speed_mps, position_m, obstacle_m
+        self._turn()
+
+    def sense(self) -> dict[str, int]:
+        """End of a period: heat and battery, then the sensor values."""
+        self._heat_and_battery(self.period_us / 1e6)
         return self._sensors()
+
+    def _turn(self) -> None:
+        p = self.parameters
+        self.rpm = abs(self.speed) / p.wheel_radius_m * p.gear_ratio * 60.0 / (2.0 * math.pi)
 
     def _motor(self, actuators: Mapping[str, float]) -> float:
         """Sets the current and returns the force at the wheels, positive forwards."""
@@ -165,15 +198,12 @@ class VehiclePlant:
 
     def _move(self, drive_force: float, dt: float) -> None:
         p = self.parameters
-        angle = math.atan(self._value("env.grade", 0.0) / 100.0)
-        weight = p.mass_kg * GRAVITY
-        free = self.speed + (drive_force - weight * math.sin(angle)) / p.mass_kg * dt
-        resistance = (weight * math.cos(angle) * p.rolling_coefficient + p.drag_n_per_mps2 * self.speed ** 2
-                      + p.viscous_n_per_mps * abs(self.speed) + p.brake_force_n * self.brake_pct / 100.0)
-        left = abs(free) - resistance / p.mass_kg * dt
+        slope, resist, brake = self.road_forces()
+        free = self.speed + (drive_force - slope) / p.mass_kg * dt
+        left = abs(free) - (resist + brake) / p.mass_kg * dt
         self.speed = math.copysign(left, free) if left > 0.0 and "plant.stall" not in self._effects else 0.0
         self.position += self.speed * dt
-        self.rpm = abs(self.speed) / p.wheel_radius_m * p.gear_ratio * 60.0 / (2.0 * math.pi)
+        self._turn()
         if self.obstacle_m is not None:
             self.obstacle_m = max(0.0, self.obstacle_m - self.speed * dt)
 

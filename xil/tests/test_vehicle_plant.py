@@ -199,3 +199,25 @@ def test_parameters_are_options_and_an_unknown_one_is_refused():
 def test_a_wrong_action_is_refused(stimulus, error):
     with pytest.raises(error):
         fresh().plant.apply(stimulus)
+
+
+def test_a_body_moved_elsewhere_uses_the_same_motor_heat_and_sensors():
+    """The public steps a second motion model (Godot) is built from give what step() gives."""
+    whole, parts = fresh(seed=4), fresh(seed=4).plant
+    for tick in range(300):
+        parts.advance(tick * parts.period_us)
+        force = parts.actuate(DRIVE)
+        slope, resist, brake = parts.road_forces()
+        assert force >= 0.0 and slope == 0.0 and resist > 0.0 and brake == 0.0
+        sensors = whole.go(0.01, DRIVE) and whole.sensors
+        parts.follow(whole.plant.speed, whole.plant.position, None)
+        assert parts.sense() == sensors
+    assert parts.truth() == whole.plant.truth()
+
+
+def test_an_effect_is_seen_until_it_ends():
+    plant = fresh().plant
+    plant.apply(Stimulus("plant.stall", for_ms=20))
+    assert plant.has_effect("plant.stall")
+    plant.advance(30_000)
+    assert not plant.has_effect("plant.stall")
