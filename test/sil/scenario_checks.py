@@ -4,8 +4,10 @@
 A key, action, verdict type or signal name that the runner would ignore is an error that names it.
 """
 
+import math
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, NamedTuple, Optional
 
 import cantools
 import yaml
@@ -74,6 +76,79 @@ _CONDITIONS = ("expected", "expected_above", "expected_below")
 
 class ScenarioError(ValueError):
     """A scenario file says something its runner does not do."""
+
+
+class ScenarioTimeout(Exception):
+    """The scenario took longer than its timeout_sec."""
+
+
+class Deadline:
+    """Wall-clock end of one scenario; every wait of a runner is bounded by it."""
+
+    def __init__(self, seconds: float = math.inf) -> None:
+        self.seconds = seconds
+        self.end = time.monotonic() + seconds
+
+    def bound(self, seconds: float) -> float:
+        return max(0.0, min(seconds, self.end - time.monotonic()))
+
+    @property
+    def expired(self) -> bool:
+        # A sleep cut to the deadline may wake one clock tick early
+        return time.monotonic() >= self.end - 0.02
+
+    @property
+    def message(self) -> str:
+        return f"Scenario timeout: took longer than timeout_sec={self.seconds}"
+
+    def check(self) -> None:
+        if self.expired:
+            raise ScenarioTimeout(self.message)
+
+
+# Steps that change the system under test; within_ms is counted from the last one
+_STIMULI = {"inject_scenario", "inject_fault", "inject_raw_can", "inject_can", "inject_mqtt",
+            "docker_stop", "docker_start", "docker_restart", "reset", "reset_faults"}
+_RESUMING = {"docker_start", "docker_restart", "reset"}
+
+
+class Stimulus(NamedTuple):
+    began: float
+    ended: float
+    resumes: bool
+
+    @property
+    def frames_from(self) -> float:
+        """Frames of a node sent while it was still being restarted prove nothing."""
+        return self.ended if self.resumes else self.began
+
+
+def stimulus_of(action: str, began: float) -> Optional[Stimulus]:
+    """The stimulus one finished step was, if it was one."""
+    if action not in _STIMULI:
+        return None
+    return Stimulus(began, time.monotonic(), action in _RESUMING)
+
+
+def between(history: list, opens: float, closes: float) -> list:
+    """Entries (time, ...) that fall inside one window."""
+    return [entry for entry in history if opens <= entry[0] <= closes]
+
+
+def until(closes: float, probe: Callable[[], Any]) -> Any:
+    """Probe until it yields something or the window has closed."""
+    while True:
+        found = probe()
+        if found is not None or time.monotonic() >= closes:
+            return found
+        time.sleep(0.01)
+
+
+def vehicle_states(history: list, opens: float, closes: float) -> list[int]:
+    """States the vehicle was in during the window, including the one held when it opened."""
+    held = [entry for entry in history if entry[0] < opens][-1:]
+    return [int(signal_value(0x100, bytes(msg.data), "Vehicle_State_Mode"))
+            for _, msg in held + between(history, opens, closes)]
 
 
 def load_scenario(path: Path) -> dict[str, Any]:

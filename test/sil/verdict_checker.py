@@ -202,6 +202,11 @@ class CANBusMonitor:
         self._motor_rpm: int = 0
         self._can_ids_seen: set[int] = set()
 
+    def newest_frame_time(self) -> float:
+        """Receive time of the newest frame of any ID since the last reset."""
+        with self._lock:
+            return max((ts for ts, _ in self._latest_messages.values()), default=0.0)
+
     def start(self) -> None:
         """Start the CAN bus listener thread."""
         if self._running:
@@ -328,22 +333,6 @@ class CANBusMonitor:
             time.sleep(0.05)
         return None
 
-    def wait_for_motor_rpm_zero(self, timeout_sec: float = 5.0) -> bool:
-        """Wait until motor RPM reaches 0 or timeout.
-
-        Args:
-            timeout_sec: Maximum seconds to wait.
-
-        Returns:
-            True if RPM reached 0, False on timeout.
-        """
-        deadline = time.monotonic() + timeout_sec
-        while time.monotonic() < deadline:
-            if self.motor_rpm == 0:
-                return True
-            time.sleep(0.05)
-        return False
-
     def _listener_loop(self) -> None:
         """Background loop that reads CAN messages."""
         assert self._bus is not None
@@ -362,13 +351,13 @@ class CANBusMonitor:
                 self._can_ids_seen.add(arb_id)
                 self._latest_messages[arb_id] = (ts, msg)
 
-                # Append to history (cap at 1000 per ID to limit memory)
+                # Capped only against runaway: time windows are judged from this history
                 if arb_id not in self._message_history:
                     self._message_history[arb_id] = []
                 hist = self._message_history[arb_id]
                 hist.append((ts, msg))
-                if len(hist) > 1000:
-                    hist[:] = hist[-500:]
+                if len(hist) > 100_000:
+                    hist[:] = hist[-50_000:]
 
                 # Track vehicle state from 0x100
                 if arb_id == CAN_VEHICLE_STATE and len(msg.data) >= 3:
@@ -411,6 +400,7 @@ class MQTTMonitor:
         self._client: Optional[paho_mqtt.Client] = None
         self._lock = threading.Lock()
         self._messages: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._history: dict[str, list[tuple[float, dict[str, Any]]]] = {}
         self._connected = False
 
     def start(self) -> None:
@@ -449,6 +439,11 @@ class MQTTMonitor:
         """Clear all captured messages for a new scenario."""
         with self._lock:
             self._messages.clear()
+            self._history.clear()
+
+    def get_history(self, topic: str) -> list[tuple[float, dict[str, Any]]]:
+        with self._lock:
+            return list(self._history.get(topic, []))
 
     def get_latest(self, topic: str) -> Optional[dict[str, Any]]:
         """Get the latest parsed JSON message for a topic, or None."""
@@ -514,6 +509,7 @@ class MQTTMonitor:
 
         with self._lock:
             self._messages[msg.topic] = (time.monotonic(), payload)
+            self._history.setdefault(msg.topic, []).append((time.monotonic(), payload))
 
 
 # ---------------------------------------------------------------------------
@@ -553,6 +549,10 @@ class ScenarioExecutor:
         # Analysis results storage for build/static_analysis step actions
         self._analysis_results: dict[str, dict[str, Any]] = {}
 
+        self._deadline = scenario_checks.Deadline()
+        self._stimulus: Optional[scenario_checks.Stimulus] = None
+        self._observation_start = 0.0
+
     def acquire_control_lock(self) -> None:
         """Acquire the fault API control lock at suite start."""
         try:
@@ -591,8 +591,9 @@ class ScenarioExecutor:
         headers["X-Client-Id"] = self._client_id
         for attempt in range(max_retries):
             try:
+                self._deadline.check()
                 resp = requests.request(
-                    method, url, timeout=timeout,
+                    method, url, timeout=max(0.1, self._deadline.bound(timeout)),
                     headers=headers, **kwargs,
                 )
                 resp.raise_for_status()
@@ -604,7 +605,7 @@ class ScenarioExecutor:
                         "  Fault API attempt %d/%d HTTP %d: %s — retrying in %ds",
                         attempt + 1, max_retries, status, exc, backoff_sec,
                     )
-                    time.sleep(backoff_sec)
+                    time.sleep(self._deadline.bound(backoff_sec))
                 else:
                     raise
             except (requests.ConnectionError, requests.Timeout) as exc:
@@ -613,7 +614,7 @@ class ScenarioExecutor:
                         "  Fault API attempt %d/%d failed: %s — retrying in %ds",
                         attempt + 1, max_retries, exc, backoff_sec,
                     )
-                    time.sleep(backoff_sec)
+                    time.sleep(self._deadline.bound(backoff_sec))
                 else:
                     raise
 
@@ -650,9 +651,6 @@ class ScenarioExecutor:
         timeout_sec = scenario.get(
             "timeout_sec", self._default_timeout_sec
         )
-        # Scenario timeout is wall-clock (guards overall execution including
-        # Docker restarts), not virtual time — do not scale
-        wall_timeout_sec = timeout_sec
 
         log.info(
             "%s--- Scenario: %s (%s) ---%s",
@@ -663,6 +661,8 @@ class ScenarioExecutor:
         log.info("  Timeout: %ds", timeout_sec)
 
         start_time = time.monotonic()
+        self._deadline = scenario_checks.Deadline(timeout_sec)
+        self._stimulus = None
 
         # Reset monitors and baselines for fresh observation
         self._can.reset()
@@ -672,74 +672,55 @@ class ScenarioExecutor:
         self._baseline_alive_counters.clear()
         self._analysis_results.clear()
 
-        # Execute setup steps
-        try:
-            setup_steps = scenario.get("setup", [])
-            for step in setup_steps:
-                self._execute_step(step, wall_timeout_sec)
-        except Exception as exc:
-            return ScenarioResult(
-                scenario_id=scenario_id,
-                scenario_name=scenario_name,
-                description=description,
-                verifies=verifies,
-                aspice=aspice,
-                passed=False,
-                duration_sec=time.monotonic() - start_time,
-                error=f"Setup failed: {exc}",
-            )
-
-        # Reset monitors again after setup to capture only scenario events
-        self._can.reset()
-        self._mqtt.reset()
-
-        # Re-synchronize vehicle state from live CAN before starting steps.
-        # CVC broadcasts 0x100 at 100Hz — wait for the first frame to arrive
-        # so _vehicle_state reflects reality, not the default INIT from reset().
-        self._can.wait_for_can_message(0x100, timeout_sec=3.0)
-
-        # Record the observation start time
-        observation_start = time.monotonic()
-
-        # Execute scenario steps
-        try:
-            steps = scenario.get("steps", [])
-            for step in steps:
-                self._execute_step(step, wall_timeout_sec)
-        except Exception as exc:
-            return ScenarioResult(
-                scenario_id=scenario_id,
-                scenario_name=scenario_name,
-                description=description,
-                verifies=verifies,
-                aspice=aspice,
-                passed=False,
-                duration_sec=time.monotonic() - start_time,
-                error=f"Step execution failed: {exc}",
-            )
-
-        # Evaluate verdicts
-        verdict_defs = scenario.get("verdicts", [])
         verdict_results: list[VerdictEvidence] = []
+        error: Optional[str] = None
+        phase = "Setup failed"
+        try:
+            for step in scenario.get("setup", []):
+                self._run_step(step)
 
-        for vdef in verdict_defs:
-            evidence = self._evaluate_verdict(
-                vdef,
-                observation_start=observation_start,
-                timeout_sec=wall_timeout_sec,
-            )
-            verdict_results.append(evidence)
+            # Reset monitors again after setup to capture only scenario events
+            self._can.reset()
+            self._mqtt.reset()
+            self._stimulus = None
 
-        # Execute teardown steps
-        teardown_steps = scenario.get("teardown", [])
-        for step in teardown_steps:
-            try:
-                self._execute_step(step, wall_timeout_sec)
-            except Exception as exc:
-                log.warning("Teardown step failed (non-fatal): %s", exc)
+            # Re-synchronize vehicle state from live CAN before starting steps.
+            # CVC broadcasts 0x100 at 100Hz — wait for the first frame to arrive
+            # so _vehicle_state reflects reality, not the default INIT from reset().
+            self._can.wait_for_can_message(0x100, timeout_sec=self._deadline.bound(3.0))
+
+            # Record the observation start time
+            observation_start = time.monotonic()
+
+            phase = "Step execution failed"
+            for step in scenario.get("steps", []):
+                self._run_step(step)
+
+            phase = "Verdict evaluation failed"
+            for vdef in scenario.get("verdicts", []):
+                verdict_results.append(self._evaluate_verdict(vdef, observation_start))
+                self._deadline.check()
+        except scenario_checks.ScenarioTimeout as exc:
+            error = str(exc)
+        except Exception as exc:
+            error = f"{phase}: {exc}"
+            if self._deadline.expired:
+                error = f"{self._deadline.message} ({error})"
+        finally:
+            # Teardown restores the platform, so the deadline does not apply to it
+            self._deadline = scenario_checks.Deadline()
+            for step in scenario.get("teardown", []):
+                try:
+                    self._execute_step(step)
+                except Exception as exc:
+                    log.warning("Teardown step failed (non-fatal): %s", exc)
+
+        if error:
+            log.error("  %s", error)
 
         duration = time.monotonic() - start_time
-        all_passed = all(v.passed for v in verdict_results)
+        all_passed = (error is None and bool(verdict_results)
+                      and all(v.passed for v in verdict_results))
 
         # Log verdict summary
         for v in verdict_results:
@@ -766,15 +747,20 @@ class ScenarioExecutor:
             passed=all_passed,
             duration_sec=duration,
             verdicts=verdict_results,
+            error=error,
         )
 
     # -- Step execution ---
 
-    def _execute_step(
-        self,
-        step: dict[str, Any],
-        scenario_timeout: int,
-    ) -> None:
+    def _run_step(self, step: dict[str, Any]) -> None:
+        """One setup or scenario step under the deadline; remembers the last stimulus."""
+        began = time.monotonic()
+        self._execute_step(step)
+        stimulus = scenario_checks.stimulus_of(step.get("action", ""), began)
+        self._stimulus = stimulus or self._stimulus
+        self._deadline.check()
+
+    def _execute_step(self, step: dict[str, Any]) -> None:
         """Execute a single scenario step.
 
         Supported actions:
@@ -813,7 +799,7 @@ class ScenarioExecutor:
             wall_sec = seconds / _SIL_SCALE
             log.info("  [STEP] Waiting %.1fs virtual (%.1fs wall)...",
                      seconds, wall_sec)
-            time.sleep(wall_sec)
+            time.sleep(self._deadline.bound(wall_sec))
 
         elif action == "wait_state":
             state_name = step.get("state", "RUN")
@@ -825,7 +811,7 @@ class ScenarioExecutor:
                 "  [STEP] Waiting for vehicle state %s (timeout: %.0fs wall)...",
                 state_name, timeout,
             )
-            reached = self._can.wait_for_state(target, timeout_sec=timeout)
+            reached = self._can.wait_for_state(target, timeout_sec=self._deadline.bound(timeout))
             if not reached:
                 raise TimeoutError(
                     f"Vehicle did not reach state {state_name} "
@@ -844,7 +830,7 @@ class ScenarioExecutor:
                     "-f", str(compose_file),
                     "stop", container,
                 ],
-                timeout=30,
+                timeout=max(0.1, self._deadline.bound(30)),
                 check=True,
                 capture_output=True,
             )
@@ -859,7 +845,7 @@ class ScenarioExecutor:
                     "-f", str(compose_file),
                     "start", container,
                 ],
-                timeout=30,
+                timeout=max(0.1, self._deadline.bound(30)),
                 check=True,
                 capture_output=True,
             )
@@ -871,7 +857,8 @@ class ScenarioExecutor:
                 "  [STEP] Verifying heartbeat for %s (0x%03X)...",
                 ecu, can_id,
             )
-            result = self._can.wait_for_can_message(can_id, timeout_sec=3.0)
+            result = self._can.wait_for_can_message(
+                can_id, timeout_sec=self._deadline.bound(3.0))
             if result is None:
                 raise TimeoutError(
                     f"Heartbeat 0x{can_id:03X} ({ecu}) not detected "
@@ -965,7 +952,7 @@ class ScenarioExecutor:
                         "-f", str(compose_file),
                         "restart", ctr,
                     ],
-                    timeout=60,
+                    timeout=max(0.1, self._deadline.bound(60)),
                     check=True,
                     capture_output=True,
                 )
@@ -998,7 +985,7 @@ class ScenarioExecutor:
             result = subprocess.run(
                 cmd.split(),
                 cwd=str(build_dir),
-                timeout=300,
+                timeout=max(0.1, self._deadline.bound(300)),
                 capture_output=True,
                 text=True,
             )
@@ -1031,7 +1018,7 @@ class ScenarioExecutor:
             result = subprocess.run(
                 cmd,
                 cwd=str(build_dir),
-                timeout=300,
+                timeout=max(0.1, self._deadline.bound(300)),
                 capture_output=True,
                 text=True,
             )
@@ -1059,18 +1046,19 @@ class ScenarioExecutor:
             )
             result = subprocess.run(
                 ["grep", "-r", pattern, str(build_dir / search_path)],
-                timeout=60,
+                timeout=max(0.1, self._deadline.bound(60)),
                 capture_output=True,
                 text=True,
             )
             # grep returns 0 if found, 1 if not found — we want NOT found
-            absent = result.returncode != 0
+            # 1 means not found; 2 means grep could not search, which proves nothing
+            absent = result.returncode == 1
             self._analysis_results["grep_absent"] = {
                 "exit_code": 0 if absent else 1,
                 "output": (
                     "Pattern not found (good)"
                     if absent
-                    else f"Pattern found:\n{result.stdout[:1000]}"
+                    else f"Pattern found or not searched:\n{(result.stdout + result.stderr)[:1000]}"
                 ),
             }
             # Alias for verdict lookup by tool name
@@ -1102,12 +1090,11 @@ class ScenarioExecutor:
             else:
                 map_content = map_path.read_text(encoding="utf-8",
                                                   errors="replace")
-                # Simple heuristic: look for total flash usage
                 self._analysis_results["linker_map_check"] = {
-                    "exit_code": 0,
+                    "exit_code": 1,
                     "output": (
                         f"Map file found ({len(map_content)} bytes), "
-                        f"max_flash_percent={max_flash_pct}"
+                        f"max_flash_percent={max_flash_pct} is not evaluated"
                     ),
                 }
                 # Alias for verdict lookup by tool name
@@ -1125,9 +1112,9 @@ class ScenarioExecutor:
             # AbsInt aiT or Rapita — for SIL we check the RTE config
             # periods are within deadline
             self._analysis_results["timing_analysis"] = {
-                "exit_code": 0,
+                "exit_code": 1,
                 "output": (
-                    f"Timing analysis placeholder: "
+                    f"Timing analysis not performed: "
                     f"target={target}, deadline={deadline_ms}ms. "
                     f"Full WCET analysis requires target hardware."
                 ),
@@ -1145,7 +1132,6 @@ class ScenarioExecutor:
         self,
         vdef: dict[str, Any],
         observation_start: float,
-        timeout_sec: int,
     ) -> VerdictEvidence:
         """Evaluate a single verdict definition against observed data.
 
@@ -1169,6 +1155,7 @@ class ScenarioExecutor:
         vtype = vdef.get("type", "")
         description = vdef.get("description", vtype)
         within_ms = float(vdef.get("within_ms", 5000))
+        self._observation_start = observation_start
 
         if vtype == "vehicle_state":
             return self._verdict_vehicle_state(vdef, description, within_ms)
@@ -1285,6 +1272,46 @@ class ScenarioExecutor:
                 details=f"Verdict type '{vtype}' is not supported",
             )
 
+    def _limit_base(self) -> scenario_checks.Stimulus:
+        """What within_ms is counted from: the last stimulus, else the observation start."""
+        start = self._observation_start
+        return self._stimulus or scenario_checks.Stimulus(start, start, False)
+
+    def _window(
+        self, vdef: dict[str, Any], default_sec: float = 5.0, state: bool = False,
+    ) -> tuple[float, float]:
+        """Time span whose evidence counts for one verdict."""
+        if "within_ms" not in vdef:
+            opens, closes = self._observation_start, time.monotonic() + default_sec / _SIL_SCALE
+        else:
+            base = self._limit_base()
+            opens = base.began if state else base.frames_from
+            closes = base.ended + float(vdef["within_ms"]) / 1000.0 / _SIL_SCALE
+        return opens, min(closes, self._deadline.end)
+
+    def _wait_sec(self, vdef: dict[str, Any], default_sec: float) -> float:
+        """How long a verdict watches; within_ms replaces the default."""
+        if "within_ms" in vdef:
+            default_sec = float(vdef["within_ms"]) / 1000.0
+        return self._deadline.bound(default_sec / _SIL_SCALE)
+
+    def _motor_rpm_frames(self, opens: float, closes: float) -> list[tuple[float, int]]:
+        frames = scenario_checks.between(
+            self._can.get_message_history(CAN_MOTOR_STATUS), opens, closes)
+        return [(ts, int(_dbc_decode(CAN_MOTOR_STATUS, msg.data)["Motor_Status_MotorSpeed_RPM"]))
+                for ts, msg in frames if len(msg.data) >= 5]
+
+    def _mqtt_message(
+        self, vdef: dict[str, Any], topic: str, within_ms: float,
+    ) -> Optional[dict[str, Any]]:
+        if "within_ms" not in vdef:
+            return self._mqtt.wait_for_message(
+                topic, timeout_sec=self._deadline.bound(within_ms / 1000.0 / _SIL_SCALE))
+        opens, closes = self._window(vdef, state=True)
+        found = scenario_checks.until(closes, lambda: scenario_checks.between(
+            self._mqtt.get_history(topic), opens, closes) or None)
+        return found[-1][1] if found else None
+
     def _verdict_vehicle_state(
         self,
         vdef: dict[str, Any],
@@ -1300,16 +1327,6 @@ class ScenarioExecutor:
         """
         expected_name = vdef.get("expected", "RUN")
         expected_val = VEHICLE_STATE_NAMES.get(expected_name, -1)
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
-
-        # Give the system time to reach the expected state
-        reached = self._can.wait_for_state(expected_val, timeout_sec=wait_sec)
-        current_state = self._can.vehicle_state
-        current_name = _state_name(current_state)
-
-        # Also check transition history
-        transitions = self._can.state_transitions
-        state_seen = any(s == expected_val for _, s in transitions)
 
         # Accept SHUTDOWN as equivalent to SAFE_STOP — SHUTDOWN is a
         # more conservative safe state.  In SIL, Docker container
@@ -1317,23 +1334,31 @@ class ScenarioExecutor:
         safe_states = {expected_val}
         if expected_val == VehicleState.SAFE_STOP:
             safe_states.add(VehicleState.SHUTDOWN)
-        state_acceptable = current_state in safe_states
-        state_seen = any(s in safe_states for _, s in transitions)
-        passed = reached or state_seen or state_acceptable
-        if vdef.get("continuous"):
-            # Held for the whole observation: no transition away, still there now
-            passed = state_acceptable and all(s in safe_states for _, s in transitions)
 
+        def states(opens: float, closes: float) -> list[int]:
+            return scenario_checks.vehicle_states(
+                self._can.get_message_history(CAN_VEHICLE_STATE), opens, closes)
+
+        if vdef.get("continuous"):
+            # Held for the whole observation: no other state in any frame
+            _, closes = self._window(vdef, state=True)
+            scenario_checks.until(closes, lambda: states(self._observation_start, closes) or None)
+            seen = states(self._observation_start, time.monotonic())
+            passed = bool(seen) and all(s in safe_states for s in seen)
+        else:
+            opens, closes = self._window(vdef, state=True)
+            passed = scenario_checks.until(
+                closes, lambda: safe_states.intersection(states(opens, closes)) or None) is not None
+            seen = states(opens, closes)
+
+        changes = [_state_name(s) for i, s in enumerate(seen) if i == 0 or s != seen[i - 1]]
         return VerdictEvidence(
             description=description or f"Vehicle state = {expected_name}",
             expected=expected_name,
-            observed=current_name,
+            observed=_state_name(seen[-1]) if seen else "No Vehicle_State (0x100) received",
             passed=passed,
             timestamp=time.monotonic(),
-            details=(
-                f"Transitions observed: "
-                f"{[_state_name(s) for _, s in transitions]}"
-            ),
+            details=f"States observed: {changes}",
         )
 
     def _verdict_can_message(
@@ -1360,7 +1385,7 @@ class ScenarioExecutor:
                 description=description
                 or f"CAN message 0x{can_id:03X} received",
                 expected=f"CAN 0x{can_id:03X} within {within_ms:.0f}ms",
-                observed="No message received",
+                observed=f"No CAN 0x{can_id:03X} message received in time",
                 passed=False,
                 timestamp=time.monotonic(),
             )
@@ -1389,32 +1414,23 @@ class ScenarioExecutor:
         within_ms: float,
         observation_start: float,
     ) -> Optional[tuple[float, can.Message]]:
-        """Frame to judge: the newest one, or with match: any the first that fits."""
-        history = []
-        if observation_start > 0:
-            history = [(ts, msg) for ts, msg in self._can.get_message_history(can_id)
-                       if ts >= observation_start]
-        if vdef.get("match") == "any":
-            for entry in history:
-                if scenario_checks.value_matches(vdef, bytes(entry[1].data))[0]:
-                    return entry
-        elif history:
-            return history[-1]
+        """Frame to judge in the window: the newest one, or with match: any one that fits."""
+        opens, closes = self._window(vdef, within_ms / 1000.0)
 
-        # Nothing usable yet: wait for new frames
-        deadline = time.monotonic() + within_ms / 1000.0 / _SIL_SCALE
-        newest = history[-1] if history else None
-        while time.monotonic() < deadline:
-            entry = self._can.wait_for_can_message(
-                can_id, timeout_sec=max(0.0, deadline - time.monotonic()))
-            if entry is None:
-                break
-            newest = entry
-            if vdef.get("match") != "any":
-                break
-            if scenario_checks.value_matches(vdef, bytes(entry[1].data))[0]:
-                break
-        return newest
+        def frames() -> list[tuple[float, can.Message]]:
+            return scenario_checks.between(self._can.get_message_history(can_id), opens, closes)
+
+        def usable() -> Optional[tuple[float, can.Message]]:
+            found = frames()
+            if vdef.get("match") == "any":
+                found = [e for e in found
+                         if scenario_checks.value_matches(vdef, bytes(e[1].data))[0]]
+            return found[-1] if found else None
+
+        result = scenario_checks.until(closes, usable)
+        # A frame that does not fit is still the evidence to report
+        seen = frames()
+        return result if result is not None else (seen[-1] if seen else None)
 
     def _verdict_motor_shutdown(
         self,
@@ -1422,20 +1438,24 @@ class ScenarioExecutor:
         description: str,
         within_ms: float,
     ) -> VerdictEvidence:
-        """Verify that motor RPM drops to 0."""
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
-        reached_zero = self._can.wait_for_motor_rpm_zero(
-            timeout_sec=wait_sec
-        )
-        current_rpm = self._can.motor_rpm
+        """Verify that Motor_Status is received and reports 0 RPM."""
+        opens, closes = self._window(vdef)
+
+        def stopped() -> Optional[bool]:
+            frames = self._motor_rpm_frames(opens, closes)
+            return True if frames and frames[-1][1] == 0 else None
+
+        passed = scenario_checks.until(closes, stopped) is not None
+        frames = self._motor_rpm_frames(opens, closes)
 
         return VerdictEvidence(
             description=description or "Motor RPM = 0",
             expected="RPM = 0",
-            observed=f"RPM = {current_rpm}",
-            passed=reached_zero,
+            observed=(f"RPM = {frames[-1][1]}" if frames
+                      else "No Motor_Status (0x300) received in time"),
+            passed=passed,
             timestamp=time.monotonic(),
-            details=f"Waited up to {within_ms:.0f}ms for motor shutdown",
+            details=f"Limit {within_ms:.0f}ms for motor shutdown",
         )
 
     def _verdict_mqtt_message(
@@ -1448,9 +1468,8 @@ class ScenarioExecutor:
         topic = vdef.get("topic", "")
         field_name = vdef.get("field", "")
         expected_raw = vdef.get("expected")
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
 
-        msg = self._mqtt.wait_for_message(topic, timeout_sec=wait_sec)
+        msg = self._mqtt_message(vdef, topic, within_ms)
 
         if msg is None:
             return VerdictEvidence(
@@ -1471,9 +1490,11 @@ class ScenarioExecutor:
                 actual = None
                 break
 
-        # Type-aware comparison
+        # Type-aware comparison; a message without the field is no evidence
         passed = False
-        if isinstance(expected_raw, bool):
+        if actual is None:
+            passed = False
+        elif isinstance(expected_raw, bool):
             passed = actual is True if expected_raw else actual is False
         elif isinstance(expected_raw, (int, float)):
             passed = actual == expected_raw
@@ -1512,18 +1533,23 @@ class ScenarioExecutor:
         can_id = _parse_int(vdef.get("can_id", CAN_DTC_BROADCAST))
         expected_dtc = _parse_int(vdef.get("dtc_code", 0))
         expected_source = vdef.get("ecu_source")
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
+        opens, closes = self._window(vdef, within_ms / 1000.0, state=True)
 
-        # Check all DTC messages received during the scenario
-        history = self._can.get_message_history(can_id)
+        def frames() -> list[tuple[float, can.Message]]:
+            return scenario_checks.between(self._can.get_message_history(can_id), opens, closes)
 
-        # Also wait for new ones if none yet
-        if not history:
-            result = self._can.wait_for_can_message(
-                can_id, timeout_sec=wait_sec
-            )
-            if result is not None:
-                history = self._can.get_message_history(can_id)
+        def wanted() -> Optional[bool]:
+            for _, msg in frames():
+                if len(msg.data) >= 5:
+                    decoded = _dbc_decode(can_id, msg.data)
+                    source = int(decoded["DTC_Broadcast_ECU_Source"])
+                    if (int(decoded["DTC_Broadcast_Number"]) == expected_dtc
+                            and expected_source in (None, source)):
+                        return True
+            return None
+
+        scenario_checks.until(closes, wanted)
+        history = frames()
 
         # Search history for matching DTC
         for ts, msg in history:
@@ -1591,33 +1617,21 @@ class ScenarioExecutor:
         can_id = _parse_int(vdef.get("can_id", 0))
         wait_sec = within_ms / 1000.0 / _SIL_SCALE
 
-        # The heartbeat should NOT appear — we wait and check for absence
-        # We already captured initial messages; now wait to see if new ones
-        # arrive. If none arrive in the window, the heartbeat has been lost.
-        initial_history = self._can.get_message_history(can_id)
-        initial_count = len(initial_history)
+        # Silence must begin by the limit and hold for one more limit
+        closes = time.monotonic()
+        if "within_ms" in vdef:
+            closes = self._limit_base().ended + wait_sec
+        time.sleep(self._deadline.bound(max(closes - time.monotonic(), 0.0) + wait_sec))
 
-        # Wait the specified period
-        time.sleep(wait_sec)
-
-        # Check if any NEW messages arrived
-        current_history = self._can.get_message_history(can_id)
-        new_count = len(current_history) - initial_count
-
-        # Heartbeat loss = no new messages in the observation window
-        passed = new_count == 0
+        late = [ts for ts, _ in self._can.get_message_history(can_id) if ts > closes]
 
         return VerdictEvidence(
             description=description
             or f"Heartbeat loss on 0x{can_id:03X}",
-            expected=f"0 new messages on 0x{can_id:03X} in {within_ms:.0f}ms",
-            observed=f"{new_count} new messages on 0x{can_id:03X}",
-            passed=passed,
+            expected=f"0x{can_id:03X} silent {within_ms:.0f}ms after the stimulus",
+            observed=f"{len(late)} messages on 0x{can_id:03X} after the limit",
+            passed=not late,
             timestamp=time.monotonic(),
-            details=(
-                f"Initial count={initial_count}, "
-                f"after wait={len(current_history)}"
-            ),
         )
 
     def _verdict_motor_rpm_unchanged(
@@ -1631,19 +1645,25 @@ class ScenarioExecutor:
         Captures RPM before and after the observation window and checks
         that the values are identical or within a small tolerance.
         """
-        rpm_before = self._can.motor_rpm
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
-        time.sleep(wait_sec)
-        rpm_after = self._can.motor_rpm
+        start = time.monotonic()
+        time.sleep(self._wait_sec(vdef, 5.0))
+        earlier = self._motor_rpm_frames(0.0, start)[-1:]
+        during = [f for f in self._motor_rpm_frames(start, float("inf")) if f not in earlier]
+        frames = earlier + during
 
         # Allow small jitter (1 RPM) from physics simulation noise
         tolerance = int(vdef.get("tolerance", 1))
-        passed = abs(rpm_after - rpm_before) <= tolerance
+        if during and len(frames) >= 2:
+            delta = abs(frames[-1][1] - frames[0][1])
+            passed = delta <= tolerance
+            observed = f"RPM: {frames[0][1]} -> {frames[-1][1]} (delta={delta})"
+        else:
+            passed, observed = False, "No Motor_Status (0x300) received during the observation"
 
         return VerdictEvidence(
             description=description or "Motor RPM unchanged",
             expected=f"RPM change <= {tolerance}",
-            observed=f"RPM: {rpm_before} -> {rpm_after} (delta={abs(rpm_after - rpm_before)})",
+            observed=observed,
             passed=passed,
             timestamp=time.monotonic(),
         )
@@ -1660,45 +1680,27 @@ class ScenarioExecutor:
         Checks Motor_Status (0x300) history since observation_start for any
         frame with RPM > 0.  Falls back to live polling if no history match.
         """
-        # Check message history first (covers frames from steps phase)
-        if observation_start > 0:
-            history = self._can.get_message_history(CAN_MOTOR_STATUS)
-            for ts, msg in history:
-                if ts >= observation_start and len(msg.data) >= 5:
-                    decoded = _dbc_decode(CAN_MOTOR_STATUS, msg.data)
-                    rpm = int(decoded.get("Motor_Status_MotorSpeed_RPM", 0))
-                    if rpm > 0:
-                        return VerdictEvidence(
-                            description=description or "Motor RPM tracking",
-                            expected="RPM > 0",
-                            observed=f"RPM = {rpm}",
-                            passed=True,
-                            timestamp=ts,
-                        )
+        opens, closes = self._window(vdef)
 
-        # Fall back to live polling
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
-        deadline = time.monotonic() + wait_sec
+        def turning() -> Optional[tuple[float, int]]:
+            return next((f for f in self._motor_rpm_frames(opens, closes) if f[1] > 0), None)
 
-        while time.monotonic() < deadline:
-            rpm = self._can.motor_rpm
-            if rpm > 0:
-                return VerdictEvidence(
-                    description=description or "Motor RPM tracking",
-                    expected="RPM > 0",
-                    observed=f"RPM = {rpm}",
-                    passed=True,
-                    timestamp=time.monotonic(),
-                )
-            time.sleep(0.05)
+        found = scenario_checks.until(closes, turning)
+        frames = self._motor_rpm_frames(opens, closes)
+        if found:
+            observed = f"RPM = {found[1]}"
+        elif frames:
+            observed = f"RPM = {frames[-1][1]}"
+        else:
+            observed = "No Motor_Status (0x300) received in time"
 
         return VerdictEvidence(
             description=description or "Motor RPM tracking",
             expected="RPM > 0",
-            observed=f"RPM = {self._can.motor_rpm}",
-            passed=False,
+            observed=observed,
+            passed=found is not None,
             timestamp=time.monotonic(),
-            details=f"Motor did not show non-zero RPM within {within_ms:.0f}ms",
+            details=f"Limit {within_ms:.0f}ms",
         )
 
     def _verdict_e2e_error_count(
@@ -1715,9 +1717,8 @@ class ScenarioExecutor:
         topic = vdef.get("topic", "taktflow/telemetry/e2e")
         field_name = vdef.get("field", "error_count")
         min_errors = int(vdef.get("min_errors", 1))
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
 
-        msg = self._mqtt.wait_for_message(topic, timeout_sec=wait_sec)
+        msg = self._mqtt_message(vdef, topic, within_ms)
 
         if msg is None:
             return VerdictEvidence(
@@ -1752,10 +1753,22 @@ class ScenarioExecutor:
         Checks Steering_Status (0x200) for a fault flag indicating
         the steering rate limit was violated.
         """
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
-        result = self._can.wait_for_can_message(
-            CAN_STEERING_STATUS, timeout_sec=wait_sec
-        )
+        if "within_ms" in vdef:
+            opens, closes = self._window(vdef)
+
+            def frames() -> list[tuple[float, can.Message]]:
+                return scenario_checks.between(
+                    self._can.get_message_history(CAN_STEERING_STATUS), opens, closes)
+
+            def faulted() -> Optional[tuple[float, can.Message]]:
+                return next((e for e in frames() if _dbc_decode(
+                    CAN_STEERING_STATUS, e[1].data)["Steering_Status_SteerFaultStatus"]), None)
+
+            result = scenario_checks.until(closes, faulted) or (frames() or [None])[-1]
+        else:
+            result = self._can.wait_for_can_message(
+                CAN_STEERING_STATUS,
+                timeout_sec=self._deadline.bound(within_ms / 1000.0 / _SIL_SCALE))
 
         if result is None:
             return VerdictEvidence(
@@ -1791,8 +1804,10 @@ class ScenarioExecutor:
         Checks DTC_Broadcast (0x500) history for any message with
         DTC_Status == 0x01 (active). If none found, the verdict passes.
         """
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
-        time.sleep(min(wait_sec, 1.0))  # Brief observation window
+        window_start = time.monotonic()
+        time.sleep(self._wait_sec(vdef, 1.0))  # Brief observation window
+        # Without a live bus, the absence of a DTC says nothing
+        live = self._can.newest_frame_time() >= window_start
 
         history = self._can.get_message_history(CAN_DTC_BROADCAST)
         active_dtcs: list[str] = []
@@ -1806,12 +1821,13 @@ class ScenarioExecutor:
                 dtc_num = int(decoded.get("DTC_Broadcast_Number", 0))
                 active_dtcs.append(f"0x{dtc_num:06X}")
 
-        passed = len(active_dtcs) == 0
+        passed = live and len(active_dtcs) == 0
 
         return VerdictEvidence(
             description=description or "No active faults",
             expected="0 active DTCs",
-            observed=f"{len(active_dtcs)} active DTCs: {active_dtcs}",
+            observed=(f"{len(active_dtcs)} active DTCs: {active_dtcs}" if live
+                      else "No CAN frame received during the observation"),
             passed=passed,
             timestamp=time.monotonic(),
             details=f"Checked {len(history)} DTC frames",
@@ -1830,10 +1846,8 @@ class ScenarioExecutor:
         recovery to RUN state).
         """
         expected_dtc = _parse_int(vdef.get("dtc_code", 0))
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
-
         # Wait for any DTC messages
-        time.sleep(min(wait_sec, 2.0))
+        time.sleep(self._wait_sec(vdef, 2.0))
         history = self._can.get_message_history(CAN_DTC_BROADCAST)
 
         for _, msg in history:
@@ -1872,28 +1886,25 @@ class ScenarioExecutor:
         """
         expected_name = vdef.get("expected_state", "SAFE_STOP")
         expected_val = VEHICLE_STATE_NAMES.get(expected_name, -1)
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
+        opens, closes = self._window(vdef, state=True)
 
-        reached = self._can.wait_for_state(expected_val, timeout_sec=wait_sec)
-        current_state = self._can.vehicle_state
-        current_name = _state_name(current_state)
+        def states() -> list[int]:
+            return scenario_checks.vehicle_states(
+                self._can.get_message_history(CAN_VEHICLE_STATE), opens, closes)
 
-        # For fault priority, the state must be at least as severe
         # Severity order: RUN(1) < DEGRADED(2) < LIMP(3) < SAFE_STOP(4)
-        at_least_as_severe = current_state >= expected_val
-        passed = reached or at_least_as_severe
+        passed = scenario_checks.until(
+            closes, lambda: True if any(s >= expected_val for s in states()) else None) is not None
+        seen = states()
 
         return VerdictEvidence(
             description=description
             or f"Fault priority -> {expected_name}",
             expected=f"State >= {expected_name} ({expected_val})",
-            observed=f"State = {current_name} ({current_state})",
+            observed=(f"State = {_state_name(seen[-1])} ({seen[-1]})" if seen
+                      else "No Vehicle_State (0x100) received"),
             passed=passed,
             timestamp=time.monotonic(),
-            details=(
-                f"Transitions: "
-                f"{[_state_name(s) for _, s in self._can.state_transitions]}"
-            ),
         )
 
     def _verdict_power_derating(
@@ -1908,8 +1919,7 @@ class ScenarioExecutor:
         the power output was limited. Compares the current RPM against the
         maximum observed RPM in the history.
         """
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
-        time.sleep(min(wait_sec, 2.0))
+        time.sleep(self._wait_sec(vdef, 2.0))
 
         history = self._can.get_message_history(CAN_MOTOR_STATUS)
         if not history:
@@ -1967,7 +1977,7 @@ class ScenarioExecutor:
         wait_sec = within_ms / 1000.0 / _SIL_SCALE
 
         # Wait the observation period
-        time.sleep(wait_sec)
+        time.sleep(self._deadline.bound(wait_sec))
 
         # Check if the message was seen
         seen = self._can.has_seen_can_id(can_id)
@@ -2002,14 +2012,14 @@ class ScenarioExecutor:
         counter_max = (1 << counter_bits) - 1
         expected_wraps_min = int(vdef.get("expected_wraps_min", 1))
 
-        results: list[str] = []
-        all_passed = True
+        results: list[str] = [] if can_ids else ["no CAN ID listed"]
+        all_passed = bool(can_ids)
 
         for can_id in can_ids:
             history = self._can.get_message_history(can_id)
-            if not history:
+            if len(history) < 2:
                 results.append(
-                    f"0x{can_id:03X}: no messages"
+                    f"0x{can_id:03X}: fewer than two messages"
                 )
                 all_passed = False
                 continue
@@ -2032,7 +2042,7 @@ class ScenarioExecutor:
                 if counters[i] < counters[i - 1]:
                     wraps += 1
 
-            ok = wraps >= expected_wraps_min
+            ok = len(counters) >= 2 and wraps >= expected_wraps_min
             if not ok:
                 all_passed = False
             results.append(
@@ -2060,15 +2070,14 @@ class ScenarioExecutor:
         """
         can_ids = [_parse_int(x) for x in vdef.get("can_ids", [])]
         interval_ms = float(vdef.get("interval_ms", 50))
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
 
         max_age = HEARTBEAT_MAX_MISSED * interval_ms / 1000.0 / _SIL_SCALE
 
         # Wait briefly to collect messages
-        time.sleep(min(wait_sec, 1.0))
+        time.sleep(self._wait_sec(vdef, 1.0))
 
-        results: list[str] = []
-        all_active = True
+        results: list[str] = [] if can_ids else ["no CAN ID listed"]
+        all_active = bool(can_ids)
 
         for can_id in can_ids:
             result = self._can.get_latest_message(can_id)
@@ -2175,8 +2184,8 @@ class ScenarioExecutor:
         # wall-clock (~2-5 ms) regardless of time acceleration factor.
         max_jitter_ms = float(vdef.get("max_jitter_ms", 10))
 
-        results: list[str] = []
-        all_passed = True
+        results: list[str] = [] if can_ids else ["no CAN ID listed"]
+        all_passed = bool(can_ids)
 
         for can_id in can_ids:
             history = self._can.get_message_history(can_id)
@@ -2284,13 +2293,14 @@ class ScenarioExecutor:
         can_ids = [_parse_int(x) for x in vdef.get("can_ids", [])]
         max_identical = int(vdef.get("max_identical_frames", 50))
 
-        results: list[str] = []
-        all_passed = True
+        results: list[str] = [] if can_ids else ["no CAN ID listed"]
+        all_passed = bool(can_ids)
 
         for can_id in can_ids:
             history = self._can.get_message_history(can_id)
             if len(history) < 2:
-                results.append(f"0x{can_id:03X}: insufficient samples")
+                results.append(f"0x{can_id:03X}: fewer than two messages")
+                all_passed = False
                 continue
 
             # Count max consecutive identical frames
@@ -2335,9 +2345,8 @@ class ScenarioExecutor:
         field_name = vdef.get("field", "")
         operator = vdef.get("operator", "eq")
         expected_raw = vdef.get("expected")
-        wait_sec = within_ms / 1000.0 / _SIL_SCALE
 
-        msg = self._mqtt.wait_for_message(topic, timeout_sec=wait_sec)
+        msg = self._mqtt_message(vdef, topic, within_ms)
 
         if msg is None:
             return VerdictEvidence(
@@ -2417,15 +2426,16 @@ class ScenarioExecutor:
         check_field = vdef.get("response_field", "")
         expected_value = vdef.get("expected_value")
         body = vdef.get("body")
-        timeout = within_ms / 1000.0
+        limit = within_ms / 1000.0 if "within_ms" in vdef else 5.0
+        timeout = max(0.1, self._deadline.bound(limit))
 
         try:
             if method == "POST":
                 resp = requests.post(
-                    url, json=body, timeout=max(timeout, 5)
+                    url, json=body, timeout=timeout
                 )
             else:
-                resp = requests.get(url, timeout=max(timeout, 5))
+                resp = requests.get(url, timeout=timeout)
 
             status_ok = resp.status_code == expected_status
 
@@ -2442,6 +2452,7 @@ class ScenarioExecutor:
                         else:
                             field_actual = None
                             break
+                    field_ok = field_actual is not None
                     if expected_value is not None:
                         field_ok = field_actual == expected_value
                 except (ValueError, KeyError):
@@ -2486,7 +2497,9 @@ class ScenarioExecutor:
 
         import glob as glob_mod
 
-        if use_glob:
+        if not file_path:
+            found, observed = False, "No path given"
+        elif use_glob:
             matches = glob_mod.glob(file_path)
             found = len(matches) > 0
             observed = (

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import struct
 import time
 from typing import Any, Optional
@@ -100,7 +101,9 @@ def check_heartbeat(
         if msg is not None and msg.arbitration_id == can_id:
             timestamps.append(time.monotonic())
 
-    if len(timestamps) < 2:
+    # A node that sends less than half of what is due is not alive
+    due = duration_sec * 1000.0 / expected_period_ms
+    if len(timestamps) < max(2, int(due * 0.5)):
         return {
             "passed": False,
             "count": len(timestamps),
@@ -127,7 +130,7 @@ def check_heartbeat(
 
     missed = sum(1 for d in deltas_ms if d < lo or d > hi)
     # Allow up to 10% outliers (Linux scheduling jitter)
-    passed = missed <= max(1, len(deltas_ms) * 0.10)
+    passed = missed <= max(1, len(deltas_ms) * 0.10) and missed < len(deltas_ms)
 
     return {
         "passed": passed,

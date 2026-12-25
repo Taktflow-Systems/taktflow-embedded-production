@@ -33,6 +33,7 @@ def _stub_when_missing(name: str, **attributes: object) -> None:
 _stub_when_missing("junit_xml", TestCase=object, TestSuite=object)
 _stub_when_missing("requests", RequestException=OSError)
 
+import can_helpers  # noqa: E402
 import hil_runner  # noqa: E402
 import hil_schema  # noqa: E402
 import scenario_checks  # noqa: E402
@@ -55,8 +56,11 @@ class _Bus:
     """Answers the questions the verdicts ask a CAN monitor, from fixed frames."""
 
     def __init__(self, *frames: _Message, states: tuple[int, ...] = ()) -> None:
-        self.frames = [(time.monotonic(), frame) for frame in frames]
+        frames += tuple(_Message(0x100, Mode=state) for state in states)
+        now = time.monotonic()
+        self.frames = [(now, frame) for frame in frames]
         self.states = states
+        self.start = now - 0.001
 
     def get_message_history(self, can_id: int) -> list:
         return [entry for entry in self.frames if entry[1].arbitration_id == can_id]
@@ -80,18 +84,24 @@ class _Bus:
     def state_transitions(self) -> list:
         return [(0.0, state) for state in self.states]
 
+    def newest_frame_time(self) -> float:
+        return max((ts for ts, _ in self.frames), default=0.0)
+
+    def reset(self) -> None:
+        pass
+
     hil = False
 
 
 def _sil(verdict: dict, bus: _Bus) -> bool:
     executor = verdict_checker.ScenarioExecutor(bus, None)
-    return executor._evaluate_verdict(verdict, observation_start=0.001, timeout_sec=1).passed
+    return executor._evaluate_verdict(verdict, observation_start=bus.start).passed
 
 
 def _hil(verdict: dict, bus: _Bus) -> bool:
     bus.hil = True
     executor = hil_runner.ScenarioExecutor(bus, None)
-    return executor._evaluate_verdict(verdict, observation_start=0.0).passed
+    return executor._evaluate_verdict(verdict, observation_start=bus.start).passed
 
 
 def _file_verdicts(paths: list[Path], keys: tuple[str, ...]) -> list:
@@ -235,6 +245,289 @@ def test_hil_dtc_check_reads_number_and_source_from_the_dbc() -> None:
     assert _hil(check, _Bus(_Message(0x500, Number=0xE302, ECU_Source=3)))
     assert not _hil(check, _Bus(_Message(0x500, Number=0xE301, ECU_Source=3)))
     assert not _hil(check, _Bus(_Message(0x500, Number=0xE302, ECU_Source=2)))
+
+
+# --- A verdict that saw no evidence fails -----------------------------------
+
+_SIL_NEEDS_EVIDENCE = [
+    {"type": "vehicle_state", "expected": "INIT", "within_ms": 10},
+    {"type": "vehicle_state", "expected": "INIT", "continuous": True, "within_ms": 10},
+    {"type": "fault_priority", "expected_state": "INIT", "within_ms": 10},
+    {"type": "motor_shutdown", "within_ms": 10},
+    {"type": "motor_rpm_unchanged", "within_ms": 10},
+    {"type": "no_active_faults", "within_ms": 10},
+    {"type": "no_stuck_signals", "can_ids": [0x300]},
+    {"type": "no_stuck_signals", "can_ids": []},
+    {"type": "can_timing_jitter", "can_ids": []},
+    {"type": "alive_counter_wrap", "can_ids": []},
+    {"type": "alive_counter_wrap", "can_ids": [0x300], "expected_wraps_min": 0},
+    {"type": "all_heartbeats_active", "can_ids": [], "within_ms": 10},
+    {"type": "file_exists"},
+]
+
+
+@pytest.mark.parametrize("verdict", _SIL_NEEDS_EVIDENCE, ids=lambda v: v["type"])
+def test_sil_verdict_without_evidence_fails(verdict: dict) -> None:
+    assert not _sil(verdict, _Bus())
+
+
+def test_sil_no_stuck_signals_needs_two_frames_of_every_listed_id() -> None:
+    check = {"type": "no_stuck_signals", "can_ids": [0x300, 0x301]}
+    motor = (_Message(0x300, MotorSpeed_RPM=1), _Message(0x300, MotorSpeed_RPM=2))
+    assert not _sil(check, _Bus(*motor, _Message(0x301)))
+    assert _sil(check, _Bus(*motor, _Message(0x301), _Message(0x301)))
+
+
+def test_sil_no_active_faults_needs_a_live_bus() -> None:
+    check = {"type": "no_active_faults", "within_ms": 10}
+    bus = _Bus(_Message(0x10))
+    bus.newest_frame_time = lambda: time.monotonic()
+    assert _sil(check, bus)
+    silent = _Bus(_Message(0x10))
+    silent.frames = [(time.monotonic() - 5.0, silent.frames[0][1])]
+    assert not _sil(check, silent)
+
+
+@pytest.mark.parametrize("run", [_sil, _hil], ids=["sil", "hil"])
+def test_motor_shutdown_needs_a_motor_status_after_the_start(run) -> None:
+    check = {"type": "motor_shutdown", "within_ms": 10}
+    assert not run(check, _Bus())
+    assert run(check, _Bus(_Message(0x300, MotorSpeed_RPM=0)))
+    assert not run(check, _Bus(_Message(0x300, MotorSpeed_RPM=900)))
+    stale = _Bus(_Message(0x300, MotorSpeed_RPM=0))
+    stale.start += 1.0
+    assert not run(check, stale)
+
+
+def test_hil_state_check_needs_a_vehicle_state_frame() -> None:
+    assert not _hil({"type": "vehicle_state", "expected": "INIT", "within_ms": 10}, _Bus())
+
+
+def test_sil_mqtt_verdict_needs_the_named_field() -> None:
+    class Telemetry:
+        def wait_for_message(self, topic: str, timeout_sec: float = 0.0) -> dict:
+            return {"other": 1}
+
+    executor = verdict_checker.ScenarioExecutor(_Bus(), Telemetry())
+    check = {"type": "mqtt_message", "topic": "t", "field": "score"}
+    assert not executor._evaluate_verdict(check, observation_start=0.0).passed
+
+
+@pytest.mark.parametrize("count, duration, passed", [(0, 0.3, False), (2, 0.3, False),
+                                                     (6, 0.3, True)])
+def test_hil_heartbeat_that_is_mostly_silent_fails(count: int, duration: float,
+                                                   passed: bool) -> None:
+    class Sparse:
+        def __init__(self) -> None:
+            self.left = count
+
+        def recv(self, timeout: float = 0.0):
+            time.sleep(0.05 if self.left else timeout)
+            if not self.left:
+                return None
+            self.left -= 1
+            return types.SimpleNamespace(arbitration_id=16)
+
+    assert can_helpers.check_heartbeat(Sparse(), 16, 50, 60.0, duration)["passed"] is passed
+
+
+def test_hil_fault_injection_reaches_the_broker(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent = []
+    publish = types.ModuleType("paho.mqtt.publish")
+    publish.single = lambda topic, **kwargs: sent.append(topic)
+    for name in ("paho", "paho.mqtt"):
+        _stub_when_missing(name)
+    monkeypatch.setitem(sys.modules, "paho.mqtt.publish", publish)
+    monkeypatch.setattr(sys.modules["paho.mqtt"], "publish", publish, raising=False)
+    assert can_helpers.reset_mqtt_faults("broker") and sent
+
+
+def test_sil_rpm_unchanged_needs_frames_during_the_observation() -> None:
+    check = {"type": "motor_rpm_unchanged", "within_ms": 10}
+    bus = _Bus(_Message(0x300, MotorSpeed_RPM=5))
+    assert not _sil(check, bus)
+    bus.frames.append((time.monotonic() + 0.005, _Message(0x300, MotorSpeed_RPM=5)))
+    assert _sil(check, bus)
+
+
+@pytest.mark.parametrize("action, step", [
+    ("timing_analysis", {}),
+    ("linker_map_check", {"map_file": "README.md"}),
+    ("grep_absent", {"pattern": "x", "path": "no/such/folder"}),
+])
+def test_sil_step_that_analysed_nothing_cannot_pass(action: str, step: dict,
+                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    # grep reports 2 when it could not search
+    monkeypatch.setattr(verdict_checker.subprocess, "run", lambda *a, **k: types.SimpleNamespace(
+        returncode=2, stdout="", stderr="no such folder"))
+    executor = verdict_checker.ScenarioExecutor(_Bus(), None)
+    executor._execute_step({"action": action, **step})
+    tool = {"timing_analysis": "timing", "linker_map_check": "linker"}.get(action, "grep")
+    check = {"type": "analysis_result", "tool": tool}
+    assert not executor._evaluate_verdict(check, observation_start=0.0).passed
+
+
+def test_sil_http_response_without_the_named_field_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    answer = types.SimpleNamespace(status_code=200, json=lambda: {"other": 1})
+    monkeypatch.setattr(verdict_checker.requests, "get", lambda *a, **k: answer, raising=False)
+    check = {"type": "http_request", "url": "u", "response_field": "status"}
+    assert not _sil(check, _Bus())
+    assert _sil({**check, "response_field": "other"}, _Bus())
+
+
+def test_sil_mqtt_message_after_the_limit_does_not_count() -> None:
+    class Telemetry:
+        def __init__(self, at: float) -> None:
+            self.at = at
+
+        def get_history(self, topic: str) -> list:
+            return [(self.at, {"score": 1})]
+
+        def wait_for_message(self, topic: str, timeout_sec: float = 0.0) -> dict:
+            return {"score": 1}
+
+    check = {"type": "mqtt_message", "topic": "t", "field": "score", "expected": 1,
+             "within_ms": 100}
+    start = time.monotonic() - 60.0
+    for late, passed in ((0.05, True), (30.0, False)):
+        executor = verdict_checker.ScenarioExecutor(_Bus(), Telemetry(start + late))
+        assert executor._evaluate_verdict(check, observation_start=start).passed is passed
+
+
+def test_hil_step_fails_when_the_fault_was_not_published(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hil_runner, "inject_mqtt_fault", lambda *a: False)
+    executor = hil_runner.ScenarioExecutor(_Bus(), None)
+    with pytest.raises(RuntimeError, match="not published"):
+        executor._execute_step({"action": "inject_mqtt", "payload": {"type": "stall"}})
+
+
+@pytest.mark.parametrize("module", [verdict_checker, hil_runner], ids=["sil", "hil"])
+def test_teardown_still_runs_after_a_timeout(module, tmp_path: Path,
+                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    done = []
+    real = module.ScenarioExecutor._execute_step
+
+    def record(self, step: dict) -> None:
+        done.append(step.get("description"))
+        real(self, step)
+
+    monkeypatch.setattr(module.ScenarioExecutor, "_execute_step", record)
+    _run_file(module, "timeout_sec: 0.1\nsteps: [{action: wait, seconds: 5}]\n"
+              "teardown: [{action: wait, seconds: 0, description: restore}]", tmp_path)
+    assert "restore" in done
+
+
+# --- within_ms is a limit, counted from the stimulus ------------------------
+
+def _timed(run, verdict: dict, frame: _Message, late: float,
+           stimulus: float | None = None) -> bool:
+    """Judge one frame that arrived ``late`` seconds after an observation start 60 s ago."""
+    bus = _Bus(frame)
+    bus.hil = run is _hil
+    bus.start = time.monotonic() - 60.0
+    bus.frames = [(bus.start + late, frame)]
+    module = hil_runner if bus.hil else verdict_checker
+    executor = module.ScenarioExecutor(bus, None)
+    if stimulus is not None:
+        at = bus.start + stimulus
+        executor._stimulus = scenario_checks.Stimulus(at, at, False)
+    return executor._evaluate_verdict(verdict, observation_start=bus.start).passed
+
+
+_ESTOP = {"type": "can_message", "can_id": 1, "field": "EStop_Broadcast_Active",
+          "expected": 1, "within_ms": 100}
+
+
+@pytest.mark.parametrize("run, verdict, frame", [
+    (_sil, _ESTOP, _Message(1, Active=1)),
+    (_sil, {**_ESTOP, "match": "any"}, _Message(1, Active=1)),
+    (_sil, {"type": "can_message", "can_id": 1, "within_ms": 100}, _Message(1)),
+    (_sil, {"type": "vehicle_state", "expected": "LIMP", "within_ms": 100},
+     _Message(0x100, Mode=3)),
+    (_sil, {"type": "fault_priority", "expected_state": "LIMP", "within_ms": 100},
+     _Message(0x100, Mode=3)),
+    (_sil, {"type": "motor_shutdown", "within_ms": 100}, _Message(0x300, MotorSpeed_RPM=0)),
+    (_sil, {"type": "motor_tracking", "within_ms": 100}, _Message(0x300, MotorSpeed_RPM=9)),
+    (_sil, {"type": "dtc_broadcast", "dtc_code": 7, "within_ms": 100},
+     _Message(0x500, Number=7)),
+    (_sil, {"type": "steering_rate_limit", "within_ms": 100},
+     _Message(0x200, SteerFaultStatus=1)),
+    (_hil, {"type": "vehicle_state", "expected": "LIMP", "within_ms": 100},
+     _Message(0x100, Mode=3)),
+    (_hil, {"type": "motor_shutdown", "within_ms": 100}, _Message(0x300, MotorSpeed_RPM=0)),
+    (_hil, {"type": "dtc_broadcast", "dtc_code": 7, "within_ms": 100},
+     _Message(0x500, Number=7)),
+    (_hil, {"type": "can_message", "can_id": 1, "timeout_sec": 0.1}, _Message(1)),
+], ids=lambda value: getattr(value, "__name__", None) or (
+    value.get("type") if isinstance(value, dict) else ""))
+def test_evidence_after_the_time_limit_does_not_count(run, verdict: dict,
+                                                      frame: _Message) -> None:
+    assert _timed(run, verdict, frame, late=0.05)
+    assert not _timed(run, verdict, frame, late=30.0)
+    assert _timed(run, verdict, frame, late=30.05, stimulus=30.0)
+
+
+def test_sil_frame_from_before_the_stimulus_does_not_count() -> None:
+    assert not _timed(_sil, _ESTOP, _Message(1, Active=1), late=1.0, stimulus=30.0)
+
+
+def test_sil_heartbeat_loss_must_begin_within_the_limit() -> None:
+    check = {"type": "heartbeat_loss", "can_id": 16, "within_ms": 100}
+    assert _timed(_sil, check, _Message(16), late=0.05)
+    assert not _timed(_sil, check, _Message(16), late=30.0)
+
+
+# --- timeout_sec ends a scenario --------------------------------------------
+
+def _run_file(module, text: str, tmp_path: Path):
+    class Quiet:
+        available = False
+
+        def reset(self) -> None:
+            pass
+
+    path = tmp_path / "slow.yaml"
+    path.write_text(text, encoding="utf-8")
+    bus = _Bus(states=(1,))
+    bus.hil = module is hil_runner
+    began = time.monotonic()
+    result = module.ScenarioExecutor(bus, Quiet()).execute_scenario(path)
+    return result, time.monotonic() - began
+
+
+@pytest.mark.parametrize("module", [verdict_checker, hil_runner], ids=["sil", "hil"])
+@pytest.mark.parametrize("body", [
+    "steps: [{action: wait, seconds: 30}]\nverdicts: [{type: vehicle_state, expected: RUN}]",
+    "setup: [{action: wait, seconds: 30}]\nverdicts: [{type: vehicle_state, expected: RUN}]",
+    "verdicts: [{type: vehicle_state, expected: LIMP, within_ms: 30000}]",
+], ids=["steps", "setup", "verdicts"])
+def test_timeout_sec_ends_and_fails_the_scenario(module, body: str, tmp_path: Path) -> None:
+    result, took = _run_file(module, "timeout_sec: 0.2\n" + body, tmp_path)
+    assert not result.passed and "timeout_sec" in (result.error or "")
+    assert took < 3.0
+
+
+@pytest.mark.parametrize("module", [verdict_checker, hil_runner], ids=["sil", "hil"])
+def test_scenario_inside_its_timeout_passes(module, tmp_path: Path) -> None:
+    text = "timeout_sec: 20\nverdicts: [{type: vehicle_state, expected: RUN}]"
+    result, _ = _run_file(module, text, tmp_path)
+    assert result.passed, result.error
+
+
+@pytest.mark.parametrize("module", [verdict_checker, hil_runner], ids=["sil", "hil"])
+def test_scenario_that_judges_nothing_fails(module, tmp_path: Path) -> None:
+    result, _ = _run_file(module, "timeout_sec: 20\n", tmp_path)
+    assert not result.passed
+
+
+@pytest.mark.parametrize("path", SIL_SCENARIOS + HIL_SCENARIOS, ids=lambda p: p.stem)
+def test_fixed_waits_fit_into_the_timeout(path: Path) -> None:
+    scenario = yaml.safe_load(path.read_text("utf-8"))
+    waits = sum(step["seconds"] for part in ("setup", "steps")
+                for step in scenario.get(part) or [] if step["action"] == "wait")
+    watched = sum(v.get("duration_sec", 0) + v.get("window_sec", 0)
+                  for v in scenario["verdicts"])
+    assert waits + watched < scenario["timeout_sec"]
 
 
 # --- SIL nightly workflow ---------------------------------------------------
