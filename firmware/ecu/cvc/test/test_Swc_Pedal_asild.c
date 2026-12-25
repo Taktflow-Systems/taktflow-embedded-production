@@ -46,6 +46,20 @@ typedef uint8           Std_ReturnType;
 #define CVC_SIG_MOTOR_CUTOFF       28u
 #define CVC_SIG_OBSTACLE_ZONE      95u
 #define CVC_LIDAR_ZONE_BRAKING     2u
+#define CVC_COM_RX_LIDAR_DISTANCE 10u
+
+typedef enum {
+    COM_SIGNAL_QUALITY_FRESH     = 0u,
+    COM_SIGNAL_QUALITY_E2E_FAIL  = 1u,
+    COM_SIGNAL_QUALITY_TIMED_OUT = 2u
+} Com_SignalQualityType;
+
+static Com_SignalQualityType mock_lidar_quality;
+
+Com_SignalQualityType Com_GetRxPduQuality(uint16 RxPduId)
+{
+    return (RxPduId == CVC_COM_RX_LIDAR_DISTANCE) ? mock_lidar_quality : COM_SIGNAL_QUALITY_FRESH;
+}
 
 /* Com Signal IDs used by Swc_Pedal.c (mirrors Cvc_Cfg.h) */
 #define CVC_COM_SIG_TORQUE_REQUEST_COMMAND_PCT    21u
@@ -225,6 +239,7 @@ void setUp(void)
     mock_rte_write_count   = 0u;
     mock_rte_last_write_id = 0u;
     mock_vehicle_state     = CVC_STATE_RUN;
+    mock_lidar_quality     = COM_SIGNAL_QUALITY_FRESH;
     for (i = 0u; i < MOCK_RTE_MAX_SIGNALS; i++) {
         mock_rte_signals[i] = 0u;
     }
@@ -358,6 +373,25 @@ void test_Cutoff_request_takes_the_torque(void)
     mock_rte_signals[CVC_SIG_MOTOR_CUTOFF] = 1u;
     run_cycles(8192u, 8192u, 1u);
     TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+}
+
+/** @verifies SWR-CVC-015, TSR-019 — a lost or corrupted 0x220 (zone cleared by Com) does not give the torque back */
+void test_Obstacle_zone_survives_a_lost_message(void)
+{
+    uint8 quality;
+
+    for (quality = COM_SIGNAL_QUALITY_E2E_FAIL; quality <= COM_SIGNAL_QUALITY_TIMED_OUT; quality++) {
+        mock_lidar_quality = COM_SIGNAL_QUALITY_FRESH;
+        mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 2u;
+        run_cycles(8192u, 8192u, 5u);
+        mock_lidar_quality = (Com_SignalQualityType)quality;
+        mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
+        run_cycles(8192u, 8192u, 200u);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    }
+    mock_lidar_quality = COM_SIGNAL_QUALITY_FRESH;
+    run_cycles(8192u, 8192u, 200u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
 }
 
 /** @verifies SG-007 — with the pedal held the torque returns over the ramp, not in one step */
@@ -1099,6 +1133,7 @@ int main(void)
     RUN_TEST(test_Obstacle_zone_takes_the_torque);
     RUN_TEST(test_Cutoff_request_takes_the_torque);
     RUN_TEST(test_Torque_ramps_after_obstacle);
+    RUN_TEST(test_Obstacle_zone_survives_a_lost_message);
     RUN_TEST(test_RTE_write_pedal_position_each_cycle);
     RUN_TEST(test_RTE_write_pedal_fault_each_cycle);
 

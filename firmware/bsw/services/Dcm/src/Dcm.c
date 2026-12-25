@@ -489,6 +489,11 @@ void Dcm_RxIndication(PduIdType RxPduId, const PduInfoType* PduInfoPtr)
         return;
     }
 
+    /* One buffer: a functional request (often only a tester present) must not displace a waiting one */
+    if ((dcm_request_pending == TRUE) && (RxPduId == DCM_RX_PDU_FUNCTIONAL)) {
+        return;
+    }
+
     (void)memcpy(dcm_rx_buf, PduInfoPtr->SduDataPtr, PduInfoPtr->SduLength);
     dcm_rx_len = PduInfoPtr->SduLength;
     dcm_request_functional = (RxPduId == DCM_RX_PDU_FUNCTIONAL) ? TRUE : FALSE;

@@ -98,6 +98,9 @@ static uint8   Pedal_LatchCounter;
 /* Previous torque output for ramp limiting */
 static uint16  Pedal_PrevTorque;
 
+/* Obstacle zone of the last valid Lidar_Distance */
+static uint32  Pedal_LastZone;
+
 /* ==================================================================
  * Private Helper: Absolute difference of uint16 values
  * ================================================================== */
@@ -321,6 +324,7 @@ void Swc_Pedal_Init(const Swc_Pedal_ConfigType* ConfigPtr)
     Pedal_FaultLatched  = FALSE;
     Pedal_LatchCounter  = 0u;
     Pedal_PrevTorque    = 0u;
+    Pedal_LastZone      = 0u;
 
     Pedal_Initialized   = TRUE;
 }
@@ -488,6 +492,13 @@ void Swc_Pedal_MainFunction(void)
     motor_cutoff  = 0u;
     (void)Rte_Read(CVC_SIG_OBSTACLE_ZONE, &obstacle_zone);
     (void)Rte_Read(CVC_SIG_MOTOR_CUTOFF, &motor_cutoff);
+
+    /* Com clears the zone of a lost or corrupted 0x220: keep the last valid one, the FZC still brakes for it */
+    if (Com_GetRxPduQuality(CVC_COM_RX_LIDAR_DISTANCE) == COM_SIGNAL_QUALITY_FRESH) {
+        Pedal_LastZone = obstacle_zone;
+    } else {
+        obstacle_zone = Pedal_LastZone;
+    }
 
     if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u)) {
         torque           = 0u;

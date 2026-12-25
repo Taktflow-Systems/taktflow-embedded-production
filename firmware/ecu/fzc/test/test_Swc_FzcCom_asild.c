@@ -384,8 +384,17 @@ void test_FzcCom_no_event_no_frame(void)
     mock_rte_signals[FZC_SIG_LIDAR_ZONE]  = FZC_LIDAR_ZONE_BRAKING;
     mock_rte_signals[FZC_SIG_STEER_ANGLE] = 45u;
     mock_rte_signals[FZC_SIG_BRAKE_POS]   = 75u;
+    (void)run_schedule(10u);
 
     TEST_ASSERT_EQUAL_UINT16(0u, run_schedule(100u));
+}
+
+/** @verifies SWR-FZC-010 — after a reset the CVC is told ten times that there is no brake fault */
+void test_FzcCom_reset_clears_the_fault_of_before(void)
+{
+    TEST_ASSERT_EQUAL_UINT16(10u, run_schedule(100u));
+    TEST_ASSERT_EQUAL_UINT8(TRUE, mock_com_tx_signals[FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE].sent);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_com_tx_signals[FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE].value);
 }
 
 /** @verifies SWR-FZC-010 — 0x210 goes out in the same cycle and every 10 ms while the fault lasts */
@@ -413,6 +422,7 @@ void test_FzcCom_brake_fault_release_is_reported(void)
 /** @verifies SWR-FZC-012, SSR-FZC-012 — 0x211 goes out in the same cycle and every 10 ms, with its reason */
 void test_FzcCom_motor_cutoff_every_cycle_with_reason(void)
 {
+    (void)run_schedule(10u);  /* the frames after a reset */
     mock_rte_signals[FZC_SIG_MOTOR_CUTOFF]            = 1u;
     mock_rte_signals[FZC_SIG_MOTOR_CUTOFF_REQ_REASON] = 2u;
 
@@ -427,6 +437,7 @@ void test_FzcCom_motor_cutoff_every_cycle_with_reason(void)
 /** @verifies SWR-FZC-012 — the end of the request is reported ten times */
 void test_FzcCom_motor_cutoff_release_is_reported(void)
 {
+    (void)run_schedule(10u);  /* the frames after a reset */
     mock_rte_signals[FZC_SIG_MOTOR_CUTOFF] = 1u;
     (void)run_schedule(3u);
     mock_rte_signals[FZC_SIG_MOTOR_CUTOFF] = 0u;
@@ -439,6 +450,7 @@ void test_FzcCom_motor_cutoff_release_is_reported(void)
 /** @verifies SWR-FZC-012 — a request that returns during the release is sent at once and in full */
 void test_FzcCom_motor_cutoff_returns_during_release(void)
 {
+    (void)run_schedule(10u);  /* the frames after a reset */
     mock_rte_signals[FZC_SIG_MOTOR_CUTOFF] = 1u;
     (void)run_schedule(1u);
     mock_rte_signals[FZC_SIG_MOTOR_CUTOFF] = 0u;
@@ -482,6 +494,7 @@ int main(void)
 
     /* SWR-FZC-027: CAN Message Transmission */
     RUN_TEST(test_FzcCom_no_event_no_frame);
+    RUN_TEST(test_FzcCom_reset_clears_the_fault_of_before);
     RUN_TEST(test_FzcCom_brake_fault_every_cycle);
     RUN_TEST(test_FzcCom_brake_fault_release_is_reported);
     RUN_TEST(test_FzcCom_motor_cutoff_every_cycle_with_reason);

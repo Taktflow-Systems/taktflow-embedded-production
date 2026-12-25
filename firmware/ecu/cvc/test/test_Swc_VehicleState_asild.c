@@ -505,13 +505,13 @@ void test_Lidar_message_lost_is_degraded(void)
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
 }
 
-/** @verifies TSR-024 — one discarded lidar frame changes no state */
-void test_Lidar_one_bad_frame_changes_nothing(void)
+/** @verifies TSR-024, TSR-021 — Com reports E2E_FAIL after three failed checks and keeps it when the frames stop */
+void test_Lidar_message_corrupted_is_degraded(void)
 {
     get_to_run();
     mock_com_rx_pdu_quality[CVC_COM_RX_LIDAR_DISTANCE] = COM_SIGNAL_QUALITY_E2E_FAIL;
-    run_vsm(2u);
-    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
 }
 
 /** @verifies TSR-019, SG-007 — the cutoff request of the emergency zone leads over DEGRADED to SAFE_STOP */
@@ -1755,7 +1755,7 @@ int main(void)
     /* SG-007: obstacle and lidar fault */
     RUN_TEST(test_Lidar_degrade_request_is_degraded);
     RUN_TEST(test_Lidar_message_lost_is_degraded);
-    RUN_TEST(test_Lidar_one_bad_frame_changes_nothing);
+    RUN_TEST(test_Lidar_message_corrupted_is_degraded);
     RUN_TEST(test_Cutoff_request_held_is_safe_stop);
 
     return UNITY_END();

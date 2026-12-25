@@ -139,7 +139,8 @@ void Swc_FzcCom_Init(void)
     FzcCom_RxAliveSteerCmd  = 0xFFu;
     FzcCom_HbCycleCount     = 0u;
     FzcCom_TxPendLidarWarn  = FALSE;
-    FzcCom_FaultRelease     = 0u;
+    /* A brake fault sent before a reset is still held by the CVC: 0x210 has no reception timeout */
+    FzcCom_FaultRelease     = FZC_COM_RELEASE_CYCLES;
     FzcCom_CutoffRelease    = 0u;
     FzcCom_CutoffReason     = 0u;
     FzcCom_Initialized      = TRUE;

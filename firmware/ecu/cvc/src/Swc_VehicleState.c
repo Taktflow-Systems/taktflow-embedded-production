@@ -566,9 +566,10 @@ void Swc_VehicleState_MainFunction(void)
 
     (void)Rte_Read(CVC_SIG_LIDAR_DISTANCE_SENSOR_STATUS, &lidar_status);
 
-    /* TSR-021: the FZC asks for DEGRADED after 2 s of lidar fault; a lost 0x220 leaves the CVC as blind */
+    /* TSR-021: the FZC asks for DEGRADED after 2 s of lidar fault; a 0x220 that is lost or failed its check
+     * three times leaves the CVC as blind */
     if ((lidar_status == CVC_LIDAR_STATUS_DEGRADE) ||
-        (Com_GetRxPduQuality(CVC_COM_RX_LIDAR_DISTANCE) == COM_SIGNAL_QUALITY_TIMED_OUT)) {
+        (Com_GetRxPduQuality(CVC_COM_RX_LIDAR_DISTANCE) != COM_SIGNAL_QUALITY_FRESH)) {
         lidar_lost = TRUE;
     }
 

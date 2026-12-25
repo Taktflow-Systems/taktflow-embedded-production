@@ -856,6 +856,19 @@ void test_Dcm_physical_after_functional_still_answers_nrc(void)
     TEST_ASSERT_EQUAL_HEX8(0x11u, mock_tx_data[2]);
 }
 
+void test_Dcm_functional_does_not_displace_a_waiting_request(void)
+{
+    const uint8 unknown[] = { 0x01u, 0x0Cu };
+    const uint8 present[] = { 0x3Eu, 0x80u };
+    PduInfoType first = { (uint8*)unknown, 2u };
+    PduInfoType second = { (uint8*)present, 2u };
+    Dcm_TpRxIndication(DCM_RX_PDU_PHYSICAL, &first, NTFRSLT_OK);
+    Dcm_TpRxIndication(DCM_RX_PDU_FUNCTIONAL, &second, NTFRSLT_OK);
+    Dcm_MainFunction();
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_tx_count);
+    TEST_ASSERT_EQUAL_HEX8(0x11u, mock_tx_data[2]);
+}
+
 static uint8 mock_obd_nrc;
 
 static uint8 mock_obd(const uint8* req, PduLengthType len, uint8* rsp, PduLengthType* rspLen)
@@ -948,6 +961,7 @@ int main(void)
     RUN_TEST(test_Dcm_functional_sends_wrong_length);
     RUN_TEST(test_Dcm_functional_sends_subfunction_not_supported);
     RUN_TEST(test_Dcm_physical_after_functional_still_answers_nrc);
+    RUN_TEST(test_Dcm_functional_does_not_displace_a_waiting_request);
     RUN_TEST(test_Dcm_obd_goes_to_handler);
     RUN_TEST(test_Dcm_obd_refusal_is_silent_when_functional);
 
