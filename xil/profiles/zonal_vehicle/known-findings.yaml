@@ -139,3 +139,10 @@ findings:
       drive-chain.md R35: with forged frames on Steering_Status (0x200) and 0x211 held back the CVC cannot learn of the
       fault, and it has no reaction to a lost Steering_Status while the heartbeats pass. Open question to the safety
       owner.
+  - signature: "steering_follows_command"
+    with_actions: [driver.pedal, plant.steer_stuck, plant.creep_current, plant.overcurrent, bus.flood]
+    needs_one_of:
+      - {do: bus.flood, at_most: {id: 512}}
+    reason: >-
+      drive-chain.md R35 and R23: a flood keeps the steering fault from the CVC and Motor_Current from the SC, so a
+      shorted bridge still drives while the FZC brakes. Three faults; both questions are open to the safety owner.

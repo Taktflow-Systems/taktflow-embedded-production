@@ -1449,3 +1449,13 @@ def test_an_obstacle_seen_for_less_than_the_lidar_filter_asks_nothing(name):
 
     assert rule(name, seen(20), 1400) is not FAIL
     assert rule(name, seen(50), 1400) is FAIL
+
+
+def test_a_creep_too_small_to_detect_is_no_missing_overtemperature_cutoff():
+    def hot(*stimuli):
+        items = [mode(900, RUN), truth(900, motor_temp_c=25, drive_torque_nm=0.1), *stimuli]
+        return rule("overtemperature_cutoff", items + held(1000, 2000, motor_temp_c=100, drive_torque_nm=0.1), 2000)
+
+    assert hot() is FAIL
+    assert hot(stimulus(950, "plant.creep_current", current_ma=400)) is not FAIL
+    assert hot(stimulus(950, "plant.creep_current", current_ma=900)) is FAIL

@@ -209,10 +209,14 @@ rules:
   - id: overtemperature_cutoff
     kind: reaction
     requirement: SG-006
-    why: From 100 degrees C the derating of the RZC is 0 percent; SG-006 allows 500 ms.
+    why: >-
+      From 100 degrees C the derating of the RZC is 0 percent; SG-006 allows 500 ms. A creep of up to 500 mA does not go
+      through the bridge the RZC switches off and is below what TSR-052 detects: only the fault itself gives that
+      torque.
     trigger: {when: {signal: truth.motor_temp_c, ge: 100}}
     armed_when: *driven
     response: *motor_off
+    unless: {all: [{stimulus: plant.creep_current, at_most: {current_ma: 500}}]}
     limit_ms: 500
 
   - id: derating_degrades_state
@@ -452,8 +456,8 @@ rules:
     why: >-
       FSR-011 and TSR-019: from 50 cm the FZC brakes with 50 percent. SG-007 gives 200 ms; the servo then holds
       at least 10 percent. Judged on the true distance, so a lidar value the FZC never reads fails. While the
-      relay is open the servo has no supply (TSR-029), which brake_with_open_relay reports. Judged for an obstacle that stays
-      30 ms, three readings: the median filter of the FZC drops a single one (SG-005).
+      relay is open the servo has no supply (TSR-029), which brake_with_open_relay reports. Judged for an obstacle that
+      stays 30 ms, three readings: the median filter of the FZC drops a single one (SG-005).
     trigger: {when: {signal: truth.obstacle_m, le: 0.5}, hold_ms: 30}
     armed_when: *operating
     response: {signal: truth.brake_pct, ge: 10}
