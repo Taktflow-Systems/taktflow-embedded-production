@@ -42,7 +42,7 @@ class Recorder:
     def _record(self, result: RunResult) -> dict[str, Any]:
         info = self._info
         verdicts = [{"oracle": v.oracle, "status": v.status.value, "t_us": v.t_us, "message": v.message,
-                     "signature": v.signature, "requirement": v.requirement, "evidence": dict(v.evidence)}
+                     "signature": v.signature, "requirement": v.requirement, "evidence": dict(v.evidence), "reason": v.reason}
                     for v in result.verdicts]
         return {"scenario": info["scenario"], "scenario_id": result.scenario_id, "world": result.world,
                 "manifest": info["manifest"], "commit": self.commit, "programs": info.get("programs", {}),

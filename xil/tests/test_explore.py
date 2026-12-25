@@ -4,17 +4,24 @@
 import json
 import os
 import random
+import subprocess
+import sys
+import threading
 import time
 
 import pytest
 import yaml
 
 from xil import registry
-from xil.contract import Status
-from xil.explore.campaign import Campaign
+from xil.contract import RunResult, Status, Verdict
+from xil.explore import worker
+from xil.explore.campaign import Campaign, CampaignError
 from xil.explore.coverage import Coverage
+from xil.explore.findings import Findings
 from xil.explore.mutate import Mutator
+from xil.explore.report import known_as
 from xil.explore.report import main as report
+from xil.explore.seam import commit_id
 from xil.explore.shrink import shrink
 from xil.scenario import dump, from_dict, load
 from xil.testing.toy import ToyEngine, ToyProfile, toy_manifest
@@ -217,7 +224,7 @@ def test_a_corpus_without_its_index_is_measured_again(tmp_path):
 
 
 @pytest.mark.parametrize("engine, signature", [("hang", "engine:hang"), ("die", "engine:died"),
-                                               ("raise", "engine:RuntimeError")])
+                                               ("raise", "engine:RuntimeError:engine broke")])
 def test_a_broken_engine_is_a_finding_and_the_campaign_goes_on(tmp_path, engine, signature):
     registry.register("engine", engine, f"xil.tests.test_explore:{engine.title()}Engine")
     seeds = tmp_path / "seeds"
@@ -254,3 +261,307 @@ def test_the_report_fails_only_for_findings_that_are_not_known(tmp_path, capsys)
     assert report(args) == 0
     known.write_text("schema: xil.known-findings/1\nfindings:\n  - signatur: x\n", encoding="utf-8")
     assert report(args) == 2
+
+
+# ---- findings of the review docs/platform/reviews/explorer-console-targets.md ----
+
+
+class WallEngine(ToyEngine):
+    capabilities = (ToyEngine.capabilities - {"clock.virtual", "branch"}) | {"clock.wall"}
+
+
+class NamedRaiseEngine(ToyEngine):
+    """Two causes of one exception type; the numbers and the path differ from run to run."""
+
+    def start(self, nodes, probes, seed):
+        if seed in (666, 667):
+            raise RuntimeError(f"ctl: read() failed after {seed} ms at /tmp/run-{seed}/ctl\nlog {seed}")
+        if seed == 668:
+            raise RuntimeError("mon: poll() gave no answer")
+        super().start(nodes, probes, seed)
+
+
+class SometimesEngine(WallEngine):
+    """On wall-clock time: the defect shows in the first of two runs only."""
+
+    def start(self, nodes, probes, seed):
+        self.bug = not self.bug
+        super().start(nodes, probes, seed)
+
+
+class HashedEngine(ToyEngine):
+    program_hashes = {"ctl": "ab" * 32}
+
+
+def seeded(folder, *scenarios):
+    seeds = folder / "seeds"
+    seeds.mkdir()
+    for index, scenario in enumerate(scenarios):
+        dump(scenario, seeds / f"{index}.yaml")
+    return seeds
+
+
+def finding(folder, signature):
+    for path in (folder / "state" / "findings").glob("*/finding.json"):
+        if read(path)["signature"] == signature:
+            return path.parent, read(path)
+    raise AssertionError(f"no finding {signature}")
+
+
+def by_signature(status):
+    return {row["signature"]: row for row in status["findings"]}
+
+
+def test_wall_clock_needs_the_option_and_one_worker(tmp_path):
+    registry.register("engine", "wall", "xil.tests.test_explore:WallEngine")
+    with pytest.raises(CampaignError, match="allow-wall-clock"):
+        campaign(tmp_path, engine="wall", runs=1)
+    with pytest.raises(CampaignError, match="one worker"):
+        campaign(tmp_path, engine="wall", runs=1, workers=2, allow_wall_clock=True)
+    search = campaign(tmp_path, engine="wall", runs=1, workers=None, allow_wall_clock=True)
+    assert search.workers == 1
+    assert search.run()["runs"] == 1
+
+
+def test_a_world_with_a_real_node_needs_the_hardware_option_too(tmp_path):
+    registry.register("engine", "wall", "xil.tests.test_explore:WallEngine")
+    raw = toy_manifest()
+    raw["engine"]["kind"] = "wall"
+    raw["nodes"]["ctl"]["binding"] = "real"
+    path = tmp_path / "real.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    with pytest.raises(CampaignError, match="allow-hardware"):
+        Campaign(path, tmp_path / "state", runs=1, allow_wall_clock=True)
+    with pytest.raises(CampaignError, match="allow-wall-clock"):
+        Campaign(path, tmp_path / "state", runs=1, allow_hardware=True)
+    assert Campaign(path, tmp_path / "state", runs=1, allow_wall_clock=True, allow_hardware=True).workers == 1
+
+
+def test_engine_failures_are_grouped_by_cause_and_keep_their_scenarios(tmp_path):
+    registry.register("engine", "named", "xil.tests.test_explore:NamedRaiseEngine")
+    bad = [from_dict({**FAILING, "seed": seed}) for seed in (666, 667, 668)]
+    status = campaign(tmp_path, engine="named", seeds=seeded(tmp_path, *bad), runs=3).run()
+    found = by_signature(status)
+    first = "engine:RuntimeError:ctl: read() failed after N ms at <path>"
+    assert set(found) == {first, "engine:RuntimeError:mon: poll() gave no answer"}
+    assert found[first]["count"] == 2
+    folder, row = finding(tmp_path, first)
+    assert [load(folder / "more" / f"{key}.yaml").id for key in row["more"]] == [bad[1].id]
+
+
+def test_only_a_few_further_scenarios_are_kept(tmp_path):
+    findings = Findings(tmp_path / "findings", tmp_path / "w.yaml")
+    for seed in range(1, 12):
+        for _ in range(2):
+            findings.record("x:y", "failure", from_dict({**FAILING, "seed": seed}), seed, {})
+    row = findings.rows["x:y"]
+    assert row["count"] == 22 and len(row["more"]) == 5 and len(set(row["more"])) == 5
+    assert row["original_id"] not in row["more"] and row["more_actions"][0] == ["bus.drop", "driver.pedal"]
+
+
+def test_a_trim_is_told_to_keep_the_trace_of_each_engine_finding(tmp_path):
+    findings = Findings(tmp_path / "findings", tmp_path / "w.yaml")
+    other = {**FAILING, "seed": 2}
+    findings.record("engine:RuntimeError:a", "engine", from_dict(FAILING), 1, {})
+    findings.record("engine:RuntimeError:b", "engine", from_dict(other), 2, {})
+    assert sorted(findings.traced()) == sorted(("world:RuntimeError", from_dict(raw).id) for raw in (FAILING, other))
+
+
+def test_shrinking_keeps_the_kind_of_failure():
+    class Fake:
+        sinks: list = []
+
+        def run(self, scenario):
+            actions = [step.stimulus.action for step in scenario.steps]
+            message = "stopped, silent for 1378 ms" if "driver.pedal" in actions else "never seen in 2000 ms"
+            found = (Verdict("cycle_time", Status.FAIL, len(actions), message, "cycle_time:M"),)
+            return RunResult(scenario.id, "w", Status.FAIL, found if "bus.drop" in actions else (), frozenset(),
+                             f"hash-{len(actions)}", 1, 0.0, True)
+
+    scenario = noisy()
+    [row] = worker.failures(Fake().run(scenario))
+    assert row["reason"] == "stopped, silent for N ms"
+    job = {"signature": "cycle_time:M", "reason": row["reason"], "scenario": scenario.to_dict(),
+           "scenario_id": scenario.id, "space": SPACE, "max_runs": 200, "settle_ms": 0}
+    out = worker._shrink(Fake(), job, lambda: None, threading.Event())
+    assert [step["do"] for step in out["scenario"]["steps"]] == ["driver.pedal", "bus.drop"]
+    assert out["shown"]["trace_hash"] == "hash-2" and out["shown"]["t_us"] == 2
+
+
+def test_a_reason_code_of_the_judge_goes_before_the_message():
+    verdict = Verdict("o", Status.FAIL, 0, "text 5", "o:x", reason="stopped")
+    result = RunResult("s", "w", Status.FAIL, (verdict,), frozenset(), "", 0, 0.0, True)
+    assert worker.failures(result)[0]["reason"] == "stopped"
+
+
+def test_a_finding_says_what_was_run_and_is_brought_up_to_date_by_shrinking(tmp_path):
+    registry.register("engine", "hashed", "xil.tests.test_explore:HashedEngine")
+    campaign(tmp_path, bug=True, engine="hashed", seeds=seeded(tmp_path, noisy()), runs=1).run()
+    folder, row = finding(tmp_path, DEFECT)
+    assert row["programs"] == {"ctl": "ab" * 32} and row["commit"] == commit_id()
+    assert row["dirty"] in (True, False, None)
+    assert any(name.endswith("toy.py") and len(digest) == 64 for name, digest in row["profile_files"].items())
+    assert not [name for name in row["profile_files"] if name.startswith(("/", "\\")) or ":" in name]
+    assert row["shrunk"] and row["actions"] == ["bus.drop", "driver.pedal"]
+    with World(manifest_from_dict(toy_manifest(bug=True))) as world:
+        again = world.run(load(folder / "scenario.yaml"))
+    [verdict] = [v for v in again.verdicts if v.signature == DEFECT]
+    assert (row["trace_hash"], row["t_us"], row["message"]) == (again.trace_hash, verdict.t_us, verdict.message)
+
+
+def test_a_known_signature_with_other_actions_is_a_new_cause(tmp_path, capsys):
+    campaign(tmp_path, bug=True, seeds=seeded(tmp_path, from_dict(FAILING)), runs=1).run()
+    known = tmp_path / "known.yaml"
+    args = ["--state", str(tmp_path / "state"), "--known", str(known)]
+
+    def write(actions):
+        known.write_text(yaml.safe_dump({"schema": "xil.known-findings/1", "findings": [
+            {"signature": DEFECT, "reason": "r", "with_actions": actions}]}), encoding="utf-8")
+
+    write(["driver.pedal", "bus.drop", "plant.stall"])
+    assert report(args) == 0
+    write(["driver.pedal"])
+    assert report(args) == 1 and "known signature, new cause" in capsys.readouterr().out
+    write("driver.pedal")
+    assert report(args) == 2
+
+
+def test_a_further_occurrence_without_any_known_action_is_a_new_cause():
+    row = {"signature": "s", "actions": ["a.x"], "more_actions": [["b.y"]]}
+    assert known_as(row, {"s": [{"a.x"}]}) == "known signature, new cause"
+    assert known_as({**row, "more_actions": [["a.x", "b.y"]]}, {"s": [{"a.x"}]}) == "yes"
+    assert known_as(row, {"s": [None]}) == "yes"
+    assert known_as(row, {}) == "NO"
+
+
+def test_a_second_campaign_on_the_same_folder_is_refused_and_a_dead_one_replaced(tmp_path):
+    first = campaign(tmp_path, runs=1)
+    with pytest.raises(CampaignError, match=f"process {os.getpid()}"):
+        campaign(tmp_path, runs=1)
+    lock = tmp_path / "state" / "lock.json"
+    assert read(lock)["pid"] == os.getpid() and read(lock)["started"]
+    first.run()
+    assert not lock.exists()
+    gone = subprocess.Popen([sys.executable, "-c", ""])
+    gone.wait()
+    lock.write_text(json.dumps({"pid": gone.pid, "started": "1"}), encoding="utf-8")
+    assert campaign(tmp_path, runs=1).run()["runs"] == 2
+    lock.write_text(json.dumps({"pid": os.getpid(), "started": "another process had this number"}), encoding="utf-8")
+    assert campaign(tmp_path, runs=1).run()["runs"] == 3
+
+
+def test_a_failure_that_only_one_run_showed_is_not_taken_as_known():
+    """Kept world X, plain Y: the next future with Y still needs its plain run."""
+    def made(signature):
+        verdicts = (Verdict("o", Status.FAIL, 0, "m", signature),)
+        return RunResult("s", "w", Status.FAIL, verdicts, frozenset(), signature, 1, 0.0, True)
+
+    class Fake:
+        sinks: list = []
+        branched = iter(["o:x", "o:y"])
+
+        def keep(self, scenario, at_ms):
+            return None
+
+        def run_from(self, kept, scenario):
+            return made(next(self.branched))
+
+        def discard(self, kept):
+            pass
+
+        def run(self, scenario):
+            return made("o:y")
+
+    sent = []
+    rows = [from_dict({**FAILING, "seed": seed}).to_dict() for seed in (1, 2)]
+    worker._branch(Fake(), {"scenarios": rows, "at_ms": 0, "known": [], "verify": False}, sent.append,
+                   threading.Event())
+    parts = [payload[1] for kind, payload in sent if kind == "part"]
+    assert len(parts) == 2 and all("second" in part for part in parts)
+
+
+def test_every_unconfirmed_signature_is_counted_and_listed(tmp_path, capsys):
+    registry.register("engine", "sometimes", "xil.tests.test_explore:SometimesEngine")
+    status = campaign(tmp_path, engine="sometimes", seeds=seeded(tmp_path, from_dict(FAILING)), runs=1,
+                      allow_wall_clock=True).run()
+    assert status["unconfirmed_signatures"] == {DEFECT: 1} and status["counts"]["unconfirmed"] == 1
+    again = campaign(tmp_path, engine="sometimes", runs=1, allow_wall_clock=True).run()
+    assert again["unconfirmed_signatures"][DEFECT] >= 1
+    report(["--state", str(tmp_path / "state")])
+    assert DEFECT in capsys.readouterr().out
+
+
+def test_unconfirmed_signatures_beside_a_confirmed_one_are_counted(tmp_path):
+    search = campaign(tmp_path, runs=1)
+
+    def outcome(*signatures):
+        rows = [{"signature": s, "oracle": "o", "message": "m", "requirement": "", "t_us": 0, "reason": "m"}
+                for s in signatures]
+        return {"status": "fail", "failures": rows, "features": [], "trace_hash": "h", "simulated_us": 1,
+                "reproducible": False, "bindings": {}, "programs": {}}
+
+    search._triage(from_dict(FAILING), outcome("o:p", "o:q"), outcome("o:p"))
+    assert search.counts["unconfirmed"] == 1 and search.unconfirmed == {"o:q": 1}
+    assert list(search.findings.rows) == ["o:p"]
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_a_full_parent_is_still_changed(seed):
+    mutator = Mutator(SPACE, random.Random(seed), settle_ms=300, window_ms=5000)
+    steps = [{"at_ms": 300 + 100 * n, "do": "driver.pedal", "with": {"pct": 50}} for n in range(12)]
+    parent = from_dict({**FAILING, "duration_ms": 5300, "steps": steps})
+    for make in (lambda: mutator.mutate(parent), lambda: mutator.future(parent, 300)):
+        made = [make() for _ in range(600)]
+        assert sum(child.steps == parent.steps for child in made) < 30
+        assert all(len(child.steps) <= 12 for child in made)
+
+
+def test_shrinking_leaves_one_worker_time_to_explore(tmp_path):
+    class Slot:
+        number = 0
+
+    class Pool:
+        def __init__(self):
+            self.sent = []
+
+        def idle(self):
+            return [Slot()]
+
+        def send(self, slot, job):
+            self.sent.append(job["kind"])
+
+    search = campaign(tmp_path, runs=1000)
+    search._started, search._session_runs = time.monotonic(), 0
+    search.shrinks.extend((f"o:{n}", from_dict(FAILING)) for n in range(3))
+    pool = Pool()
+    for _ in range(45):
+        search._dispatch(pool)
+    assert pool.sent.count("shrink") == 3 and pool.sent[0] == "shrink"
+    assert pool.sent[1:21] == ["run"] * 20
+
+
+def test_damaged_scenario_files_are_skipped_and_named(tmp_path, capsys):
+    campaign(tmp_path, bug=True, seeds=seeded(tmp_path, from_dict(FAILING)), runs=1).run()
+    state = tmp_path / "state"
+    (state / "corpus" / "broken.yaml").write_text("schema: xil.scen", encoding="utf-8")
+    (state / "corpus" / "empty.yaml").write_text("", encoding="utf-8")
+    folder, row = finding(tmp_path, DEFECT)
+    (folder / "scenario.yaml").write_text("", encoding="utf-8")
+    (folder / "finding.json").write_text(json.dumps({**row, "shrunk": False}), encoding="utf-8")
+    other = state / "findings" / "0000"
+    other.mkdir()
+    (other / "finding.json").write_text("{", encoding="utf-8")
+    status = campaign(tmp_path, bug=True, runs=1).run()
+    assert by_signature(status)[DEFECT]["shrunk"]
+    error = capsys.readouterr().err
+    assert "broken.yaml" in error and "empty.yaml" in error and "0000" in error
+
+
+def test_a_campaign_that_dies_says_so(tmp_path, monkeypatch):
+    monkeypatch.setattr("xil.explore.campaign.MAX_ENGINE_FAILURES_IN_A_ROW", 1)
+    registry.register("engine", "raise", "xil.tests.test_explore:RaiseEngine")
+    search = campaign(tmp_path, engine="raise", seeds=seeded(tmp_path, from_dict({**FAILING, "seed": 666})), runs=5)
+    with pytest.raises(CampaignError):
+        search.run()
+    status = read(tmp_path / "state" / "status.json")
+    assert status["state"] == "failed" and "engine broke" in status["error"]

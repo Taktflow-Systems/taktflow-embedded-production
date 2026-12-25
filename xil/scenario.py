@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from xil.contract import Stimulus
+from xil.explore.files import write_text
 
 SCHEMA = "xil.scenario/1"
 MAX_DURATION_MS = 600_000
@@ -136,4 +137,4 @@ def dump(scenario: Scenario, path: str | Path) -> None:
 
     data = scenario.to_dict()
     text = json.dumps(data, indent=2) if str(path).endswith(".json") else yaml.safe_dump(data, sort_keys=False)
-    Path(path).write_text(text, encoding="utf-8")
+    write_text(Path(path), text)  # atomic: a killed campaign must not leave half a scenario

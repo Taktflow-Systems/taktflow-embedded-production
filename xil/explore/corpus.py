@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import random
+import sys
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,10 +25,18 @@ class Entry:
     picks: int = 0
 
 
-def read_folder(folder: Path) -> list[Scenario]:
-    """Every scenario file in a folder, in name order."""
+def read_folder(folder: Path, skip_damaged: bool = False) -> list[Scenario]:
+    """Every scenario file in a folder, in name order. Seed files are strict; own files may be passed over."""
     paths = sorted(path for pattern in ("*.yaml", "*.yml", "*.json") for path in folder.glob(pattern))
-    return [load(path) for path in paths]
+    out = []
+    for path in paths:
+        try:
+            out.append(load(path))
+        except Exception as exc:
+            if not skip_damaged:
+                raise
+            print(f"xil: skipped damaged scenario {path}: {type(exc).__name__}", file=sys.stderr)
+    return out
 
 
 class Corpus:
@@ -43,7 +52,7 @@ class Corpus:
 
     def _load(self) -> None:
         """Indexed entries first, in their order; files without an index row have no features yet."""
-        found = {scenario.id: scenario for scenario in read_folder(self.folder)}
+        found = {scenario.id: scenario for scenario in read_folder(self.folder, skip_damaged=True)}
         rows = json.loads(self.index.read_text(encoding="utf-8"))["entries"] if self.index.exists() else []
         for row in rows:
             if row["id"] in found:

@@ -195,6 +195,7 @@ class Verdict:
     signature: str = ""
     requirement: str = ""
     evidence: Mapping[str, Any] = field(default_factory=dict)
+    reason: str = ""  # stable code within one signature; empty: the message without its numbers
 
 
 @runtime_checkable

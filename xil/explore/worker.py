@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import re
 import signal
 import traceback
 from collections.abc import Callable, Mapping
@@ -13,11 +14,26 @@ from pathlib import Path
 from typing import Any
 
 from xil import registry
-from xil.contract import RunResult, Status
+from xil.contract import RunResult, Status, Verdict
 from xil.explore.seam import recorder_sinks
 from xil.explore.shrink import shrink
 from xil.scenario import from_dict
 from xil.world import World, load_manifest
+
+
+_PATHS = re.compile(r"(?:[A-Za-z]:)?(?:[/\\][\w.~+-]+){2,}[/\\]?")
+_NUMBERS = re.compile(r"(?<![A-Za-z0-9_])[-+]?(?:0x[0-9a-fA-F]+|\d+(?:\.\d+)?)")
+
+
+def normalise(message: str) -> str:
+    """The first line without paths and numbers: equal for two occurrences of one cause."""
+    first = next((line.strip() for line in message.splitlines() if line.strip()), "")
+    return _NUMBERS.sub("N", _PATHS.sub("<path>", first))[:160]
+
+
+def reason_of(verdict: Verdict) -> str:
+    """The kind of failure inside one signature: "never seen" and "stopped" are not the same failure."""
+    return verdict.reason or normalise(verdict.message)
 
 
 def failures(result: RunResult) -> list[dict[str, Any]]:
@@ -27,14 +43,20 @@ def failures(result: RunResult) -> list[dict[str, Any]]:
         if verdict.status is Status.FAIL:
             signature = verdict.signature or f"{verdict.oracle}:"
             out.setdefault(signature, {"signature": signature, "oracle": verdict.oracle, "message": verdict.message,
-                                       "requirement": verdict.requirement, "t_us": verdict.t_us})
+                                       "requirement": verdict.requirement, "t_us": verdict.t_us,
+                                       "reason": reason_of(verdict)})
     return [out[key] for key in sorted(out)]
 
 
-def outcome(result: RunResult) -> dict[str, Any]:
+def _programs(world: Any) -> dict[str, str]:
+    return dict(getattr(getattr(world, "engine", None), "program_hashes", {}))
+
+
+def outcome(result: RunResult, world: Any = None) -> dict[str, Any]:
     return {"status": result.status.value, "failures": failures(result), "features": sorted(result.features),
             "trace_hash": result.trace_hash, "simulated_us": result.simulated_us,
-            "reproducible": result.reproducible, "bindings": dict(result.info.get("bindings", {}))}
+            "reproducible": result.reproducible, "bindings": dict(result.info.get("bindings", {})),
+            "programs": _programs(world)}
 
 
 def differs(first: Mapping[str, Any], second: Mapping[str, Any]) -> bool:
@@ -47,10 +69,10 @@ def differs(first: Mapping[str, Any], second: Mapping[str, Any]) -> bool:
 def _run(world: World, job: Mapping[str, Any], beat: Callable[[], None]) -> dict[str, Any]:
     """Run once; a failing scenario is run a second time before anybody calls it a finding."""
     scenario = from_dict(job["scenario"])
-    first = outcome(world.run(scenario))
+    first = outcome(world.run(scenario), world)
     if first["status"] == Status.FAIL.value:
         beat()
-        first["second"] = outcome(world.run(scenario))
+        first["second"] = outcome(world.run(scenario), world)
     return first
 
 
@@ -67,7 +89,7 @@ def _branch(world: World, job: Mapping[str, Any], send: Callable[[tuple], None],
         for index, scenario in enumerate(scenarios):
             if stop.is_set():
                 break
-            first = outcome(world.run_from(kept, scenario))
+            first = outcome(world.run_from(kept, scenario), world)
             if _new(first, known) or (index == audited):
                 held.append((index, first))  # the plain run ends the kept world, so it comes last
             else:
@@ -80,8 +102,10 @@ def _branch(world: World, job: Mapping[str, Any], send: Callable[[tuple], None],
             return
         send(("beat", None))
         if _new(first, known) or (index == audited):
-            first["second"] = outcome(world.run(scenarios[index]))
-            known.update(row["signature"] for row in first["second"]["failures"])
+            first["second"] = outcome(world.run(scenarios[index]), world)
+            # Only what both runs showed is a finding already; anything else still needs its own plain run.
+            repeated = {row["signature"] for row in first["second"]["failures"]}
+            known.update(row["signature"] for row in first["failures"] if row["signature"] in repeated)
         send(("part", (index, first)))
 
 
@@ -92,6 +116,7 @@ def _new(result: Mapping[str, Any], known: set[str]) -> bool:
 def _shrink(world: World, job: Mapping[str, Any], beat: Callable[[], None], stop: Any) -> dict[str, Any]:
     """The runs of the search are not recorded; the smallest failing scenario is, for replay and the console."""
     simulated = [0]
+    shown: dict[str, dict[str, Any]] = {}  # scenario id to what its run showed
 
     def fails(candidate) -> bool:
         beat()
@@ -100,7 +125,12 @@ def _shrink(world: World, job: Mapping[str, Any], beat: Callable[[], None], stop
         except Exception:  # a candidate the world cannot survive is not this failure
             return False
         simulated[0] += result.simulated_us
-        return job["signature"] in [row["signature"] for row in failures(result)]
+        for row in failures(result):
+            if row["signature"] == job["signature"] and job.get("reason") in (None, row["reason"]):
+                shown[candidate.id] = {"trace_hash": result.trace_hash, "t_us": row["t_us"],
+                                       "message": row["message"], "programs": _programs(world)}
+                return True
+        return False
 
     sinks, world.sinks = world.sinks, []
     try:
@@ -111,7 +141,8 @@ def _shrink(world: World, job: Mapping[str, Any], beat: Callable[[], None], stop
     if sinks and best.id != job["scenario_id"]:
         beat()
         simulated[0] += world.run(best).simulated_us
-    return {"scenario": best.to_dict(), "runs": runs, "simulated_us": simulated[0], "complete": not stop.is_set()}
+    return {"scenario": best.to_dict(), "runs": runs, "simulated_us": simulated[0], "complete": not stop.is_set(),
+            "shown": shown.get(best.id)}
 
 
 def _detach() -> None:
@@ -143,7 +174,8 @@ def _serve(pipe: Connection, stop: Any, build: Callable[[], World]) -> None:
                 else:
                     pipe.send(("done", _shrink(world, job, lambda: pipe.send(("beat", None)), stop)))
             except Exception as exc:  # the scenario must not be lost, whatever the world raised
-                pipe.send(("error", {"type": type(exc).__name__, "detail": traceback.format_exc(limit=8)}))
+                pipe.send(("error", {"type": type(exc).__name__, "detail": traceback.format_exc(limit=8),
+                                     "cause": normalise(str(exc))}))
                 world.close()
                 world = build()
     finally:

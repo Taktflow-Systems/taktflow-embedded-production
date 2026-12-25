@@ -15,15 +15,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from xil.contract import Binding
 from xil.explore.corpus import Corpus, read_folder
 from xil.explore.coverage import Coverage
 from xil.explore import limit
-from xil.explore.files import write_json
+from xil.explore.files import Locked, acquire, write_json
 from xil.explore.findings import Findings
 from xil.explore.mutate import Mutator
 from xil.explore.pool import Pool, PoolError, cpu_numbers, unfinished
-from xil.explore.seam import recorder_sinks
-from xil.explore.worker import differs
+from xil.explore.seam import commit_id, dirty_flag, profile_hashes, recorder_sinks
+from xil.explore.worker import differs, normalise
 from xil.scenario import Scenario, from_dict
 from xil.world import World, load_manifest
 
@@ -35,6 +36,7 @@ MAX_ENGINE_FAILURES_IN_A_ROW = 20
 MAX_BRANCH_FAILURES_IN_A_ROW = 5
 VERIFY_EVERY = 5  # one passing future of every so many kept worlds is checked by a plain run
 NEW_SHARE = 0.15
+RUNS_BETWEEN_SHRINKS = 20  # one worker: shrinking may not take every free moment
 TRIM_S = 30.0
 COUNTS = ("pass", "fail", "inconclusive", "not_applicable", "unconfirmed", "engine")
 
@@ -56,10 +58,18 @@ class Campaign:
                  status_s: float = 3.0, max_shrink_runs: int = 200,
                  on_run: Callable[[Scenario, dict[str, Any]], None] | None = None,
                  on_status: Callable[[dict[str, Any]], None] | None = None, record: bool = True,
-                 futures: int = 0, max_state_mb: float | None = None):
+                 futures: int = 0, max_state_mb: float | None = None, allow_wall_clock: bool = False,
+                 allow_hardware: bool = False):
         """futures: scenarios continued from one kept world; 0 runs every scenario from zero."""
+        # On wall-clock time: only with allow_wall_clock and one worker; real boards need allow_hardware too.
         self.manifest_path, self.state = Path(manifest_path), Path(state)
         self.workers = workers or len(cpu_numbers())
+        real = [node.name for node in load_manifest(self.manifest_path).nodes if node.binding is Binding.REAL]
+        if real and not (allow_wall_clock and allow_hardware):
+            missing = [name for name, given in (("--allow-wall-clock", allow_wall_clock),
+                                                ("--allow-hardware", allow_hardware)) if not given]
+            raise CampaignError(f"nodes {real} are real boards that a campaign drives and resets: "
+                                f"give {' and '.join(missing)}")
         self.minutes, self.runs, self.status_s = minutes, runs, status_s
         self.on_run, self.on_status = on_run, on_status
         self.record = record
@@ -69,10 +79,32 @@ class Campaign:
         self._branch_streak = self._state_bytes = 0
         self._trimmed = 0.0
         self.seed, self.run_timeout_s, self.max_shrink_runs = seed, run_timeout_s, max_shrink_runs
+        self.space, default_settle, self.world_name, branches, virtual, files = self._look_at_world()
+        if not virtual:
+            if not allow_wall_clock:
+                raise CampaignError("this world runs on wall-clock time, on a bus other runs can reach: "
+                                    "give --allow-wall-clock")
+            if workers and workers > 1:
+                raise CampaignError("a world on wall-clock time runs with one worker only")
+            self.workers = 1
+        self.build = {"commit": commit_id(), "dirty": dirty_flag(), "profile_files": files}
+        self.programs: dict[str, str] = {}
         self.state.mkdir(parents=True, exist_ok=True)
         self.store = self.state / "store"
-        self.space, default_settle, self.world_name, branches = self._look_at_world()
-        if futures and not branches:
+        try:
+            self._lock: Path | None = acquire(self.state)
+        except Locked as exc:
+            raise CampaignError(str(exc)) from exc
+        try:
+            self._load(seed, window_ms, settle_ms, default_settle, branches, seeds)
+        except BaseException:
+            self._release()
+            raise
+
+    def _load(self, seed: int, window_ms: int, settle_ms: int | None, default_settle: int, branches: bool,
+              seeds: str | Path | None) -> None:
+        """Everything that reads the state folder; the lock is held."""
+        if self.futures and not branches:
             self.branching_off = "this world cannot be kept: its engine has no capability branch"
         self.settle_ms = default_settle if settle_ms is None else settle_ms
         self.rng = random.Random(seed)
@@ -82,6 +114,8 @@ class Campaign:
         self.findings = Findings(self.state / "findings", self.manifest_path)
         self.counts = dict.fromkeys(COUNTS, 0)
         self.total_runs = self.simulated_us = 0
+        self.unconfirmed: dict[str, int] = {}
+        self._shrink_after = 0
         self.queue: deque[Scenario] = deque()
         self.seeded: set[str] = set()
         self._resume()
@@ -90,13 +124,19 @@ class Campaign:
         self._stopping = self._abort = self._hard = False
         self._engine_streak = 0
 
-    def _look_at_world(self) -> tuple[dict[str, Any], int, str, bool]:
-        """The actions this world can really do, the profile's start-up time and the world's name."""
+    def _release(self) -> None:
+        if self._lock:
+            self._lock.unlink(missing_ok=True)
+            self._lock = None
+
+    def _look_at_world(self) -> tuple[dict[str, Any], int, str, bool, bool, dict[str, str]]:
+        """What this world can do, its start-up time and name, whether time is virtual, hashes of its files."""
         world = World(load_manifest(self.manifest_path))
         try:
             able = world.capabilities
             space = {name: spec for name, spec in world.profile.action_space().items() if name in able}
-            return space, int(getattr(world.profile, "settle_ms", 0)), world.manifest.name, "branch" in able
+            return (space, int(getattr(world.profile, "settle_ms", 0)), world.manifest.name, "branch" in able,
+                    "clock.virtual" in able, profile_hashes(world.profile, self.manifest_path))
         finally:
             world.close()
 
@@ -112,6 +152,7 @@ class Campaign:
         self.branched, self.mismatches = raw.get("branched", 0), branching.get("mismatches", 0)
         self.branch_failures = branching.get("failures", 0)
         self.seeded = set(raw["seeded"])
+        self.unconfirmed = dict(raw.get("unconfirmed_signatures", {}))
         self.queue.extend(from_dict(row) for row in raw["pending"])
         if raw["seed"] == self.seed:
             version, internal, gauss = raw["rng"]
@@ -138,18 +179,32 @@ class Campaign:
         self._started_text = _now()
         self._session_runs = self._session_us = 0
         self._recording = self.record and bool(recorder_sinks(self.store))
+        if self._lock is None:
+            try:
+                self._lock = acquire(self.state)
+            except Locked as exc:
+                raise CampaignError(str(exc)) from exc
         pool = Pool(self.workers, str(self.manifest_path), str(self.store) if self.record else "", self.run_timeout_s)
+        state, error = "failed", ""
         try:
             with self._signals():
                 self._loop(pool)
+            state = "stopped"
         except PoolError as exc:
-            raise CampaignError(str(exc)) from exc
+            error = str(exc)
+            raise CampaignError(error) from exc
+        except BaseException as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            raise
         finally:
-            given_up = [from_dict(row) for job in pool.kill_busy() for row in unfinished(job)]
-            self.queue.extendleft(reversed(given_up))
-            pool.close()
-            self._trim(force=True)
-            status = self._save(pool, "stopped")
+            try:
+                given_up = [from_dict(row) for job in pool.kill_busy() for row in unfinished(job)]
+                self.queue.extendleft(reversed(given_up))
+                pool.close()
+                self._trim(force=True)
+                status = self._save(pool, state, error)
+            finally:
+                self._release()
         return status
 
     @contextmanager
@@ -204,13 +259,24 @@ class Campaign:
                 written = time.monotonic()
                 self._save(pool, "stopping" if self._stopping else "running")
 
+    def _may_shrink(self, pool: Pool) -> bool:
+        """While scenarios are wanted, shrinking has half of the workers, or with one worker a turn now and then."""
+        if not self._scenarios_wanted():
+            return True
+        if self.workers == 1:
+            return self._session_runs >= self._shrink_after
+        return sum(slot.job["kind"] == "shrink" for slot in pool.busy()) < self.workers // 2
+
     def _dispatch(self, pool: Pool) -> None:
-        """Give idle workers work; shrinking goes first."""
+        """Give idle workers work; a shrink goes first when it has its turn."""
         for slot in pool.idle():
-            if self.shrinks and not self._abort:
+            if self.shrinks and not self._abort and self._may_shrink(pool):
                 signature, scenario = self.shrinks.popleft()
-                pool.send(slot, {"kind": "shrink", "signature": signature, "scenario": scenario.to_dict(),
-                                 "scenario_id": scenario.id, "space": self.space,
+                self._shrink_after = self._session_runs + RUNS_BETWEEN_SHRINKS
+                row = self.findings.rows.get(signature, {})
+                reason = row.get("reason") or (normalise(row["message"]) if "message" in row else None)
+                pool.send(slot, {"kind": "shrink", "signature": signature, "reason": reason,
+                                 "scenario": scenario.to_dict(), "scenario_id": scenario.id, "space": self.space,
                                  "max_runs": self.max_shrink_runs, "settle_ms": self.settle_ms})
             elif self._scenarios_wanted():
                 if self.queue or self.branching_off:
@@ -257,8 +323,11 @@ class Campaign:
         self._engine_streak = 0
         if job["kind"] == "shrink":
             self._add_time(payload["simulated_us"])
+            shown = dict(payload["shown"] or {})
+            if shown:  # the row now describes a run of this session, so it names this build
+                shown.update(self.build, programs=shown["programs"] or self.programs)
             self.findings.set_shrunk(job["signature"], from_dict(payload["scenario"]), payload["runs"],
-                                     payload["complete"])
+                                     payload["complete"], shown)
         else:
             if job.get("branched"):
                 self.branched += 1
@@ -296,7 +365,10 @@ class Campaign:
             self._triage(scenario, outcome, second, branched)
         elif branched:  # only failures that are findings already come without a plain run
             for row in outcome["failures"]:
-                self.findings.record(row["signature"], "failure", scenario, self.total_runs, {})
+                if row["signature"] in self.findings.rows:
+                    self.findings.record(row["signature"], "failure", scenario, self.total_runs, {})
+                else:
+                    self.queue.append(scenario)  # never a finding without a run from zero
         if self.on_run:
             self.on_run(scenario, outcome)
 
@@ -307,7 +379,9 @@ class Campaign:
     def _triage(self, scenario: Scenario, first: dict[str, Any], second: dict[str, Any],
                 branched: bool = False) -> None:
         """second is a plain run of the same scenario; first may have been started from a kept world."""
-        common = {"world": self.world_name, "bindings": first["bindings"], "trace_hash": first["trace_hash"]}
+        self.programs = first["programs"] or self.programs
+        common = {"world": self.world_name, "bindings": first["bindings"], "trace_hash": first["trace_hash"],
+                  **self.build, "programs": self.programs}
         repeated = {row["signature"] for row in second["failures"]}
         confirmed = [row for row in first["failures"] if row["signature"] in repeated]
         unequal = first["reproducible"] and (differs(first, second)
@@ -321,11 +395,15 @@ class Campaign:
             self.findings.record(f"not_reproducible:{names}", "not_reproducible", scenario, self.total_runs,
                                  {**common, "message": f"{how} gave different results",
                                   "second_trace_hash": second["trace_hash"]})
-        elif first["failures"] and not confirmed:
-            self.counts["unconfirmed"] += 1
-            self._keep_unconfirmed(scenario)
+        else:
+            once = {row["signature"] for row in first["failures"]} ^ repeated
+            if once:
+                self.counts["unconfirmed"] += 1
+                for signature in sorted(once):
+                    self.unconfirmed[signature] = self.unconfirmed.get(signature, 0) + 1
+                self._keep_unconfirmed(scenario)
         for row in confirmed:
-            details = {**common, **{key: row[key] for key in ("oracle", "message", "requirement", "t_us")}}
+            details = {**common, **{key: row[key] for key in ("oracle", "message", "requirement", "t_us", "reason")}}
             if self.findings.record(row["signature"], "failure", scenario, self.total_runs, details):
                 self.shrinks.append((row["signature"], scenario))
 
@@ -343,8 +421,10 @@ class Campaign:
         if job["kind"] == "run":
             self.total_runs += 1
             self.counts["engine"] += 1
-        self.findings.record(f"engine:{payload['type']}", "engine", scenario, self.total_runs,
-                             {"world": self.world_name, "message": payload["detail"]})
+        signature = ":".join(part for part in ("engine", payload["type"], payload.get("cause", "")) if part)
+        self.findings.record(signature, "engine", scenario, self.total_runs,
+                             {"world": self.world_name, "message": payload["detail"], **self.build,
+                              "programs": self.programs})
         self._engine_streak += 1
         if self._engine_streak >= MAX_ENGINE_FAILURES_IN_A_ROW:
             raise CampaignError(f"{self._engine_streak} engine failures in a row, last: {payload['detail']}")
@@ -376,11 +456,12 @@ class Campaign:
                 "simulated_hours": round(self.simulated_us / 3.6e9, 6),
                 "speed": round(self._session_us / 1e6 / elapsed, 2), "recording": self._recording,
                 "counts": dict(self.counts), "branching": self._branching(), "workers": workers,
+                "unconfirmed_signatures": dict(self.unconfirmed),
                 "state_limit_mb": self.max_state_mb, "state_mb": round(self._state_bytes / 2**20, 3),
                 "state_over_limit": bool(self.max_state_mb) and self._state_bytes > self.max_state_mb * 2**20, "coverage": coverage, "corpus": len(self.corpus),
                 "findings": self.findings.summary()}
 
-    def _save(self, pool: Pool, state: str) -> dict[str, Any]:
+    def _save(self, pool: Pool, state: str, error: str = "") -> dict[str, Any]:
         self.coverage.save(self.state / "coverage.json")
         self.corpus.save()
         self.findings.save()
@@ -388,8 +469,9 @@ class Campaign:
         pending += [scenario.to_dict() for scenario in self.queue]
         write_json(self.state / "campaign.json", {
             "schema": CAMPAIGN_SCHEMA, "seed": self.seed, "runs": self.total_runs, "simulated_us": self.simulated_us,
-            "counts": self.counts, "branched": self.branched, "branching": self._branching(), "seeded": sorted(self.seeded), "pending": pending, "rng": self.rng.getstate()})
-        status = self._status(pool, state)
+            "counts": self.counts, "branched": self.branched, "branching": self._branching(), "seeded": sorted(self.seeded),
+            "unconfirmed_signatures": self.unconfirmed, "pending": pending, "rng": self.rng.getstate()})
+        status = {**self._status(pool, state), "error": error}
         write_json(self.state / "status.json", status)
         row = {key: status[key] for key in ("updated", "runs", "runs_per_minute", "simulated_hours", "speed",
                                             "corpus")}

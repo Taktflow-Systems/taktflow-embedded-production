@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -72,6 +73,21 @@ class _ReplayWorld(World):
         self.now_us = until_us
 
 
+def differences(old: RunResult, new: RunResult) -> list[str]:
+    """What a replay says differently from the stored run; empty when verdicts and hash are equal."""
+    def rows(result: RunResult) -> Counter:
+        return Counter((v.oracle, v.status.value, v.signature) for v in result.verdicts)
+
+    out = []
+    if old.trace_hash != new.trace_hash:
+        out.append(f"trace hash: stored {old.trace_hash or '-'}, now {new.trace_hash or '-'}")
+    if old.status is not new.status:
+        out.append(f"status: stored {old.status.value}, now {new.status.value}")
+    for title, gone in (("only stored", rows(old) - rows(new)), ("only now", rows(new) - rows(old))):
+        out.extend(f"{title}: {status} {oracle} {signature}".rstrip() for oracle, status, signature in sorted(gone))
+    return out
+
+
 def judge(run: str | Path, profile: str) -> RunResult:
     """Judge a stored run again. A run the world could not do keeps its verdicts: there is nothing to judge."""
     stored = load_run(run)
@@ -85,4 +101,6 @@ def judge(run: str | Path, profile: str) -> RunResult:
         # on wall-clock time a last item may be stamped after the end
         world._emit(world.engine.advance(NEVER_US))
         result = world.finish(scenario)
+    if any(v.oracle == "world" for v in old.verdicts):  # no judge can produce it again
+        result = replace(result, status=old.status, verdicts=old.verdicts)
     return replace(result, scenario_id=old.scenario_id, reproducible=old.reproducible, info=old.info)

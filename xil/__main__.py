@@ -84,7 +84,7 @@ def _progress() -> Any:
     last = [0.0]
 
     def show(status: dict[str, Any]) -> None:
-        if time.monotonic() - last[0] >= 60 or status["state"] == "stopped":
+        if time.monotonic() - last[0] >= 60 or status["state"] in ("stopped", "failed"):
             last[0] = time.monotonic()
             print(f"{status['updated']} {status['state']}: {status['runs']} runs, {status['simulated_hours']} h "
                   f"simulated, {status['coverage']['features']} features, {len(status['findings'])} findings",
@@ -99,7 +99,8 @@ def cmd_explore(args: argparse.Namespace) -> int:
     try:
         campaign = Campaign(args.world, args.state, workers=args.workers, seed=args.seed, minutes=args.minutes,
                             runs=args.runs, settle_ms=args.settle_ms, window_ms=args.window_ms, seeds=args.seeds,
-                            futures=args.futures, max_state_mb=args.max_state_mb, on_status=_progress())
+                            futures=args.futures, max_state_mb=args.max_state_mb, on_status=_progress(),
+                            allow_wall_clock=args.allow_wall_clock, allow_hardware=args.allow_hardware)
         status = campaign.run()
     except CampaignError as exc:
         raise UsageError(str(exc)) from exc
@@ -122,9 +123,16 @@ def cmd_replay(args: argparse.Namespace) -> int:
     except store.RunError as exc:
         raise UsageError(str(exc)) from exc
     _show(result)
-    same = result.trace_hash == stored.result().trace_hash
-    print(f"trace hash equals the stored one: {'yes' if same else 'no'}")
-    return _exit_code([result.status]) if same else FAIL
+    old = stored.result()
+    print(f"trace hash equals the stored one: {'yes' if result.trace_hash == old.trace_hash else 'no'}")
+    changed = replay.differences(old, result)
+    if not changed:
+        return _exit_code([result.status])
+    print(f"the replay differs from the stored run (stored at commit {stored.record.get('commit') or 'unknown'}, "
+          f"now {_part('xil.explore.seam').commit_id() or 'unknown'}):")
+    for line in changed:
+        print(f"  {line}")
+    return FAIL
 
 
 def cmd_compare(args: argparse.Namespace) -> int:
@@ -141,7 +149,7 @@ def cmd_compare(args: argparse.Namespace) -> int:
 def cmd_shrink(args: argparse.Namespace) -> int:
     from xil.explore.shrink import shrink
     from xil.explore.worker import failures
-    from xil.scenario import dump, load
+    from xil.scenario import Scenario, dump, load
     from xil.world import World, load_manifest
 
     scenario = load(args.scenario)
@@ -153,9 +161,12 @@ def cmd_shrink(args: argparse.Namespace) -> int:
             _show(first)
             print("nothing to shrink: the scenario does not fail")
             return _exit_code([first.status])
-        signature = found[0]["signature"]
-        best, runs = shrink(scenario, lambda c: signature in [f["signature"] for f in failures(world.run(c))],
-                            world.profile.action_space(), args.max_runs,
+        signature, reason = found[0]["signature"], found[0]["reason"]
+
+        def fails(candidate: Scenario) -> bool:
+            return any(f["signature"] == signature and f["reason"] == reason for f in failures(world.run(candidate)))
+
+        best, runs = shrink(scenario, fails, world.profile.action_space(), args.max_runs,
                             int(getattr(world.profile, "settle_ms", 0)))
     dump(best, out)
     print(f"{signature}: {len(scenario.steps)} actions to {len(best.steps)} in {runs} runs, written to {out}")
@@ -228,6 +239,10 @@ def _explore_arguments(sub: argparse.ArgumentParser) -> None:
     sub.add_argument("--futures", type=_natural, default=0,
                      help="scenarios continued from one kept world; 0 (default): every scenario from zero")
     sub.add_argument("--max-state-mb", type=_size, help="size limit of the state folder; default: none")
+    sub.add_argument("--allow-wall-clock", action="store_true",
+                     help="explore a world without virtual time, with one worker")
+    sub.add_argument("--allow-hardware", action="store_true",
+                     help="with --allow-wall-clock: a world with real boards may be driven and reset")
 
 
 def parser() -> argparse.ArgumentParser:

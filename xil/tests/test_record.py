@@ -12,7 +12,7 @@ import pytest
 
 from xil import registry
 from xil.contract import Engine, Frame, Sink, Status
-from xil.engine.replay import ReplayEngine, judge, replay_manifest, replay_scenario
+from xil.engine.replay import ReplayEngine, differences, judge,replay_manifest, replay_scenario
 from xil.record.compare import Tolerances, compare
 from xil.record.export import to_asc, to_csv
 from xil.record.recorder import Recorder
@@ -254,3 +254,49 @@ def test_trim_keeps_the_trace_of_a_finding_no_verdict_names(store):
     runs = [record(store, keep="all")[1] for _ in range(3)]
     store.trim(0, {"not_reproducible:x": from_dict(SCENARIO).id})
     assert [row["run_id"] for row in store.list()] == [runs[-1].name]
+
+
+def test_trim_takes_two_findings_under_one_signature(store):
+    other = {**SCENARIO, "duration_ms": 900}
+    first = record(store, bug=True)[1]
+    second = record(store, bug=True, raw=other)[1]
+    record(store, bug=True, raw={**SCENARIO, "duration_ms": 800})
+    pairs = [("safe_on_loss:RUN", from_dict(raw).id) for raw in (SCENARIO, other)]
+    store.trim(0, pairs)
+    assert first.exists() and second.exists()
+
+
+def test_a_run_that_ended_with_a_world_exception_replays_as_that(store, monkeypatch):
+    real = ToyEngine.advance
+
+    def breaks(self, until_us):
+        if until_us > 600_000:
+            raise RuntimeError("the engine broke")
+        return real(self, until_us)
+
+    monkeypatch.setattr(ToyEngine, "advance", breaks)
+    recorder = Recorder(store)
+    with World(manifest_from_dict(toy_manifest()), [recorder]) as world, pytest.raises(RuntimeError):
+        world.run(from_dict(SCENARIO))
+    monkeypatch.undo()
+    stored = load_run(store.folder / recorder.run_id).result()
+    again = judge(store.folder / recorder.run_id, "toy")
+    assert [v.signature for v in stored.verdicts] == ["world:RuntimeError"]
+    assert (again.status, again.verdicts, again.trace_hash) == (stored.status, stored.verdicts, stored.trace_hash)
+    assert differences(stored, again) == []
+
+
+def test_differences_name_the_verdicts_and_the_hash(store):
+    result, _ = record(store, bug=True)
+    other = dataclasses.replace(result, verdicts=result.verdicts[:1], status=Status.PASS, trace_hash="0")
+    text = "\n".join(differences(result, other))
+    assert "trace hash" in text and "status" in text and "state_reached" in text
+
+
+def test_a_reason_code_survives_the_store(store):
+    _, folder = record(store, bug=True)
+    run = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    assert all("reason" in row for row in run["result"]["verdicts"])
+    del run["result"]["verdicts"][0]["reason"]
+    (folder / "run.json").write_text(json.dumps(run), encoding="utf-8")
+    assert load_run(folder).result().verdicts[0].reason == ""

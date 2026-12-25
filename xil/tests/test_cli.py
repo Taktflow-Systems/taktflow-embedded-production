@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from xil import registry
 from xil.__main__ import main
 from xil.scenario import from_dict, load
 from xil.testing.toy import toy_manifest
@@ -149,3 +150,33 @@ def test_an_endless_campaign_stops_cleanly_and_continues(files, tmp_path, number
     assert first["state"] == "stopped" and first["runs"] > 0 and first["counts"]["engine"] == 0
     second = session(first["runs"])
     assert second["runs"] > first["runs"] and second["findings"] == []
+
+
+def test_replay_compares_the_verdicts_and_names_the_commits(files, tmp_path, capsys):
+    pytest.importorskip("xil.record.store")
+    store = tmp_path / "store"
+    assert main(["run", files["scenario"], "--world", files["good"], "--store", str(store)]) == 0
+    [folder] = (store / "runs").iterdir()
+    assert main(["replay", str(folder)]) == 0
+    record = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    record["commit"] = "0123abc"
+    record["result"]["status"] = "fail"
+    record["result"]["verdicts"].append({"oracle": "cycle_time", "status": "fail", "t_us": 1, "message": "late",
+                                         "signature": "cycle_time:SC_Status", "requirement": "", "evidence": {}})
+    (folder / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    capsys.readouterr()
+    assert main(["replay", str(folder)]) == 1
+    output = capsys.readouterr().out
+    assert "cycle_time:SC_Status" in output and "0123abc" in output and "equals the stored one: yes" in output
+
+
+def test_explore_on_wall_clock_is_refused_without_the_option(files, tmp_path, capsys):
+    registry.register("engine", "wall", "xil.tests.test_explore:WallEngine")
+    raw = toy_manifest()
+    raw["engine"]["kind"] = "wall"
+    world = tmp_path / "wall.yaml"
+    world.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    args = ["explore", "--world", str(world), "--state", str(tmp_path / "s"), "--runs", "1"]
+    assert main(args) == 2
+    assert "--allow-wall-clock" in capsys.readouterr().err
+    assert main([*args, "--allow-wall-clock"]) == 0

@@ -234,8 +234,8 @@ class RunStore:
                 pruned.append(row["run_id"])
         return pruned
 
-    def trim(self, keep_bytes: int, findings: Mapping[str, str]) -> list[str]:
-        """Remove runs, streamless first, then oldest. Each finding (signature: scenario id) keeps a trace."""
+    def trim(self, keep_bytes: int, findings: Mapping[str, str] | Iterable[tuple[str, str]]) -> list[str]:
+        """Remove runs, streamless first, then oldest. Each finding (signature, scenario id) keeps a trace."""
         self._drop_stale()
         excess = self.size() - keep_bytes
         if excess <= 0:
@@ -243,7 +243,7 @@ class RunStore:
         rows = self.list()
         kept = [row for row in rows if row["kept"]]
         needed = set()
-        for signature, scenario_id in findings.items():
+        for signature, scenario_id in findings.items() if isinstance(findings, Mapping) else findings:
             named = [row for row in kept if signature in row["signatures"]]
             own = [row for row in named or kept if row["scenario_id"] == scenario_id]
             needed.update(rows_of[-1]["run_id"] for rows_of in (own, named) if rows_of)

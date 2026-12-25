@@ -80,6 +80,7 @@ class Mutator:
         steps = list(parent.steps)
         if other is not None and self.rng.random() < 0.2:
             steps = self._splice(steps, list(other.steps))
+        self._cut(steps, self.max_steps)  # a splice may be too long
         for _ in range(self.rng.randint(1, 3)):
             self._change(steps)
         if not steps:
@@ -99,8 +100,9 @@ class Mutator:
         if parent is None:
             tail = [self._step(at_ms) for _ in range(self.rng.randint(1, min(5, self.max_steps)))]
         else:
+            self._cut(tail, self.max_steps - len(start))
             for _ in range(self.rng.randint(1, 3)):
-                self._change(tail, at_ms)
+                self._change(tail, at_ms, self.max_steps - len(start))
         duration = max(self.duration_ms, parent.duration_ms if parent else 0)
         return self._scenario(start + tail, duration, parent.seed if parent else 1)
 
@@ -108,11 +110,18 @@ class Mutator:
         cut = self._time()
         return [s for s in first if s.at_ms < cut] + [s for s in second if s.at_ms >= cut]
 
-    def _change(self, steps: list[Step], floor_ms: int = 0) -> None:
+    def _cut(self, steps: list[Step], most: int) -> None:
+        while len(steps) > most:
+            steps.pop(self.rng.randrange(len(steps)))
+
+    def _change(self, steps: list[Step], floor_ms: int = 0, room: int | None = None) -> None:
         if not steps:
             steps.append(self._step(floor_ms))
             return
-        kind = self.rng.choice(["move", "add", "add", "drop", "duplicate", "value", "value", "for_ms"])
+        kinds = ["move", "add", "add", "drop", "duplicate", "value", "value", "for_ms"]
+        if len(steps) >= (self.max_steps if room is None else room):  # an added step would be cut off again
+            kinds = [kind for kind in kinds if kind not in ("add", "duplicate")]
+        kind = self.rng.choice(kinds)
         index = self.rng.randrange(len(steps))
         step = steps[index]
         if kind == "add":

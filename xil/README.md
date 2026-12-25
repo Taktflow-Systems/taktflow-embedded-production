@@ -19,8 +19,8 @@ Every night: `.github/workflows/explore-nightly.yml`.
 | Command | Does |
 |---|---|
 | `run <scenario...> --world <file> [--store dir] [--json]` | run scenarios and judge them |
-| `explore --world <file> --state <dir> --minutes n \| --runs n \| --forever` | search for failures; `--workers`, `--seed`, `--seeds <folder>`, `--settle-ms`, `--window-ms`, `--futures n`, `--max-state-mb n` |
-| `replay <run folder>` | judge a stored run again |
+| `explore --world <file> --state <dir> --minutes n \| --runs n \| --forever` | search for failures; `--workers`, `--seed`, `--seeds <folder>`, `--settle-ms`, `--window-ms`, `--futures n`, `--max-state-mb n`, `--allow-wall-clock`, `--allow-hardware` |
+| `replay <run folder>` | judge a stored run again; exit 1 and the differences when verdicts or trace hash changed |
 | `compare <run a> <run b>` | first state difference and signals outside tolerance |
 | `shrink <scenario> --world <file>` | smallest scenario with the same failure |
 | `import <old files> --out <dir>` | old SIL, HIL and PIL scenarios |
@@ -38,7 +38,12 @@ Exit codes: 0 pass, 1 fail (or findings), 2 usage error, 3 inconclusive or not a
   reproducible world is a finding of its own. A failure that does not repeat on wall-clock time is counted as
   `unconfirmed` and its scenario is kept in `unconfirmed/`.
 - A new finding is shrunk; with `--minutes` shrinking ends at most five minutes after the time is up, and what
-  is left is shrunk by the next session. A worker that hangs, dies or raises is replaced and the scenario is a finding of kind `engine`.
+  is left is shrunk by the next session. While there are scenarios to run, shrinking takes at most half of the
+  workers; one worker runs at least 20 scenarios between two shrinks.
+- A worker that hangs, dies or raises is replaced and the scenario is a finding of kind `engine`.
+- A world without virtual time (`clock.virtual`) shares its bus with other runs: `explore` refuses it unless
+  `--allow-wall-clock` is given and then runs one worker. With a `real` node it also needs `--allow-hardware`,
+  because scenarios drive and reset the boards.
 - Ctrl-C or SIGTERM stops cleanly; the same command continues. A second signal does not wait for runs in flight.
 - The same seed with one worker gives the same sequence of scenarios, also across a stop and a continue.
 
@@ -87,19 +92,50 @@ Files are replaced atomically; readers may read them at any time.
 | `campaign.json` | what a continued campaign needs: counters, waiting scenarios, random state |
 | `unconfirmed/<scenario id>.json` | failures that did not repeat |
 
-`status.json`: `schema`, `state` (`running`, `stopping`, `stopped`), `world`, `manifest`, `seed`, `started`,
+Also in the folder: `findings/<signature hash>/more/<scenario id>.yaml` (up to 5 further scenarios of a finding)
+and `lock.json` (`pid` and `started` of the running campaign; `lock.guard` belongs to it). A second campaign on the
+folder is refused while that process lives; the lock of a dead process is replaced. The check works on one computer:
+do not share a state folder between computers or containers. A damaged corpus, finding or scenario file is named on
+stderr and passed over.
+
+`status.json`: `schema`, `state` (`running`, `stopping`, `stopped`, `failed`), `error` (why it failed, else empty),
+`unconfirmed_signatures` (signature to the number of runs that showed it only once), `world`, `manifest`, `seed`, `started`,
 `updated`, `runs`, `runs_per_minute` and `speed` (simulated seconds per second, both of this session),
 `simulated_hours`, `recording`, `corpus` (entries), `counts` (`pass`, `fail`, `inconclusive`, `not_applicable`,
 `unconfirmed`, `engine`), `branching` (`futures`, `off`, `kept_states`, `branched_runs`, `verified`, `mismatches`,
 `failures`), `state_limit_mb`, `state_mb` (0 without a limit), `state_over_limit`, `workers` (list of `id`, `pid`, `cpu`, `state`, `scenario`, `since_s`, `runs`),
 `coverage` (`features`, `groups`, last 200 `growth` points), `findings` (list of `id`, `signature`, `kind`, `count`,
-`first_run`, `shrunk`, `steps`).
+`first_run`, `shrunk`, `steps`, `actions`, `more_actions`).
 
 `finding.json`: `id`, `signature`, `kind` (`failure`, `not_reproducible`, `engine`), `count`, `first_run`,
-`first_seen`, `original_id`, `scenario_id`, `shrunk`, `shrink_runs`, `steps`, `command`, `world`, `message`;
-for failures also `oracle`, `requirement`, `t_us`, `bindings`, `trace_hash`.
+`first_seen`, `original_id`, `scenario_id`, `shrunk`, `shrink_runs`, `steps`, `command`, `world`, `message`,
+`actions` (of `scenario.yaml`), `more` and `more_actions` (ids and actions of the further scenarios);
+for failures also `oracle`, `requirement`, `reason`, `t_us`, `bindings`, `trace_hash`.
+
+What was run: `commit`, `dirty` (tracked files differ from the commit; null when git cannot say), `programs`
+(SHA-256 per program, empty where the engine gives none) and `profile_files` (SHA-256 of the world file, the files of
+the profile and the files it names, such as the DBC). After shrinking, `trace_hash`, `t_us`, `message` and these
+four keys describe the run of the shrunk scenario. An empty `commit` means git could not read the tree: set
+`XIL_COMMIT`.
+
+`signature` of an engine finding is `engine:hang`, `engine:died` or `engine:<Exception>:<cause>`; the cause is the
+first line of the message without numbers and paths. Shrinking keeps the signature and the `reason` of the failure
+(`Verdict.reason` of the judge, else the message without numbers).
 
 ## Known findings
 
 `python -m xil.explore.report --state <dir> --known <file>` prints a summary and fails for findings the list does
-not name. The vehicle's list is `xil/profiles/zonal_vehicle/known-findings.yaml`: rows of `signature` and `reason`.
+not name. The vehicle's list is `xil/profiles/zonal_vehicle/known-findings.yaml`: rows of `signature`, `reason` and
+optionally `with_actions`, a list of action names:
+
+```yaml
+  - signature: "brake_with_open_relay"
+    with_actions: [driver.pedal, node.kill]
+    reason: why it is accepted
+```
+
+With `with_actions` a row accepts the finding only when every step of its shrunk scenario is one of these actions,
+and no further scenario of it is free of all of them. Otherwise the report says `known signature, new cause` and
+fails. A finding that is not shrunk yet still holds unrelated actions and may be reported this way. The cause is
+judged on the shrunk scenario: a second cause that also uses a listed action is only kept as a file under `more/`.
+Failures that did not repeat are listed below the table and do not change the exit code.
