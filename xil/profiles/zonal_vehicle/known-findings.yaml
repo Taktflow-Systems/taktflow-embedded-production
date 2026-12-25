@@ -104,8 +104,16 @@ findings:
       - {do: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject], with: {id: 769}}
       - {do: bus.flood, at_most: {id: 769}}
     reason: *no_current_message
+  - signature: "current_within_request"
+    with_actions: [driver.pedal, plant.creep_current]
+    needs_one_of:
+      - {do: plant.creep_current, at_least: {current_ma: 2000}}
+    reason: >-
+      drive-chain.md R37: the SC compares the current with the request by 20 percent, but never by less than 2000 mA. A
+      shorted switch with 2.6 A at a request of 5 percent (1.25 A) stays below that. SSR-SC-011 gives the 2000 mA only
+      for an expected value near zero. Open question to the safety owner.
   - signature: "drive_torque_lost"
-    with_actions: [driver.pedal, bus.corrupt, bus.replay, bus.inject, bus.flood]
+    with_actions: [driver.pedal, plant.brake_stuck, bus.corrupt, bus.replay, bus.inject, bus.flood]
     needs_one_of:
       - {do: [bus.corrupt, bus.replay, bus.inject], with: {id: 256}}
       - {do: bus.flood, at_most: {id: 256}}
@@ -113,7 +121,7 @@ findings:
       drive-chain.md R32: the RZC switches the motor off for an invalid Vehicle_State (0x100) and the CVC is not told,
                    so
       nothing brakes. SG-002 asks for a controlled stop, SWR-RZC-016 only for motor off. Open question to the safety
-      owner.
+      owner. A flood on 0x100 takes Brake_Command too: then the FZC brakes on its own, except with a stuck brake.
   - signature: "drive_torque_lost"
     with_actions: [driver.pedal, plant.battery]
     needs_one_of: [plant.battery]
@@ -140,13 +148,14 @@ findings:
       fault, and it has no reaction to a lost Steering_Status while the heartbeats pass. Open question to the safety
       owner.
   - signature: "steering_follows_command"
-    with_actions: [driver.pedal, plant.steer_stuck, plant.creep_current, plant.overcurrent, bus.flood]
+    with_actions: [driver.pedal, plant.steer_stuck, plant.brake_stuck, plant.creep_current, plant.overcurrent,
+                   bus.flood]
     needs_one_of:
       - {do: bus.flood, at_most: {id: 512}}
     reason: >-
       drive-chain.md R35: a flood on Steering_Status (0x200) hides a stuck servo from the CVC. Brake_Command still
-      passes, so the FZC does not brake on its own either. With a lower flood it does, but Motor_Current is lost too and
-      a shorted bridge still drives (R23). Both questions are open to the safety owner.
+      passes, so the FZC does not brake on its own either. With a lower flood it does, unless the brake is stuck as well,
+      but Motor_Current is lost too and a shorted bridge still drives (R23). Both questions are open to the safety owner.
   - signature: "obstacle_braking"
     with_actions: &far_lidar_actions [driver.pedal, env.obstacle, plant.sensor_bias]
     needs_one_of: &far_lidar

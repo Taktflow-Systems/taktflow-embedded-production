@@ -19,6 +19,7 @@ ECUS = os.environ.get("XIL_ECUS", "")
 # scenario -> the signature it was found by
 FIXED = {
     "brake-commands-flooded": "no_brake_without_command",
+    "brake-fault-behind-a-late-state": "brake_fault_event_reaction",
     "brake-fault-event": "brake_fault_event_reaction",
     "forged-state-and-estop": "emergency_stop_request:not_latched",
     "heartbeat-lost-after-sc-restart": "rzc_heartbeat_loss",
@@ -39,6 +40,7 @@ OPEN = {
     "forged-state-motor-off": "drive_torque_lost",
     "lidar-reads-too-far": "obstacle_braking",
     "recovery-to-init": "state_transitions:SAFE_STOP>INIT",
+    "shorted-switch-at-low-torque": "current_within_request",
     "shorted-switch-without-current-message": "overcurrent_cutoff",
 }
 

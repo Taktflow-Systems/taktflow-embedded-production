@@ -1,0 +1,11 @@
+schema: xil.scenario/1
+name: found-brake-fault-behind-a-late-state
+notes: >-
+  Campaign 004, 5732942d1d28b4c0. The FZC reports the lost brake command as a fault. Vehicle_State is late and
+  Brake_Command is dropped, so only the heartbeat of the CVC, every 50 ms, can show that it reacted.
+verifies: [SG-004]
+duration_ms: 6300
+steps:
+  - {at_ms: 6000, do: bus.delay, with: {id: 0x100, ms: 189}}
+  - {at_ms: 6000, do: bus.drop, with: {id: 0x103}}
+expect: []

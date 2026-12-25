@@ -1221,6 +1221,21 @@ def test_a_replayed_vehicle_state_hides_the_safe_state_and_the_commands_of_the_c
     assert rule(name, stale(brake_cmd(1030, 100), disturbed=False), 1300) is FAIL  # no excuse on a healthy bus
 
 
+def test_a_heartbeat_that_alone_shows_the_safe_state_may_lag_by_its_period():
+    """Campaign c004-sil: 0x100 delayed and 0x103 dropped leave the heartbeat, which comes every 50 ms."""
+    def answered(at_ms, *lost):
+        items = [mode(900, RUN), truth(900, relay_closed=1), brake_cmd(990, 0), frame(1000, "Brake_Fault", FaultType=1),
+                 *every(10, 1300, lambda t: mode(t, RUN), start_ms=1001)]
+        items += [frame(t, "CVC_Heartbeat", OperatingMode=SAFE_STOP if t >= at_ms else RUN) for t in range(960, 1300, 50)]
+        items += [stimulus(995, "bus.drop", id=CTX.messages[name].id) for name in lost]
+        return rule("brake_fault_event_reaction", items, 1300)
+
+    assert answered(1060, "Vehicle_State", "Brake_Command") is PASS
+    assert answered(1110, "Vehicle_State", "Brake_Command") is FAIL  # one beat later it was late in any case
+    assert answered(1060, "Vehicle_State") is FAIL  # Brake_Command would have shown it in time
+    assert answered(1060, "Brake_Command") is FAIL
+
+
 def test_a_flood_that_holds_back_the_steering_status_is_answered_by_the_local_safe_state():
     def stuck(brake, *disturbance):
         items = [mode(900, RUN), truth(900, relay_closed=1, steer_deg=0, brake_pct=0, drive_torque_nm=0.0),

@@ -263,6 +263,10 @@ rules:
           any:
             - {signal: Brake_Command.BrakeForceCmd, eq: 100}
             - {signal: CVC_Heartbeat.OperatingMode, in: [SAFE_STOP, SHUTDOWN]}
+      # With both messages gone the heartbeat is the only sign, and it comes every 50 ms.
+      - for: [Vehicle_State, Brake_Command]
+        response: {signal: CVC_Heartbeat.OperatingMode, in: [SAFE_STOP, SHUTDOWN]}
+        lag_ms: 50
     limit_ms: 100
     unless: *down_cvc
 

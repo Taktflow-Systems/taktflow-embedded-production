@@ -7,7 +7,7 @@ status: active
 
 # Plan: exploration platform
 
-**Status**: IN PROGRESS
+**Status**: BUILT and landed on `main`; XP-64 waits for the bench, XP-51 for the safety owner
 **Created**: 2026-12-25
 **Goal**: the five statements of `docs/platform/ARCHITECTURE.md` section 1
 
@@ -54,7 +54,7 @@ P5; the bench last. The critical path is XP-10, XP-12, XP-20, XP-32, XP-33.
 | XP-30 | Keep runs, replay them and compare them. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`) |
 | XP-31 | Generate, select and shrink scenarios. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`) |
 | XP-32 | Run the campaign as a service and every night. | BUILT: the workflow passes on a hosted runner (push), the container runs a campaign in podman; the schedule starts on `main` |
-| XP-33 | Run the first real campaign and triage what it finds. | DONE: 12021 runs, 44.5 h; five code defects fixed, nine open questions for the safety owner (`docs/platform/reports/campaign-001.md`); reviewed (`docs/platform/reviews/triage-campaign-001.md`) |
+| XP-33 | Run the first real campaign and triage what it finds. | DONE: 12021 runs, 44.5 h; six code defects fixed, eleven open questions for the safety owner; confirming campaigns c002 to c005 (`docs/platform/reports/campaign-001.md`); reviewed (`docs/platform/reviews/triage-campaign-001.md`) |
 | XP-34 | Let the explorer use branching and code edges. | BUILT: +4 to 17 % coverage per CPU hour; reviewed, findings fixed (`docs/platform/reviews/third-pass-platform.md`) |
 | XP-35 | Keep an endless campaign within its disk space. | BUILT, reviewed, findings fixed (`docs/platform/reviews/third-pass-platform.md`) |
 | XP-40 | Show campaigns, coverage, findings, live worlds and replays. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`) |
@@ -69,7 +69,7 @@ P5; the bench last. The critical path is XP-10, XP-12, XP-20, XP-32, XP-33.
 | XP-65 | Decide on an emulated target. | DONE: yes for CVC, FZC and RZC in Renode, no for the SC |
 | XP-66 | Run the real STM32 images as a world. | BUILT: three images on one bus, equal hashes, CVC self test passes; start-and-idle fails on the image (stubbed drivers); reviewed (`docs/platform/reviews/second-pass.md`) |
 | XP-70 | Have everything reviewed by someone who did not write it. | DONE: review documents in `docs/platform/reviews/`, each finding answered |
-| XP-71 | Land the branch. | OPEN |
+| XP-71 | Land the branch. | DONE: pull request 31 here, pull request 1 in the simulator repository |
 
 ## P0: Repair the ground
 
@@ -364,7 +364,7 @@ The platform chooses the next test.
 ### XP-33
 
 - **Goal**: Run the first real campaign and triage what it finds.
-- **Status**: DONE: 12021 runs, 44.5 h; five code defects fixed, nine open questions for the safety owner (`docs/platform/reports/campaign-001.md`); reviewed (`docs/platform/reviews/triage-campaign-001.md`)
+- **Status**: DONE: 12021 runs, 44.5 h; six code defects fixed, eleven open questions for the safety owner; confirming campaigns c002 to c005 (`docs/platform/reports/campaign-001.md`); reviewed (`docs/platform/reviews/triage-campaign-001.md`)
 - **Inputs**: XP-32; XP-22
 - **Deliverables**:
   - `docs/platform/reports/campaign-001.md`
@@ -599,7 +599,7 @@ Nothing lands on `main` before this.
 ### XP-71
 
 - **Goal**: Land the branch.
-- **Status**: OPEN
+- **Status**: DONE: pull request 31 here, pull request 1 in the simulator repository
 - **Inputs**: XP-70
 - **Deliverables**:
   - merge of `workstation/exploration-platform` and of `workstation/lockstep-plant` in the simulator repository

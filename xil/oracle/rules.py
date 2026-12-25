@@ -697,18 +697,24 @@ def _trigger(spec: Any, ctx: Context, where: str):
 class _StandIn:
     """Another sign of the response, accepted only while the scenario disturbs the message that normally shows it.
 
-    by: the actions that count as such a disturbance, when not all of them do."""
+    for: that message, or a list of which all must be disturbed. by: the actions that count as such a disturbance,
+    when not all of them do. lag_ms: how much later than the response the sign may come, the period of its message."""
 
     DISTURBING = ("bus.drop", "bus.delay", "bus.corrupt", "bus.replay", "bus.flood")
 
     def __init__(self, spec, ctx, where):
-        check_keys(spec, {"for", "response"}, {"by"}, where)
-        self.message = ctx.message(spec["for"], where).name
+        check_keys(spec, {"for", "response"}, {"by", "lag_ms"}, where)
+        names = [spec["for"]] if isinstance(spec["for"], str) else spec["for"]
+        self.messages = [ctx.message(name, where).name for name in names]
+        self.lag_us = spec.get("lag_ms", 0) * 1000
         self.condition = Condition(spec["response"], ctx, where)
         self.disturbed = Excuser(ctx, spec.get("by", self.DISTURBING))
 
+    def counts(self, t_us: int) -> bool:
+        return all(self.disturbed(message, t_us) for message in self.messages)
+
     def holds(self, values: Mapping[str, float], t_us: int) -> bool:
-        return self.disturbed(self.message, t_us) and bool(self.condition.eval(values))
+        return self.counts(t_us) and bool(self.condition.eval(values))
 
 
 class Reaction(Rule):
@@ -739,6 +745,7 @@ class Reaction(Rule):
         self.watch = tuple(dict.fromkeys(key for condition in watched for key in condition.watch))
         self.limit_us = spec["limit_ms"] * 1000
         self.late_us = spec.get("late_ms", spec["limit_ms"]) * 1000
+        self.lag_us = 0  # above 0 while only a slower message can show the response
         self.latch, self.latched = spec.get("latch", False), False
         self.reset_nodes = frozenset(spec.get("reset_nodes", ()))  # empty: a power cycle of any node releases
         self.unless = _AnyOf(spec["unless"], ctx, where) if "unless" in spec else None
@@ -750,11 +757,12 @@ class Reaction(Rule):
 
     def feed(self, item, signals):
         t = item.t_us
-        if self.pending is not None and t > self.pending + self.late_us:
+        if self.pending is not None and t > self.pending + self.late_us + self.lag_us:
             self._resolve(t)
         self.corrupted.feed(item)
         for row in self.stand_ins:
             row.disturbed.feed(item)
+        self.lag_us = max((row.lag_us for row in self.stand_ins if row.lag_us and row.counts(t)), default=0)
         for combination in (self.unless, self.only_when):
             if combination:
                 combination.feed(item)
@@ -819,15 +827,15 @@ class Reaction(Rule):
     def _resolve(self, t_us: int) -> None:
         if t_us >= self.pending + self.limit_us and not self._answered_in_time() and self._set_aside(t_us):
             return
-        held = self.response.value and self.response.since <= self.pending + self.late_us
-        if held and self.response.since <= self.pending + self.limit_us:
+        held = self.response.value and self.response.since <= self.pending + self.late_us + self.lag_us
+        if held and self._answered_in_time():
             if self.only_when and self.only_when.until(self.pending + self.limit_us) is None:
                 self.pending = None
                 return
             self.answered += 1
             self.latched = self.latch
             self.worst_us = max(self.worst_us, self.response.since - self.pending)
-        elif not held and t_us <= self.pending + self.late_us:
+        elif not held and t_us <= self.pending + self.late_us + self.lag_us:
             return
         elif self.answerable:
             self._failed(t_us, "late" if held else "")
@@ -840,7 +848,7 @@ class Reaction(Rule):
         return isinstance(self.trigger, _WhenTrigger) and self.trigger.since is None
 
     def _answered_in_time(self) -> bool:
-        return self.response.value and self.response.since <= self.pending + self.limit_us
+        return self.response.value and self.response.since <= self.pending + self.limit_us + self.lag_us
 
     def _failed(self, t_us: int, detail: str) -> None:
         if self.bad is not None and (detail or self.bad.signature == self.name):
@@ -858,7 +866,8 @@ class Reaction(Rule):
             self.pending = None  # the combination it judges never came
         if self.pending is not None and self._without_means():
             self.pending = None
-        if self.pending is not None and t_us > self.pending + self.limit_us and not self._set_aside(t_us):
+        if (self.pending is not None and t_us > self.pending + self.limit_us + self.lag_us
+                and not self._set_aside(t_us)):
             if self.answerable and not self.response.value:
                 self._failed(t_us, "")
         if self.bad:
