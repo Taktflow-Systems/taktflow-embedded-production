@@ -58,6 +58,9 @@ static const uint16 Pedal_TorqueLut[TORQUE_LUT_SIZE] = {
     533u,  600u,  667u,  733u,  800u,  867u,  933u, 1000u
 };
 
+/** SSR-CVC-004: 10 counts is the noise band; the other sensor must move more than five bands to count */
+#define PEDAL_STUCK_MOVE_FACTOR     5u
+
 /* ==================================================================
  * Module State (all static file-scope — ASIL D: no dynamic memory)
  * ================================================================== */
@@ -256,7 +259,7 @@ static uint8 Pedal_CheckRail(uint8 sensor, uint16 raw)
 
 /**
  * @brief  Stuck window of one sensor against the other
- * @return TRUE once, on the cycle the sensor is found stuck
+ * @return TRUE from the cycle the sensor is found stuck until it moves again
  */
 static uint8 Pedal_CheckStuck(uint8 sensor, uint16 own, uint16 other)
 {
@@ -267,12 +270,14 @@ static uint8 Pedal_CheckStuck(uint8 sensor, uint16 own, uint16 other)
         Pedal_StuckFired[sensor]    = FALSE;
         return FALSE;
     }
-    if (Pedal_AbsDiff16(other, Pedal_StuckOtherRef[sensor]) <= Pedal_CfgPtr->stuckThreshold) {
-        /* Other sensor shows no movement: the pedal is at rest */
-        Pedal_StuckCounter[sensor] = 0u;
-        return FALSE;
-    }
+    /* SSR-CVC-006: the fault is present while the sensor has not moved, wherever the other one goes */
     if (Pedal_StuckFired[sensor] == TRUE) {
+        return TRUE;
+    }
+    if (Pedal_AbsDiff16(other, Pedal_StuckOtherRef[sensor]) <=
+        (uint16)(Pedal_CfgPtr->stuckThreshold * PEDAL_STUCK_MOVE_FACTOR)) {
+        /* Other sensor shows no clear movement: the pedal is at rest */
+        Pedal_StuckCounter[sensor] = 0u;
         return FALSE;
     }
     Pedal_StuckCounter[sensor]++;
@@ -408,7 +413,7 @@ void Swc_Pedal_MainFunction(void)
      *
      * A sensor is stuck when it keeps its value while the other one
      * has moved away (SWR-CVC-004): a pedal at rest is not stuck.
-     * Fires once per window so that the latch can clear.
+     * The fault stays until the stuck sensor moves, then the latch time runs.
      * ---------------------------------------------------------- */
     if (new_fault == CVC_PEDAL_NO_FAULT) {
         uint8 stuck1;
@@ -492,12 +497,7 @@ void Swc_Pedal_MainFunction(void)
     /* ----------------------------------------------------------
      * Step 9: Fault handling — zero-torque latch
      *
-     * SPI and plausibility faults zero torque immediately on the
-     * detection cycle. Stuck faults activate the latch but do NOT
-     * zero torque on the detection cycle itself — the latch takes
-     * effect starting from the next cycle. This ensures the torque
-     * output remains valid on the cycle the stuck condition is first
-     * detected, while still entering the zero-torque safe state.
+     * Every fault zeroes torque on its detection cycle (SSR-CVC-006).
      *
      * The fault code (Pedal_Fault) persists during the latch period
      * so that diagnostic readers see the original fault until the
@@ -516,12 +516,7 @@ void Swc_Pedal_MainFunction(void)
             Pedal_LatchCounter = 0u;
         }
 
-        /* Zero torque immediately for all faults EXCEPT stuck.
-         * Stuck activates the latch (torque zeroed next cycle)
-         * but does not zero torque on the detection cycle itself. */
-        if (new_fault != CVC_PEDAL_STUCK) {
-            torque = 0u;
-        }
+        torque = 0u;
     } else if (Pedal_FaultLatched == TRUE) {
         /* No new fault but latch still active: count fault-free cycles.
          * Pedal_Fault retains the previous fault code so diagnostics

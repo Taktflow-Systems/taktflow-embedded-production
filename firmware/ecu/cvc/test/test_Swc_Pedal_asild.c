@@ -471,6 +471,49 @@ void test_Pedal_at_rest_is_not_stuck(void)
     }
 }
 
+/** @verifies SWR-CVC-006, SSR-CVC-006 — zero torque as long as the sensor stays stuck, then the latch time */
+void test_Stuck_stays_while_sensor_is_stuck(void)
+{
+    uint16 i;
+    mock_rte_signals[CVC_SIG_VEHICLE_STATE] = CVC_STATE_RUN;
+    run_cycles(8000u, 8000u, 1u);
+    run_cycles(8000u, 7300u, 100u);
+    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_STUCK, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    for (i = 0u; i < 300u; i++) {
+        /* the good sensor moves on and comes back to where the window started */
+        run_cycles(8000u, (i < 150u) ? 7300u : 8000u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_STUCK, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    }
+    run_cycles(8100u, 8100u, 49u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    run_cycles(8100u, 8100u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_NO_FAULT, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+}
+
+/** @verifies SWR-CVC-004 — a nudge at the noise band is no stuck sensor */
+void test_Stuck_not_on_a_nudge(void)
+{
+    run_cycles(8000u, 8000u, 1u);
+    for (uint16 i = 0u; i < 300u; i++) {
+        run_cycles(8010u, 8011u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_NO_FAULT, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+    }
+}
+
+/** @verifies SWR-CVC-004 — the other sensor has to move more than five noise bands */
+void test_Stuck_needs_clear_movement_of_other(void)
+{
+    run_cycles(8000u, 8000u, 1u);
+    for (uint16 i = 0u; i < 300u; i++) {
+        run_cycles(8000u, 8050u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_NO_FAULT, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+    }
+    run_cycles(8000u, 8051u, 100u);
+    TEST_ASSERT_EQUAL_UINT32(CVC_PEDAL_STUCK, mock_rte_signals[CVC_SIG_PEDAL_FAULT]);
+}
+
 /** @verifies SWR-CVC-004 — DTC reported on stuck fault */
 void test_Stuck_reports_DTC(void)
 {
@@ -1078,6 +1121,9 @@ int main(void)
     RUN_TEST(test_Rail_high_sensor2_after_3_cycles);
     RUN_TEST(test_Rail_count_restarts);
     RUN_TEST(test_Stuck_reports_DTC);
+    RUN_TEST(test_Stuck_stays_while_sensor_is_stuck);
+    RUN_TEST(test_Stuck_not_on_a_nudge);
+    RUN_TEST(test_Stuck_needs_clear_movement_of_other);
 
     /* SWR-CVC-005: Sensor SPI failure */
     RUN_TEST(test_Sensor1_spi_failure);

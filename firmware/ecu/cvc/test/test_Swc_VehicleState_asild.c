@@ -440,6 +440,29 @@ void test_Derating_ignored_when_message_timed_out(void)
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
 }
 
+/** @verifies TSR-009 — a lost Motor_Temperature keeps the last derating, the state does not improve */
+void test_Derating_held_when_message_lost(void)
+{
+    get_to_run();
+    run_derating(75u, 1u);
+    mock_com_rx_pdu_quality[CVC_COM_RX_MOTOR_TEMPERATURE] = COM_SIGNAL_QUALITY_TIMED_OUT;
+    run_derating(0u, 100u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    mock_com_rx_pdu_quality[CVC_COM_RX_MOTOR_TEMPERATURE] = COM_SIGNAL_QUALITY_FRESH;
+    run_derating(100u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-009 — a discarded Motor_Temperature frame is no report either */
+void test_Derating_held_when_frame_discarded(void)
+{
+    get_to_run();
+    run_derating(75u, 1u);
+    mock_com_rx_pdu_quality[CVC_COM_RX_MOTOR_TEMPERATURE] = COM_SIGNAL_QUALITY_E2E_FAIL;
+    run_derating(100u, 100u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+}
+
 /** @verifies TSR-009 — cooling does not end a DEGRADED state that another fault holds */
 void test_Derating_cleared_keeps_other_fault(void)
 {
@@ -1725,6 +1748,8 @@ int main(void)
     RUN_TEST(test_Derating_50_is_limp);
     RUN_TEST(test_Derating_0_is_safe_stop);
     RUN_TEST(test_Derating_ignored_when_message_timed_out);
+    RUN_TEST(test_Derating_held_when_message_lost);
+    RUN_TEST(test_Derating_held_when_frame_discarded);
     RUN_TEST(test_Derating_cleared_keeps_other_fault);
 
     /* SG-007: obstacle and lidar fault */

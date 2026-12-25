@@ -64,9 +64,12 @@
 /** SSR-FZC-012: brake force of the lidar zones */
 #define BRAKE_LIDAR_PARTIAL_PCT     50u
 
-/** Servo model of a lidar stop: reaction time, then half the servo's nominal 2 % per cycle */
-#define BRAKE_TRAVEL_DEAD_CYCLES    10u
+/** Lidar stop: slowest healthy servo, 50 ms behind the command, half the nominal 2 % per cycle */
+#define BRAKE_TRAVEL_LAG_CYCLES      5u
 #define BRAKE_TRAVEL_STEP_PCT        1u
+
+/** Obstacle gone and the command still moving: lag, full travel and margin, then the plain check again */
+#define BRAKE_RELEASE_CYCLES       120u
 
 /* ==================================================================
  * Module State (all static file-scope — ASIL D: no dynamic memory)
@@ -115,10 +118,15 @@ static uint32  Brake_CmdAlive;
 
 /** Lidar stop in progress: from the first request until the brake is released again */
 static uint8   Brake_LidarEpisode;
-static uint8   Brake_TravelActive;
-static uint8   Brake_TravelDead;
-static uint8   Brake_TravelModel;
+static uint8   Brake_ReleaseCycles;
 static uint8   Brake_LastApplied;
+
+/** Positions a healthy servo can have, from the commands of the last BRAKE_TRAVEL_LAG_CYCLES + 1 cycles */
+static uint8   Brake_CmdHistory[BRAKE_TRAVEL_LAG_CYCLES + 1u];
+static uint8   Brake_CmdHistoryNext;
+static uint8   Brake_ExpectLow;
+static uint8   Brake_ExpectHigh;
+static uint8   Brake_PrevPosition;
 
 #ifdef SIL_DIAG
 /** Diagnostic tick counter for periodic status dumps */
@@ -147,29 +155,52 @@ static uint8 Brake_LidarRequest(void)
     return (zone == FZC_LIDAR_ZONE_BRAKING) ? BRAKE_LIDAR_PARTIAL_PCT : 0u;
 }
 
-/** Feedback deviation: against the command, or during a lidar stop against the travelling servo */
-static uint8 Brake_Deviation(uint8 cmd)
+/** Start of a lidar stop: the servo is where it is and has followed the previous command */
+static void Brake_EpisodeStart(uint8 previousCmd)
+{
+    uint8 i;
+
+    for (i = 0u; i <= BRAKE_TRAVEL_LAG_CYCLES; i++) {
+        Brake_CmdHistory[i] = previousCmd;
+    }
+    Brake_CmdHistoryNext = 0u;
+    Brake_ExpectLow      = Brake_Position;
+    Brake_ExpectHigh     = Brake_Position;
+    Brake_PrevPosition   = Brake_Position;
+    Brake_LidarEpisode   = TRUE;
+}
+
+/** A healthy servo moves at least one step towards a command it can have seen; no new command extends that */
+static void Brake_EpisodeAdvance(uint8 cmd)
 {
     uint8 low  = cmd;
     uint8 high = cmd;
+    uint8 from;
+    uint8 i;
 
-    if (Brake_TravelActive == TRUE) {
-        if (Brake_TravelDead > 0u) {
-            Brake_TravelDead--;
-            return 0u;
-        }
-        if (Brake_TravelModel < cmd) {
-            Brake_TravelModel = (uint8)(Brake_TravelModel + BRAKE_TRAVEL_STEP_PCT);
-            low = Brake_TravelModel;
-        } else if (Brake_TravelModel > cmd) {
-            Brake_TravelModel = (uint8)(Brake_TravelModel - BRAKE_TRAVEL_STEP_PCT);
-            high = Brake_TravelModel;
-        } else {
-            Brake_TravelActive = FALSE;
-        }
+    Brake_CmdHistory[Brake_CmdHistoryNext] = cmd;
+    Brake_CmdHistoryNext = (uint8)((Brake_CmdHistoryNext + 1u) % (BRAKE_TRAVEL_LAG_CYCLES + 1u));
+    for (i = 0u; i <= BRAKE_TRAVEL_LAG_CYCLES; i++) {
+        low  = (Brake_CmdHistory[i] < low)  ? Brake_CmdHistory[i] : low;
+        high = (Brake_CmdHistory[i] > high) ? Brake_CmdHistory[i] : high;
     }
 
-    /* A servo ahead of the model, between it and the command, is no deviation */
+    /* From the measured position if it is ahead: a servo that sticks in mid travel is seen at once */
+    from = (Brake_PrevPosition > Brake_ExpectLow) ? Brake_PrevPosition : Brake_ExpectLow;
+    from = (uint8)(from + BRAKE_TRAVEL_STEP_PCT);
+    Brake_ExpectLow = (from < low) ? from : low;
+
+    from = (Brake_PrevPosition < Brake_ExpectHigh) ? Brake_PrevPosition : Brake_ExpectHigh;
+    from = (from > BRAKE_TRAVEL_STEP_PCT) ? (uint8)(from - BRAKE_TRAVEL_STEP_PCT) : 0u;
+    Brake_ExpectHigh = (from > high) ? from : high;
+}
+
+/** Feedback deviation: against the command, or during a lidar stop against what a healthy servo can do */
+static uint8 Brake_Deviation(uint8 cmd)
+{
+    uint8 low  = (Brake_LidarEpisode == TRUE) ? Brake_ExpectLow : cmd;
+    uint8 high = (Brake_LidarEpisode == TRUE) ? Brake_ExpectHigh : cmd;
+
     if (Brake_Position < low) {
         return (uint8)(low - Brake_Position);
     }
@@ -207,10 +238,12 @@ void Swc_Brake_Init(const Swc_Brake_ConfigType* ConfigPtr)
     Brake_OscPrevCmd          = 0u;
     Brake_OscillationCounter  = 0u;
     Brake_LidarEpisode        = FALSE;
-    Brake_TravelActive        = FALSE;
-    Brake_TravelDead          = 0u;
-    Brake_TravelModel         = 0u;
+    Brake_ReleaseCycles       = 0u;
     Brake_LastApplied         = 0u;
+    Brake_CmdHistoryNext      = 0u;
+    Brake_ExpectLow           = 0u;
+    Brake_ExpectHigh          = 0u;
+    Brake_PrevPosition        = 0u;
 #ifdef SIL_DIAG
     Brake_DiagTick            = 0u;
 #endif
@@ -390,15 +423,8 @@ void Swc_Brake_MainFunction(void)
     if (lidar_cmd > brake_cmd) {
         brake_cmd = lidar_cmd;
     }
-    if (lidar_cmd > 0u) {
-        Brake_LidarEpisode = TRUE;
-    }
-    if ((Brake_LidarEpisode == TRUE) && (brake_cmd != Brake_LastApplied)) {
-        if (Brake_TravelActive == FALSE) {
-            Brake_TravelModel  = Brake_Position;
-            Brake_TravelActive = TRUE;
-        }
-        Brake_TravelDead = BRAKE_TRAVEL_DEAD_CYCLES;
+    if ((lidar_cmd > 0u) && (Brake_LidarEpisode == FALSE)) {
+        Brake_EpisodeStart(Brake_LastApplied);
     }
     Brake_LastApplied = brake_cmd;
 
@@ -432,6 +458,10 @@ void Swc_Brake_MainFunction(void)
      *         If deviation exceeds threshold for N debounce cycles,
      *         declare PWM deviation fault.
      * ---------------------------------------------------------- */
+    if (Brake_LidarEpisode == TRUE) {
+        Brake_EpisodeAdvance(brake_cmd);
+    }
+
     if ((new_fault == FZC_BRAKE_NO_FAULT) && (Brake_FirstCmdReceived == TRUE)) {
         deviation = Brake_Deviation(brake_cmd);
 
@@ -450,9 +480,20 @@ void Swc_Brake_MainFunction(void)
         }
     }
 
-    if ((lidar_cmd == 0u) && (brake_cmd == 0u) && (Brake_TravelActive == FALSE)) {
-        Brake_LidarEpisode = FALSE;
+    /* The stop ends with the obstacle gone and the brake released. A held brake keeps the allowance for */
+    /* its release (the plain check is the same while it is held); a moving command gets one deadline.    */
+    if ((lidar_cmd > 0u) || (Brake_LidarEpisode != TRUE)) {
+        Brake_ReleaseCycles = 0u;
+    } else if ((Brake_ExpectLow == brake_cmd) && (Brake_ExpectHigh == brake_cmd)) {
+        Brake_ReleaseCycles = 0u;
+        Brake_LidarEpisode  = (brake_cmd == 0u) ? FALSE : TRUE;
+    } else {
+        Brake_ReleaseCycles++;
+        if (Brake_ReleaseCycles >= BRAKE_RELEASE_CYCLES) {
+            Brake_LidarEpisode = FALSE;
+        }
     }
+    Brake_PrevPosition = Brake_Position;
 
 #ifdef SIL_DIAG
     Brake_DiagTick++;

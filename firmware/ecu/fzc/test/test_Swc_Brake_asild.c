@@ -1451,6 +1451,141 @@ void test_Lidar_episode_ends(void)
     TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_PWM_DEVIATION, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
 }
 
+/* ---- T3: the travel check holds under a moving command ---- */
+
+typedef uint32 (*cmd_pattern_t)(uint16 i);
+
+static uint32 cmd_rise(uint16 i)        { return 60u + ((i / 3u) % 40u); }
+static uint32 cmd_fall(uint16 i)        { return 99u - ((i / 3u) % 40u); }
+static uint32 cmd_alt_cycle(uint16 i)   { return ((i & 1u) != 0u) ? 61u : 60u; }
+static uint32 cmd_alt_cycle_w(uint16 i) { return ((i & 1u) != 0u) ? 85u : 60u; }
+static uint32 cmd_alt_100ms(uint16 i)   { return (((i / 10u) & 1u) != 0u) ? 61u : 60u; }
+static uint32 cmd_alt_100ms_w(uint16 i) { return (((i / 10u) & 1u) != 0u) ? 0u : 99u; }
+static uint32 cmd_alt_100ms_l(uint16 i) { return (((i / 10u) & 1u) != 0u) ? 99u : 0u; }
+
+/** Servo frozen at pos from the start of a lidar stop: cycles until a brake fault, 0 = never */
+static uint16 cycles_to_fault(uint8 pos, uint32 zone, cmd_pattern_t cmd)
+{
+    uint16 i;
+    setUp();
+    mock_brake_pos_override = 1u;
+    mock_brake_pos_fixed    = (uint16)(pos * 10u);
+    run_cycles(pos, 5u);
+    ZONE = zone;
+    for (i = 0u; i < 300u; i++) {
+        run_cycles(cmd(i), 1u);
+        if (mock_rte_signals[FZC_SIG_BRAKE_FAULT] != FZC_BRAKE_NO_FAULT) {
+            return (uint16)(i + 1u);
+        }
+    }
+    return 0u;
+}
+
+static void assert_found(uint8 pos, uint32 zone, cmd_pattern_t cmd, const char* name)
+{
+    uint16 n = cycles_to_fault(pos, zone, cmd);
+    TEST_ASSERT_TRUE_MESSAGE((n > 0u) && (n <= 20u), name);
+}
+
+/** @verifies SWR-FZC-009 — servo stuck at 0 is found within 200 ms whatever the command does */
+void test_Lidar_stuck_at_0_moving_command(void)
+{
+    assert_found(0u, FZC_LIDAR_ZONE_BRAKING, cmd_rise, "rise");
+    assert_found(0u, FZC_LIDAR_ZONE_BRAKING, cmd_fall, "fall");
+    assert_found(0u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_cycle, "alt cycle");
+    assert_found(0u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_cycle_w, "alt cycle wide");
+    assert_found(0u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_100ms, "alt 100 ms");
+    assert_found(0u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_100ms_w, "alt 100 ms wide");
+    assert_found(0u, FZC_LIDAR_ZONE_EMERGENCY, cmd_alt_100ms, "emergency");
+}
+
+/** @verifies SWR-FZC-009 — servo stuck at 50 */
+void test_Lidar_stuck_at_50_moving_command(void)
+{
+    assert_found(50u, FZC_LIDAR_ZONE_BRAKING, cmd_rise, "rise");
+    assert_found(50u, FZC_LIDAR_ZONE_BRAKING, cmd_fall, "fall");
+    assert_found(50u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_cycle, "alt cycle");
+    assert_found(50u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_cycle_w, "alt cycle wide");
+    assert_found(50u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_100ms, "alt 100 ms");
+    assert_found(50u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_100ms_w, "alt 100 ms wide");
+    assert_found(50u, FZC_LIDAR_ZONE_EMERGENCY, cmd_alt_100ms, "emergency");
+}
+
+/** @verifies SWR-FZC-009 — servo stuck at 100 while less is commanded */
+void test_Lidar_stuck_at_100_moving_command(void)
+{
+    assert_found(100u, FZC_LIDAR_ZONE_BRAKING, cmd_rise, "rise");
+    assert_found(100u, FZC_LIDAR_ZONE_BRAKING, cmd_fall, "fall");
+    assert_found(100u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_cycle, "alt cycle");
+    assert_found(100u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_cycle_w, "alt cycle wide");
+    assert_found(100u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_100ms, "alt 100 ms");
+    assert_found(100u, FZC_LIDAR_ZONE_BRAKING, cmd_alt_100ms_l, "alt 100 ms wide");
+}
+
+/** @verifies SWR-FZC-009 — a servo that sticks in mid travel is found within 200 ms */
+void test_Lidar_servo_sticks_in_mid_travel(void)
+{
+    uint16 stop;
+    for (stop = 8u; stop <= 40u; stop += 8u) {
+        setUp();
+        servo_at_rest();
+        run_servo(0u, 5u);
+        ZONE = FZC_LIDAR_ZONE_EMERGENCY;
+        run_servo(0u, stop);
+        run_cycles(0u, 20u);
+        TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_PWM_DEVIATION, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    }
+}
+
+/** @verifies SWR-FZC-009 — no false fault: healthy servo, moving commands, both zones and release */
+void test_Lidar_healthy_servo_moving_command_is_no_fault(void)
+{
+    static const cmd_pattern_t patterns[] = {
+        cmd_rise, cmd_fall, cmd_alt_cycle, cmd_alt_cycle_w, cmd_alt_100ms, cmd_alt_100ms_w, cmd_alt_100ms_l
+    };
+    uint8  p;
+    uint16 i;
+
+    for (p = 0u; p < 7u; p++) {
+        setUp();
+        servo_at_rest();
+        run_servo(0u, 5u);
+        ZONE = FZC_LIDAR_ZONE_BRAKING;
+        for (i = 0u; i < 300u; i++) {
+            run_servo(patterns[p](i), 1u);
+        }
+        ZONE = FZC_LIDAR_ZONE_EMERGENCY;
+        for (i = 0u; i < 100u; i++) {
+            run_servo(patterns[p](i), 1u);
+        }
+        ZONE = FZC_LIDAR_ZONE_BRAKING;
+        for (i = 0u; i < 100u; i++) {
+            run_servo(patterns[p](i), 1u);
+        }
+        ZONE = FZC_LIDAR_ZONE_CLEAR;
+        run_servo(0u, 150u);
+        TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    }
+}
+
+/** @verifies SWR-FZC-009 — the obstacle is gone: the episode ends although the command still moves */
+void test_Lidar_episode_ends_under_moving_command(void)
+{
+    uint16 i;
+    servo_at_rest();
+    run_servo(0u, 5u);
+    ZONE = FZC_LIDAR_ZONE_BRAKING;
+    run_servo(60u, 60u);
+    ZONE = FZC_LIDAR_ZONE_CLEAR;
+    for (i = 0u; i < 150u; i++) {
+        run_servo(cmd_alt_cycle(i), 1u);
+    }
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    mock_brake_pos_fixed = 0u;
+    run_cycles(60u, FZC_BRAKE_FAULT_DEBOUNCE);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_PWM_DEVIATION, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+}
+
 /* ==================================================================
  * Test runner
  * ================================================================== */
@@ -1472,6 +1607,12 @@ int main(void)
     RUN_TEST(test_Lidar_stuck_servo_is_a_fault);
     RUN_TEST(test_Lidar_then_cvc_brake_release_is_no_fault);
     RUN_TEST(test_Lidar_episode_ends);
+    RUN_TEST(test_Lidar_stuck_at_0_moving_command);
+    RUN_TEST(test_Lidar_stuck_at_50_moving_command);
+    RUN_TEST(test_Lidar_stuck_at_100_moving_command);
+    RUN_TEST(test_Lidar_servo_sticks_in_mid_travel);
+    RUN_TEST(test_Lidar_healthy_servo_moving_command_is_no_fault);
+    RUN_TEST(test_Lidar_episode_ends_under_moving_command);
 
     /* SWR-FZC-009: Init & Normal Operation */
     RUN_TEST(test_Init_valid);

@@ -234,6 +234,9 @@ static uint8 current_state;
 /** @brief  Initialization flag — TRUE after Swc_VehicleState_Init() */
 static uint8 initialized;
 
+/** @brief  Derating of the last valid Motor_Temperature; 100 (nothing to judge) before the first */
+static uint32 last_derating;
+
 /** @brief  Pending self-test pass flag — held until heartbeats validated */
 static uint8 self_test_pass_pending;
 
@@ -320,6 +323,7 @@ void Swc_VehicleState_Init(void)
     current_state          = CVC_STATE_INIT;
     initialized            = TRUE;
     self_test_pass_pending = FALSE;
+    last_derating          = 100u;
     init_hold_counter      = 0u;
     safe_stop_clear_count  = 0u;
 #ifdef SIL_DIAG
@@ -568,9 +572,11 @@ void Swc_VehicleState_MainFunction(void)
         lidar_lost = TRUE;
     }
 
-    /* Before the first frame and after a timeout Com holds 0, which is no derating report */
-    if (Com_GetRxPduQuality(CVC_COM_RX_MOTOR_TEMPERATURE) == COM_SIGNAL_QUALITY_TIMED_OUT) {
-        derating = 100u;
+    /* Without a valid frame Com holds no report: keep the last one, a lost message must not improve the state */
+    if (Com_GetRxPduQuality(CVC_COM_RX_MOTOR_TEMPERATURE) == COM_SIGNAL_QUALITY_FRESH) {
+        last_derating = derating;
+    } else {
+        derating = last_derating;
     }
 
     /* If Motor_Status PDU timed out, Com zeroed motor_fault_rzc to 0.

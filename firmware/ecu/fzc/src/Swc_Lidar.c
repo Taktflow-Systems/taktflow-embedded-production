@@ -53,8 +53,9 @@ typedef char Lidar_AssertThresholdOrder[((FZC_LIDAR_EMERGENCY_CM < FZC_LIDAR_BRA
 /** Consecutive readings beyond the margin before the reaction is reduced (500 ms) */
 #define LIDAR_RELEASE_CYCLES       50u
 
-/** Consecutive faulty calls before the fault zone brakes (SG-005) */
-#define LIDAR_FAULT_CONFIRM         3u
+/** Leaky fault score, +2 faulty, -1 good: 3 faults in a row or over 1/3 bad confirm (SG-005, SSR-FZC-014) */
+#define LIDAR_FAULT_WEIGHT          2u
+#define LIDAR_FAULT_CONFIRM         6u
 
 /** Sensor status on 0x220: fault, and fault for degradeCycles (SSR-FZC-014 degradation request) */
 #define LIDAR_STATUS_FAULT          1u
@@ -80,8 +81,9 @@ static uint16  Lidar_TimeoutCounter;
 static uint16  Lidar_PrevDistance;
 static uint16  Lidar_StuckCounter;
 
-/* Persistent fault counter for degradation request */
+/* Persistent fault: calls with a faulty or distrusted sensor, drained by good ones */
 static uint16  Lidar_PersistentFaultCounter;
+static uint8   Lidar_Degraded;
 
 /* Checksum error flag — set by ParseFrame, consumed by MainFunction */
 static uint8   Lidar_ChecksumError;
@@ -92,7 +94,8 @@ static uint8   Lidar_HistoryNext;
 static uint8   Lidar_HaveZone;
 static uint8   Lidar_ReleaseCount;
 static uint8   Lidar_ReleaseZone;
-static uint8   Lidar_FaultCount;
+static uint8   Lidar_FaultScore;
+static uint8   Lidar_Distrusted;
 
 /* Frame buffer */
 static uint8   Lidar_FrameBuf[FZC_LIDAR_FRAME_SIZE];
@@ -305,7 +308,9 @@ void Swc_Lidar_Init(const Swc_Lidar_ConfigType* ConfigPtr)
     Lidar_HaveZone               = FALSE;
     Lidar_ReleaseCount           = 0u;
     Lidar_ReleaseZone            = FZC_LIDAR_ZONE_CLEAR;
-    Lidar_FaultCount             = 0u;
+    Lidar_FaultScore             = 0u;
+    Lidar_Distrusted             = FALSE;
+    Lidar_Degraded               = FALSE;
     Lidar_FillHistory(0u);
 
     Lidar_Initialized          = TRUE;
@@ -407,30 +412,28 @@ void Swc_Lidar_MainFunction(void)
         Lidar_Distance = 0u;
         Lidar_Signal   = 0u;
 
-        if (Lidar_FaultCount < LIDAR_FAULT_CONFIRM) {
-            Lidar_FaultCount++;
+        Lidar_FaultScore = (Lidar_FaultScore < (LIDAR_FAULT_CONFIRM - LIDAR_FAULT_WEIGHT))
+                               ? (uint8)(Lidar_FaultScore + LIDAR_FAULT_WEIGHT) : LIDAR_FAULT_CONFIRM;
+        if (Lidar_FaultScore >= LIDAR_FAULT_CONFIRM) {
+            Lidar_Distrusted = TRUE;
         }
-        if (Lidar_FaultCount >= LIDAR_FAULT_CONFIRM) {
+        /* Distrusted until the score has drained: every further fault brakes and restarts the release */
+        if (Lidar_Distrusted == TRUE) {
             Lidar_Zone         = FZC_LIDAR_ZONE_FAULT;
             Lidar_HaveZone     = TRUE;
             Lidar_ReleaseCount = 0u;
         }
-
-        /* Track persistent faults for degradation */
-        if (Lidar_PersistentFaultCounter < Lidar_CfgPtr->degradeCycles) {
-            Lidar_PersistentFaultCounter++;
-        }
-        Lidar_Fault = (Lidar_PersistentFaultCounter >= Lidar_CfgPtr->degradeCycles)
-                          ? LIDAR_STATUS_DEGRADE : LIDAR_STATUS_FAULT;
     } else if (frame_received == TRUE) {
         /* Valid frame, no fault */
         Lidar_Distance = raw_dist;
         Lidar_Signal   = raw_signal;
-        Lidar_FaultCount = 0u;
+        if (Lidar_FaultScore > 0u) {
+            Lidar_FaultScore--;
+        }
+        if (Lidar_FaultScore == 0u) {
+            Lidar_Distrusted = FALSE;
+        }
         Lidar_UpdateZone(raw_dist);
-
-        /* Reset persistent fault counter on good data */
-        Lidar_PersistentFaultCounter = 0u;
 
         /* Clear DTCs */
         Dem_ReportErrorStatus(FZC_DTC_LIDAR_TIMEOUT, DEM_EVENT_STATUS_PASSED);
@@ -439,6 +442,32 @@ void Swc_Lidar_MainFunction(void)
         Dem_ReportErrorStatus(FZC_DTC_LIDAR_SIGNAL_LOW, DEM_EVENT_STATUS_PASSED);
     } else {
         /* No frame, no fault (yet) — keep previous values */
+    }
+
+    /* Track persistent faults for degradation; a call without a frame or fault is no evidence */
+    if ((new_fault != 0u) || ((frame_received == TRUE) && (Lidar_Distrusted == TRUE))) {
+        if (Lidar_PersistentFaultCounter < Lidar_CfgPtr->degradeCycles) {
+            Lidar_PersistentFaultCounter++;
+        }
+        if (Lidar_PersistentFaultCounter >= Lidar_CfgPtr->degradeCycles) {
+            Lidar_Degraded = TRUE;
+        }
+    } else if (frame_received == TRUE) {
+        if (Lidar_PersistentFaultCounter > 0u) {
+            Lidar_PersistentFaultCounter--;
+        }
+        if (Lidar_PersistentFaultCounter == 0u) {
+            Lidar_Degraded = FALSE;
+        }
+    } else {
+        /* No evidence */
+    }
+
+    /* The degradation request holds until the counter has drained (2 s of good frames) */
+    if (Lidar_Degraded == TRUE) {
+        Lidar_Fault = LIDAR_STATUS_DEGRADE;
+    } else {
+        Lidar_Fault = (new_fault != 0u) ? LIDAR_STATUS_FAULT : 0u;
     }
 
     /* ----------------------------------------------------------

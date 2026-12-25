@@ -875,6 +875,164 @@ void test_Obst_persistent_fault_degradation(void)
     TEST_ASSERT_EQUAL_UINT32(2u, mock_rte_signals[FZC_SIG_LIDAR_FAULT]);
 }
 
+/* ---- T4: a sensor that is bad most of the time is faulty (SSR-FZC-014) ---- */
+
+/** bad weak frames then good far frames, repeated; returns the lowest zone after the first 30 calls */
+static uint32 run_mix(uint8 bad, uint8 good, uint16 calls)
+{
+    uint16 i;
+    uint32 lowest = FZC_LIDAR_ZONE_FAULT;
+    for (i = 0u; i < calls; i++) {
+        if ((i % (bad + good)) < bad) {
+            run_lidar_cycles(200u, 10u, 1u);
+        } else {
+            run_lidar_cycles((uint16)(300u + (i & 1u)), 500u, 1u);
+        }
+        if ((i >= 30u) && (ZONE < lowest)) {
+            lowest = ZONE;
+        }
+    }
+    return lowest;
+}
+
+/** @verifies SSR-FZC-014, TSR-021 — two bad frames of three: emergency reaction and degradation request */
+void test_Fault_mostly_bad_sensor_brakes_and_degrades(void)
+{
+    run_lidar_cycles(200u, 500u, 5u);
+    TEST_ASSERT_TRUE(run_mix(2u, 1u, 220u) >= FZC_LIDAR_ZONE_EMERGENCY);
+    run_lidar_cycles(300u, 500u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(2u, mock_rte_signals[FZC_SIG_LIDAR_FAULT]);
+}
+
+/** @verifies SSR-FZC-014 — every second frame bad is faulty too */
+void test_Fault_half_bad_sensor_brakes(void)
+{
+    run_lidar_cycles(200u, 500u, 5u);
+    TEST_ASSERT_TRUE(run_mix(1u, 1u, 260u) >= FZC_LIDAR_ZONE_EMERGENCY);
+    run_lidar_cycles(300u, 500u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(2u, mock_rte_signals[FZC_SIG_LIDAR_FAULT]);
+}
+
+/** @verifies SSR-FZC-012 — SG-005: one bad frame in four never brakes and never degrades */
+void test_Fault_rare_bad_frames_never_brake(void)
+{
+    uint16 i;
+    run_lidar_cycles(200u, 500u, 5u);
+    for (i = 0u; i < 1000u; i++) {
+        run_lidar_cycles(((i % 4u) == 0u) ? 200u : (uint16)(300u + (i & 1u)), ((i % 4u) == 0u) ? 10u : 500u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, ZONE);
+        TEST_ASSERT_TRUE(mock_rte_signals[FZC_SIG_LIDAR_FAULT] != 2u);
+    }
+}
+
+/** @verifies SSR-FZC-014 — the request stays for 2 s of good frames and then ends */
+void test_Fault_degradation_ends_after_2s_good(void)
+{
+    uint16 i;
+    run_lidar_cycles(200u, 10u, 300u);
+    for (i = 0u; i < 199u; i++) {
+        run_lidar_cycles((uint16)(300u + (i & 1u)), 500u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(2u, mock_rte_signals[FZC_SIG_LIDAR_FAULT]);
+    }
+    for (i = 0u; i < 11u; i++) {
+        run_lidar_cycles((uint16)(300u + (i & 1u)), 500u, 1u);
+    }
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[FZC_SIG_LIDAR_FAULT]);
+}
+
+/* ---- T8: median, hysteresis and release counter ---- */
+
+/** @verifies SSR-FZC-012 — SG-005: one near reading, at each place of the filter */
+void test_Median_one_near_spike_any_position(void)
+{
+    uint8 phase;
+    uint8 i;
+    for (phase = 0u; phase < 3u; phase++) {
+        Swc_Lidar_Init(&test_config);
+        run_lidar_cycles(200u, 500u, (uint16)(4u + phase));
+        run_lidar_cycles(10u, 500u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, ZONE);
+        for (i = 0u; i < 3u; i++) {
+            run_lidar_cycles((uint16)(201u + i), 500u, 1u);
+            TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, ZONE);
+        }
+    }
+}
+
+/** @verifies SSR-FZC-012 — one far reading while near does not start or finish a release */
+void test_Median_one_far_spike_any_position(void)
+{
+    uint8 phase;
+    uint8 i;
+    for (phase = 0u; phase < 3u; phase++) {
+        Swc_Lidar_Init(&test_config);
+        run_lidar_cycles(40u, 500u, (uint16)(4u + phase));
+        for (i = 0u; i < 60u; i++) {
+            run_lidar_cycles(((i % 3u) == phase) ? (uint16)(300u + (i & 1u)) : (uint16)(40u + (i & 1u)), 500u, 1u);
+            TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_BRAKING, ZONE);
+        }
+    }
+}
+
+/** @verifies SSR-FZC-012 — just beyond the threshold, inside the margin, the zone stays */
+void test_Release_needs_margin(void)
+{
+    uint8 i;
+    run_lidar_cycles(48u, 500u, 3u);
+    for (i = 0u; i < 100u; i++) {
+        run_lidar_cycles((uint16)(55u + (i & 1u)), 500u, 1u);
+    }
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_BRAKING, ZONE);
+}
+
+/** @verifies SSR-FZC-012 — a near reading restarts the release window */
+void test_Release_restarts_on_near_reading(void)
+{
+    uint8 i;
+    run_lidar_cycles(40u, 500u, 3u);
+    for (i = 0u; i < 40u; i++) {
+        run_lidar_cycles((uint16)(300u + (i & 1u)), 500u, 1u);
+    }
+    run_lidar_cycles(40u, 500u, 1u);
+    run_lidar_cycles(41u, 500u, 1u);
+    for (i = 0u; i < 45u; i++) {
+        run_lidar_cycles((uint16)(300u + (i & 1u)), 500u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_BRAKING, ZONE);
+    }
+}
+
+/** @verifies SSR-FZC-014 — a confirmed fault during a release restarts the window */
+void test_Release_restarts_on_new_fault(void)
+{
+    uint8 i;
+    run_lidar_cycles(200u, 10u, 3u);
+    for (i = 0u; i < 40u; i++) {
+        run_lidar_cycles((uint16)(300u + (i & 1u)), 500u, 1u);
+    }
+    run_lidar_cycles(200u, 10u, 3u);
+    for (i = 0u; i < 45u; i++) {
+        run_lidar_cycles((uint16)(300u + (i & 1u)), 500u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_EMERGENCY, ZONE);
+    }
+}
+
+/** @verifies SSR-FZC-012 — a noisy release ends in the most severe zone seen during the window */
+void test_Release_goes_to_most_severe_zone_seen(void)
+{
+    uint8 i;
+    run_lidar_cycles(15u, 500u, 3u);
+    for (i = 0u; i < 10u; i++) {
+        run_lidar_cycles((uint16)(300u + (i & 1u)), 500u, 1u);
+    }
+    for (i = 0u; i < 20u; i++) {
+        run_lidar_cycles((uint16)(80u + (i & 1u)), 500u, 1u);
+    }
+    for (i = 0u; i < 30u; i++) {
+        run_lidar_cycles((uint16)(300u + (i & 1u)), 500u, 1u);
+    }
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_WARNING, ZONE);
+}
+
 /* ==================================================================
  * Test runner
  * ================================================================== */
@@ -893,6 +1051,16 @@ int main(void)
     RUN_TEST(test_Obst_confirmed_fault_zone);
     RUN_TEST(test_Obst_fault_recovery_is_held);
     RUN_TEST(test_Obst_persistent_fault_degradation);
+    RUN_TEST(test_Fault_mostly_bad_sensor_brakes_and_degrades);
+    RUN_TEST(test_Fault_half_bad_sensor_brakes);
+    RUN_TEST(test_Fault_rare_bad_frames_never_brake);
+    RUN_TEST(test_Fault_degradation_ends_after_2s_good);
+    RUN_TEST(test_Median_one_near_spike_any_position);
+    RUN_TEST(test_Median_one_far_spike_any_position);
+    RUN_TEST(test_Release_needs_margin);
+    RUN_TEST(test_Release_restarts_on_near_reading);
+    RUN_TEST(test_Release_restarts_on_new_fault);
+    RUN_TEST(test_Release_goes_to_most_severe_zone_seen);
     RUN_TEST(test_Init_valid_config);
     RUN_TEST(test_Init_null_config);
     RUN_TEST(test_GetDistance_null);
