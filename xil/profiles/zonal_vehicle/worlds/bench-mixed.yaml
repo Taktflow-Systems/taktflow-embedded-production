@@ -1,0 +1,52 @@
+# CVC, FZC and RZC are boards, the rest are programs on the same adapter.
+# Boards are flashed before the run, never by it. Serials and ports: xil/targets/boards.local.yaml.
+# Build with HIL=1 (PLATFORM_HIL) so the boards take the virtual sensors 0x600 and 0x601 from CAN.
+# That build switches these reactions off, so verdicts on them do not apply to this world:
+# Swc_VehicleState.c: no transition on SC relay open; on FZC or RZC CAN timeout or its return; on a pedal
+#   fault; on battery warning or critical; no creep guard; no confirmed motor, brake or steering fault;
+#   INIT to RUN no longer waits for the FZC and RZC heartbeats. main.c: CVC self test forced to pass.
+# E2E.c: the alive counter may jump by up to 8 instead of the configured maximum.
+schema: xil.world/1
+name: bench-mixed
+profile: zonal_vehicle
+engine:
+  kind: realtime
+  options:
+    interface: socketcan
+    buses:
+      can0: {channel: can0}
+    senders: ../../../../gateway/taktflow_vehicle.dbc
+plant: {kind: vehicle}
+nodes:
+  cvc:
+    binding: real
+    buses: {vcan0: can0}
+    options: {board: cvc-g474}
+  fzc:
+    binding: real
+    buses: {vcan0: can0}
+    options: {board: fzc-g474}
+  rzc:
+    binding: real
+    buses: {vcan0: can0}
+    options: {board: rzc-g474}
+  sc:
+    binding: software
+    buses: {vcan0: can0}
+    options:
+      program: "{ecus}/sc"
+  bcm:
+    binding: software
+    buses: {vcan0: can0}
+    options:
+      program: "{ecus}/bcm"
+  icu:
+    binding: software
+    buses: {vcan0: can0}
+    options:
+      program: "{ecus}/icu"
+  tcu:
+    binding: software
+    buses: {vcan0: can0}
+    options:
+      program: "{ecus}/tcu"
