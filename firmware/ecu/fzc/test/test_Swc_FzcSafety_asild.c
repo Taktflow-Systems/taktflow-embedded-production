@@ -224,6 +224,17 @@ Com_SignalQualityType Com_GetRxPduQuality(PduIdType RxPduId)
     return COM_SIGNAL_QUALITY_FRESH;
 }
 
+/* Mock: CAN controller state, the FZC sees bus-off as a stopped controller */
+#define CAN_CS_STOPPED  1u
+#define CAN_CS_STARTED  2u
+static uint8 mock_can_mode;
+
+uint8 Can_GetControllerMode(uint8 Controller)
+{
+    (void)Controller;
+    return mock_can_mode;
+}
+
 /* ==================================================================
  * Test Configuration
  * ================================================================== */
@@ -231,6 +242,8 @@ Com_SignalQualityType Com_GetRxPduQuality(PduIdType RxPduId)
 void setUp(void)
 {
     uint16 i;
+
+    mock_can_mode = CAN_CS_STARTED;
 
     /* Reset RTE mock */
     mock_rte_write_count = 0u;
@@ -366,8 +379,8 @@ void test_No_faults_clean_mask(void)
 /** @verifies SWR-FZC-025 — DTC reported if watchdog feed conditions fail */
 void test_DTC_on_watchdog_fail(void)
 {
-    /* SHUTDOWN suppresses the watchdog feed */
-    mock_rte_signals[FZC_SIG_VEHICLE_STATE] = FZC_STATE_SHUTDOWN;
+    /* Design 3.6, SWR-FZC-023: bus-off suppresses the watchdog feed, SHUTDOWN no longer does */
+    mock_can_mode = CAN_CS_STOPPED;
 
     run_cycles(5u);
 
@@ -577,11 +590,11 @@ void test_Watchdog_dio_alternates(void)
 
 /** @verifies SWR-FZC-025
  *  Fault injection: DTC reported when watchdog feed suppressed */
-void test_FaultInj_DTC_when_the_feed_stops_in_shutdown(void)
+void test_FaultInj_DTC_when_the_feed_stops_at_bus_off(void)
 {
     mock_steer_fault = 1u;
     mock_brake_fault = 1u;
-    mock_rte_signals[FZC_SIG_VEHICLE_STATE] = FZC_STATE_SHUTDOWN;
+    mock_can_mode = CAN_CS_STOPPED; /* design 3.6: bus-off, not SHUTDOWN */
 
     run_cycles(3u);
 
@@ -704,6 +717,28 @@ void test_Lidar_emergency_keeps_watchdog(void)
     TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[FZC_DTC_WATCHDOG_FAIL]);
 }
 
+/** @verifies SWR-FZC-023 -- design 3.6: SHUTDOWN keeps the watchdog fed */
+void test_Watchdog_fed_in_shutdown(void)
+{
+    mock_rte_signals[FZC_SIG_VEHICLE_STATE] = FZC_STATE_SHUTDOWN;
+    mock_dio_toggle_count = 0u;
+    run_cycles(10u);
+    TEST_ASSERT_TRUE(mock_dio_toggle_count >= 9u);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[FZC_DTC_WATCHDOG_FAIL]);
+}
+
+/** @verifies SWR-FZC-023 -- no feed at bus-off, fed again when the controller is back */
+void test_Watchdog_not_fed_at_bus_off(void)
+{
+    mock_can_mode = CAN_CS_STOPPED;
+    mock_dio_toggle_count = 0u;
+    run_cycles(10u);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_toggle_count);
+    mock_can_mode = CAN_CS_STARTED;
+    run_cycles(10u);
+    TEST_ASSERT_EQUAL_UINT8(10u, mock_dio_toggle_count);
+}
+
 /* ==================================================================
  * Test runner
  * ================================================================== */
@@ -742,13 +777,15 @@ int main(void)
     RUN_TEST(test_Safety_status_fault_on_steer);
     RUN_TEST(test_Safety_status_recovers_to_ok);
     RUN_TEST(test_Watchdog_dio_alternates);
-    RUN_TEST(test_FaultInj_DTC_when_the_feed_stops_in_shutdown);
+    RUN_TEST(test_FaultInj_DTC_when_the_feed_stops_at_bus_off);
     RUN_TEST(test_FaultInj_double_init_resets_status);
 
     /* SWR-FZC-023: RX-quality-based bus-off detection */
     RUN_TEST(test_RxQuality_not_polled_during_boot_grace);
     RUN_TEST(test_RxQuality_timed_out_after_grace_raises_bus_off);
 
+    RUN_TEST(test_Watchdog_fed_in_shutdown);
+    RUN_TEST(test_Watchdog_not_fed_at_bus_off);
     return UNITY_END();
 }
 
@@ -766,6 +803,7 @@ int main(void)
 #define COM_H
 #define DEM_H
 #define WDGM_H
+#define CAN_H
 
 /* WdgM gate: a permitted cycle is recorded like the WDI toggle WdgM makes for it */
 void WdgM_SetTriggerCondition(boolean allowed)

@@ -287,6 +287,8 @@ Std_ReturnType IoHwAb_ReadBrakePosition(uint16* pos)
  * Test Configuration
  * ================================================================== */
 
+static uint16 servo_step;
+static uint16 servo_noise;
 static Swc_Brake_ConfigType test_config;
 
 void setUp(void)
@@ -302,6 +304,8 @@ void setUp(void)
     mock_iohwab_brake_fail  = 0u;
     mock_brake_pos_override = 0u;
     mock_brake_pos_fixed    = 0u;
+    servo_step = 20u;
+    servo_noise = 0u;
 
     /* Reset RTE mock */
     mock_rte_read_count        = 0u;
@@ -1336,6 +1340,9 @@ void test_Oscillation_DTC_reported(void)
 
 /** Servo of 2 % per cycle behind 4 cycles of feedback delay */
 static uint16 servo_pos[5];
+/** Counts per cycle and sensor noise in counts (1 count = 0.1 %) */
+
+static uint16 servo_noise;
 
 static void run_servo(uint32 cvcCmd, uint16 count)
 {
@@ -1346,15 +1353,16 @@ static void run_servo(uint32 cvcCmd, uint16 count)
         uint16 target = (uint16)(mock_pwm_last_duty * 10u);
         uint16 now = servo_pos[0];
         if (now < target) {
-            now = (((uint16)(target - now) > 20u) ? (uint16)(now + 20u) : target);
+            now = (((uint16)(target - now) > servo_step) ? (uint16)(now + servo_step) : target);
         } else {
-            now = (((uint16)(now - target) > 20u) ? (uint16)(now - 20u) : target);
+            now = (((uint16)(now - target) > servo_step) ? (uint16)(now - servo_step) : target);
         }
         for (k = 4u; k > 0u; k--) {
             servo_pos[k] = servo_pos[k - 1u];
         }
         servo_pos[0] = now;
-        mock_brake_pos_fixed = servo_pos[4];
+        mock_brake_pos_fixed = ((i & 1u) != 0u) ? (uint16)(servo_pos[4] + servo_noise)
+                               : ((servo_pos[4] >= servo_noise) ? (uint16)(servo_pos[4] - servo_noise) : 0u);
         run_cycles(cvcCmd, 1u);
     }
 }
@@ -1447,7 +1455,8 @@ void test_Lidar_episode_ends(void)
     ZONE = FZC_LIDAR_ZONE_CLEAR;
     run_servo(0u, 80u);
     mock_brake_pos_fixed = 0u;
-    run_cycles(20u, FZC_BRAKE_FAULT_DEBOUNCE);
+    /* SD-21: a step of the command has the travel model too: found within 200 ms */
+    run_cycles(20u, 20u);
     TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_PWM_DEVIATION, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
 }
 
@@ -1586,6 +1595,113 @@ void test_Lidar_episode_ends_under_moving_command(void)
     TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_PWM_DEVIATION, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
 }
 
+/* ---- SD-21: the travel model for every command ---- */
+
+/** @verifies SWR-FZC-010 -- SD-21: full steps of the CVC command with a slow noisy servo are no fault */
+void test_SD21_full_step_slow_servo_is_no_fault(void)
+{
+    servo_at_rest();
+    servo_step  = 10u;
+    servo_noise = 2u;
+    run_servo(0u, 10u);
+    run_servo(100u, 200u);
+    run_servo(0u, 200u);
+    run_servo(30u, 100u);
+    run_servo(70u, 100u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_rte_cutoff_set_count);
+}
+
+/** Servo settled at from, then frozen while to is commanded: cycles until a fault, 0 = never */
+static uint16 step_to_fault(uint8 from, uint8 to)
+{
+    uint16 i;
+    setUp();
+    mock_brake_pos_override = 1u;
+    mock_brake_pos_fixed    = (uint16)(from * 10u);
+    run_cycles(from, 30u);
+    for (i = 0u; i < 100u; i++) {
+        run_cycles(to, 1u);
+        if (mock_rte_signals[FZC_SIG_BRAKE_FAULT] != FZC_BRAKE_NO_FAULT) {
+            return (uint16)(i + 1u);
+        }
+    }
+    return 0u;
+}
+
+/** @verifies SWR-FZC-010 -- SD-21: a stuck servo is found within 200 ms for a step of 20 % or more */
+void test_SD21_stuck_on_step_of_20(void)
+{
+    static const uint8 steps[][2] = { {0u, 20u}, {20u, 0u}, {40u, 60u}, {100u, 80u}, {0u, 100u}, {100u, 0u} };
+    uint8 k;
+    for (k = 0u; k < 6u; k++) {
+        uint16 cycles = step_to_fault(steps[k][0], steps[k][1]);
+        TEST_ASSERT_TRUE((cycles > 0u) && (cycles <= 20u));
+    }
+}
+
+/** @verifies SWR-FZC-010 -- SD-21: a position that moves away from a steady command is found within 30 ms */
+void test_SD21_position_moves_away(void)
+{
+    static const uint16 away[] = { 300u, 500u };
+    uint8 k;
+    for (k = 0u; k < 2u; k++) {
+        setUp();
+        run_cycles(40u, 30u);
+        mock_brake_pos_override = 1u;
+        mock_brake_pos_fixed    = away[k];
+        run_cycles(40u, FZC_BRAKE_FAULT_DEBOUNCE);
+        TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_PWM_DEVIATION, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    }
+}
+
+/** @verifies SWR-FZC-010 -- SD-21: E-stop and CAN loss brake fully without a false fault */
+void test_SD21_forced_full_brake_is_no_fault(void)
+{
+    static const uint16 signals[] = { FZC_SIG_ESTOP_ACTIVE, FZC_SIG_CAN_LOSS };
+    uint8 k;
+    for (k = 0u; k < 2u; k++) {
+        setUp();
+        servo_at_rest();
+        servo_step = 10u;
+        run_servo(10u, 100u);
+        mock_rte_signals[signals[k]] = 1u;
+        run_servo(10u, 200u);
+        TEST_ASSERT_TRUE(mock_dem_event_status[FZC_DTC_BRAKE_PWM_FAIL] != DEM_EVENT_STATUS_FAILED);
+        TEST_ASSERT_EQUAL_UINT32(100u, mock_rte_signals[FZC_SIG_BRAKE_POS]);
+    }
+}
+
+/** @verifies SWR-FZC-010 -- SD-21: after a fault the travel to 100 % and back is judged from the measured value */
+void test_SD21_latch_clears_with_a_slow_healthy_servo(void)
+{
+    uint16 i;
+    servo_at_rest();
+    servo_step = 10u;
+    run_servo(40u, 100u);
+    mock_brake_pos_fixed = 100u;
+    run_cycles(40u, FZC_BRAKE_FAULT_DEBOUNCE);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_PWM_DEVIATION, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+    for (i = 0u; i < 5u; i++) {
+        servo_pos[i] = 100u;
+    }
+    run_servo(40u, 400u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+}
+
+/** @verifies SWR-FZC-010 -- SD-21: a stuck servo under a moving CVC command, no obstacle */
+void test_SD21_stuck_under_moving_cvc_command(void)
+{
+    static const uint8 positions[] = { 0u, 100u };
+    uint8 k;
+    for (k = 0u; k < 2u; k++) {
+        assert_found(positions[k], FZC_LIDAR_ZONE_CLEAR, cmd_rise, "rise");
+        assert_found(positions[k], FZC_LIDAR_ZONE_CLEAR, cmd_fall, "fall");
+        assert_found(positions[k], FZC_LIDAR_ZONE_CLEAR, cmd_alt_cycle, "alt cycle");
+        assert_found(positions[k], FZC_LIDAR_ZONE_CLEAR, cmd_alt_100ms, "alt 100 ms");
+    }
+}
+
 /* ==================================================================
  * Test runner
  * ================================================================== */
@@ -1687,5 +1803,11 @@ int main(void)
     RUN_TEST(test_Oscillation_DTC_reported);
 
     RUN_TEST(test_Canloss_holds_full_brake_against_fresh_commands);
+    RUN_TEST(test_SD21_full_step_slow_servo_is_no_fault);
+    RUN_TEST(test_SD21_stuck_on_step_of_20);
+    RUN_TEST(test_SD21_position_moves_away);
+    RUN_TEST(test_SD21_forced_full_brake_is_no_fault);
+    RUN_TEST(test_SD21_latch_clears_with_a_slow_healthy_servo);
+    RUN_TEST(test_SD21_stuck_under_moving_cvc_command);
     return UNITY_END();
 }

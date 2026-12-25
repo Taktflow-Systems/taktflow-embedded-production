@@ -15,8 +15,7 @@
  *
  *           Watchdog feed conditions (all must be true):
  *           - Main loop is executing (this function called)
- *           - No critical fault latched (steering or brake)
- *           - Vehicle state is not SHUTDOWN
+ *           - CAN controller not at bus-off (stopped)
  *           - Self-test passed (if completed)
  *
  *           All variables are static file-scope. No dynamic memory.
@@ -37,6 +36,7 @@
 #include "Com.h"
 #include "Dem.h"
 #include "WdgM.h"
+#include "Can.h"
 
 /* SIL diagnostic logging — compile with -DSIL_DIAG to enable */
 #ifdef SIL_DIAG
@@ -99,7 +99,6 @@ void Swc_FzcSafety_MainFunction(void)
     uint32 brake_fault;
     uint32 lidar_fault;
     uint32 lidar_zone;
-    uint32 vehicle_state;
     uint32 self_test_result;
     uint8  lidar_stop;
     uint16 fault_mask;   /* must hold FZC_FAULT_CAN_BUS_OFF (bit 8, 0x0100) */
@@ -116,14 +115,12 @@ void Swc_FzcSafety_MainFunction(void)
     brake_fault = 0u;
     lidar_fault = 0u;
     lidar_zone  = FZC_LIDAR_ZONE_CLEAR;
-    vehicle_state = FZC_STATE_INIT;
     self_test_result = FZC_SELF_TEST_PASS;
 
     (void)Rte_Read(FZC_SIG_STEER_FAULT, &steer_fault);
     (void)Rte_Read(FZC_SIG_BRAKE_FAULT, &brake_fault);
     (void)Rte_Read(FZC_SIG_LIDAR_FAULT, &lidar_fault);
     (void)Rte_Read(FZC_SIG_LIDAR_ZONE, &lidar_zone);
-    (void)Rte_Read(FZC_SIG_VEHICLE_STATE, &vehicle_state);
     (void)Rte_Read(FZC_SIG_SELF_TEST_RESULT, &self_test_result);
 
     /* ----------------------------------------------------------
@@ -229,8 +226,8 @@ void Swc_FzcSafety_MainFunction(void)
      * ---------------------------------------------------------- */
     wdg_feed_ok = TRUE;
 
-    /* Condition 1: Vehicle not in SHUTDOWN */
-    if (vehicle_state == FZC_STATE_SHUTDOWN) {
+    /* Condition 1: CAN not at bus-off; SHUTDOWN keeps the feed (design 3.6) */
+    if (Can_GetControllerMode(0u) == CAN_CS_STOPPED) {
         wdg_feed_ok = FALSE;
     }
 

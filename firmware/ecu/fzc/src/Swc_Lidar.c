@@ -97,6 +97,12 @@ static uint8   Lidar_ReleaseZone;
 static uint8   Lidar_FaultScore;
 static uint8   Lidar_Distrusted;
 
+/* SD-18: motor speed, and the braking distance in force */
+static uint16  Lidar_SpeedRpm;
+static uint8   Lidar_SpeedKnown;
+static uint8   Lidar_SpeedFailCount;
+static uint16  Lidar_BrakeCm;
+
 /* Frame buffer */
 static uint8   Lidar_FrameBuf[FZC_LIDAR_FRAME_SIZE];
 
@@ -186,6 +192,69 @@ static Std_ReturnType Lidar_ParseFrame(uint16* dist_out, uint16* strength_out)
 }
 
 /* ==================================================================
+ * Private Helpers: speed dependent braking distance (SD-18)
+ * ================================================================== */
+
+/** d = max(50, 20 + v/4 + v*v/500) cm, at most 400, v in cm/s */
+static uint16 Lidar_BrakeDistance(uint16 rpm)
+{
+    uint32 v = ((uint32)rpm * FZC_VEHICLE_CM_S_PER_10000_RPM) / 10000u;
+    uint32 d = 20u + (((v * (v + 125u)) + 250u) / 500u);
+
+    if (d < Lidar_CfgPtr->brakeDistCm) {
+        d = Lidar_CfgPtr->brakeDistCm;
+    }
+    return (d > FZC_LIDAR_BRAKE_MAX_CM) ? (uint16)FZC_LIDAR_BRAKE_MAX_CM : (uint16)d;
+}
+
+static uint16 Lidar_WarnDistance(uint16 brakeCm)
+{
+    uint16 warn = (uint16)(brakeCm + FZC_LIDAR_WARN_LEAD_CM);
+
+    return (warn > Lidar_CfgPtr->warnDistCm) ? warn : Lidar_CfgPtr->warnDistCm;
+}
+
+/** Com reports a lost Motor_Status after 300 ms; frames failing E2E get the same time here */
+static void Lidar_UpdateSpeed(void)
+{
+    Com_SignalQualityType quality = Com_GetRxPduQuality(FZC_COM_RX_MOTOR_STATUS);
+
+    if (quality == COM_SIGNAL_QUALITY_FRESH) {
+        uint32 rpm = 0u;
+
+        (void)Rte_Read(FZC_SIG_MOTOR_STATUS_MOTOR_SPEED_RPM, &rpm);
+        Lidar_SpeedRpm       = (uint16)rpm;
+        Lidar_SpeedKnown     = TRUE;
+        Lidar_SpeedFailCount = 0u;
+    } else if (quality == COM_SIGNAL_QUALITY_TIMED_OUT) {
+        Lidar_SpeedKnown = FALSE;
+    } else if (Lidar_SpeedFailCount < FZC_LIDAR_SPEED_LOST_CYCLES) {
+        Lidar_SpeedFailCount++;
+    } else {
+        Lidar_SpeedKnown = FALSE;
+    }
+    if (Lidar_SpeedFailCount >= FZC_LIDAR_SPEED_LOST_CYCLES) {
+        Lidar_SpeedKnown = FALSE;
+    }
+}
+
+/** A stop that has begun keeps its distance until the vehicle stands: a shrinking one would release the brake */
+static void Lidar_UpdateThreshold(void)
+{
+    uint16 distance = (uint16)FZC_LIDAR_BRAKE_MAX_CM;
+    uint8  standing = FALSE;
+
+    if (Lidar_SpeedKnown == TRUE) {
+        distance = Lidar_BrakeDistance(Lidar_SpeedRpm);
+        standing = (Lidar_SpeedRpm < FZC_VEHICLE_STANDSTILL_RPM) ? TRUE : FALSE;
+    }
+    if ((Lidar_Zone >= FZC_LIDAR_ZONE_BRAKING) && (standing == FALSE) && (Lidar_BrakeCm > distance)) {
+        distance = Lidar_BrakeCm;
+    }
+    Lidar_BrakeCm = distance;
+}
+
+/* ==================================================================
  * Private Helper: Classify Distance into Zone
  * ================================================================== */
 
@@ -199,11 +268,11 @@ static uint8 Lidar_ClassifyZone(uint16 distance)
         return FZC_LIDAR_ZONE_EMERGENCY;
     }
 
-    if (distance <= Lidar_CfgPtr->brakeDistCm) {
+    if (distance <= Lidar_BrakeCm) {
         return FZC_LIDAR_ZONE_BRAKING;
     }
 
-    if (distance <= Lidar_CfgPtr->warnDistCm) {
+    if (distance <= Lidar_WarnDistance(Lidar_BrakeCm)) {
         return FZC_LIDAR_ZONE_WARNING;
     }
 
@@ -244,6 +313,8 @@ static void Lidar_UpdateZone(uint16 distance)
     uint16 median;
     uint8  seen;
     uint8  held;
+
+    Lidar_UpdateThreshold();
 
     if (Lidar_HaveZone == FALSE) {
         /* First reading after start: the vehicle stands, take it as it is */
@@ -311,6 +382,10 @@ void Swc_Lidar_Init(const Swc_Lidar_ConfigType* ConfigPtr)
     Lidar_FaultScore             = 0u;
     Lidar_Distrusted             = FALSE;
     Lidar_Degraded               = FALSE;
+    Lidar_SpeedRpm               = 0u;
+    Lidar_SpeedKnown             = FALSE;
+    Lidar_SpeedFailCount         = 0u;
+    Lidar_BrakeCm                = ConfigPtr->brakeDistCm;
     Lidar_FillHistory(0u);
 
     Lidar_Initialized          = TRUE;
@@ -339,6 +414,7 @@ void Swc_Lidar_MainFunction(void)
     new_fault      = 0u;
     frame_received = FALSE;
     Lidar_ChecksumError = FALSE;
+    Lidar_UpdateSpeed();
 
     /* ----------------------------------------------------------
      * Step 1: Attempt to parse a UART frame

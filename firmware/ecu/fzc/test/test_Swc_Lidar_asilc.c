@@ -42,6 +42,19 @@ typedef uint8           Std_ReturnType;
 #define FZC_LIDAR_HEADER_BYTE      0x59u
 #define FZC_LIDAR_DEGRADE_CYCLES    200u
 
+/* Speed dependent braking distance (Fzc_App.h) */
+#define FZC_LIDAR_BRAKE_MAX_CM      400u
+#define FZC_LIDAR_WARN_LEAD_CM       50u
+#define FZC_VEHICLE_CM_S_PER_10000_RPM 838u
+#define FZC_VEHICLE_STANDSTILL_RPM   30u
+#define FZC_LIDAR_SPEED_LOST_CYCLES  30u
+#define FZC_SIG_MOTOR_STATUS_MOTOR_SPEED_RPM 123u
+#define FZC_COM_RX_MOTOR_STATUS      11u
+typedef unsigned char Com_SignalQualityType;
+#define COM_SIGNAL_QUALITY_FRESH      0u
+#define COM_SIGNAL_QUALITY_E2E_FAIL   1u
+#define COM_SIGNAL_QUALITY_TIMED_OUT  2u
+
 /* Lidar zones */
 #define FZC_LIDAR_ZONE_CLEAR         0u
 #define FZC_LIDAR_ZONE_WARNING       1u
@@ -154,6 +167,24 @@ Std_ReturnType Rte_Write(uint16 SignalId, uint32 Data)
 }
 
 /* ==================================================================
+ * Mock: motor speed reception
+ * ================================================================== */
+
+static uint32 mock_speed_rpm;
+static uint8  mock_speed_quality;
+
+Std_ReturnType Rte_Read(uint16 SignalId, uint32* DataPtr)
+{
+    *DataPtr = (SignalId == FZC_SIG_MOTOR_STATUS_MOTOR_SPEED_RPM) ? mock_speed_rpm : 0u;
+    return E_OK;
+}
+
+Com_SignalQualityType Com_GetRxPduQuality(uint8 RxPduId)
+{
+    return (RxPduId == FZC_COM_RX_MOTOR_STATUS) ? mock_speed_quality : COM_SIGNAL_QUALITY_TIMED_OUT;
+}
+
+/* ==================================================================
  * Mock: Com_SendSignal
  * ================================================================== */
 
@@ -233,6 +264,8 @@ static Swc_Lidar_ConfigType test_config;
 
 void setUp(void)
 {
+    mock_speed_rpm     = 0u;
+    mock_speed_quality = COM_SIGNAL_QUALITY_FRESH;
     uint8 i;
 
     /* Reset UART mock */
@@ -1037,6 +1070,135 @@ void test_Release_goes_to_most_severe_zone_seen(void)
  * Test runner
  * ================================================================== */
 
+/* ==================================================================
+ * SD-18: the braking distance follows the speed (design 3.6)
+ * ================================================================== */
+
+static uint16 Lidar_BrakeDistance(uint16 rpm);
+static uint16 Lidar_WarnDistance(uint16 brakeCm);
+
+/* Motor speeds that give 0, 72, 140, 177 and 335 cm/s, and the braking distance of the design */
+static const uint16 speed_rpm[] = { 0u, 860u, 1672u, 2113u, 3999u };
+static const uint16 speed_cm[]  = { 50u, 50u, 94u, 127u, 328u };
+
+/** Zone of a first reading at the given distance and speed */
+static uint32 first_zone(uint16 rpm, uint16 dist)
+{
+    Swc_Lidar_Init(&test_config);
+    mock_uart_pos  = 0u;
+    mock_speed_rpm = rpm;
+    build_tfmini_frame(dist, 500u);
+    Swc_Lidar_MainFunction();
+    return mock_rte_signals[FZC_SIG_LIDAR_ZONE];
+}
+
+/* Readings move by 1 cm, so that the sensor does not count as stuck */
+static void run_moving_frames(uint16 dist, uint16 count)
+{
+    uint16 i;
+    for (i = 0u; i < count; i++) {
+        run_lidar_cycles((uint16)(dist + (i & 1u)), 500u, 1u);
+    }
+}
+
+/** @verifies SSR-FZC-012 -- SD-18: d = max(50, 20 + v/4 + v*v/500), warning 50 cm before and 100 cm or more */
+void test_SD18_braking_zone_follows_speed(void)
+{
+    uint8 k;
+    for (k = 0u; k < 5u; k++) {
+        uint16 d    = speed_cm[k];
+        uint16 warn = (uint16)((d + 50u > 100u) ? (d + 50u) : 100u);
+        TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_BRAKING, first_zone(speed_rpm[k], d));
+        TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_WARNING, first_zone(speed_rpm[k], (uint16)(d + 1u)));
+        TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_WARNING, first_zone(speed_rpm[k], warn));
+        TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, first_zone(speed_rpm[k], (uint16)(warn + 1u)));
+        TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_EMERGENCY, first_zone(speed_rpm[k], 20u));
+    }
+}
+
+/** @verifies SSR-FZC-012 -- SD-18: emergency < braking < warning, capped at 400 cm, for every speed value */
+void test_SD18_threshold_order_over_all_speeds(void)
+{
+    uint32 rpm;
+    uint16 last = 0u;
+    for (rpm = 0u; rpm <= 65535u; rpm++) {
+        uint16 brake;
+        mock_speed_rpm = rpm;
+        brake = Lidar_BrakeDistance((uint16)rpm);
+        TEST_ASSERT_TRUE((brake >= 50u) && (brake <= 400u) && (brake >= last));
+        TEST_ASSERT_TRUE((FZC_LIDAR_EMERGENCY_CM < brake) && (brake < Lidar_WarnDistance(brake)));
+        last = brake;
+    }
+    TEST_ASSERT_EQUAL_UINT16(400u, last);
+}
+
+/** @verifies SSR-FZC-012 -- SD-18: a speed never received or lost counts as 400 cm */
+void test_SD18_speed_never_received_or_lost(void)
+{
+    mock_speed_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_BRAKING, first_zone(0u, 400u));
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_WARNING, first_zone(0u, 450u));
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, first_zone(0u, 451u));
+}
+
+/** @verifies SSR-FZC-012 -- SD-18: frames that fail E2E keep the last speed for 300 ms only */
+void test_SD18_speed_fails_E2E(void)
+{
+    mock_speed_rpm = 860u;
+    run_moving_frames(200u, 5u);
+    mock_speed_quality = COM_SIGNAL_QUALITY_E2E_FAIL;
+    run_moving_frames(200u, 29u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, mock_rte_signals[FZC_SIG_LIDAR_ZONE]);
+    run_moving_frames(200u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_BRAKING, mock_rte_signals[FZC_SIG_LIDAR_ZONE]);
+}
+
+/** @verifies SSR-FZC-012 -- SD-18: a wall at 3 m brakes until the standing speed arrives, not for ever */
+void test_SD18_start_up_wall_releases_once_standing(void)
+{
+    mock_speed_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
+    run_moving_frames(300u, 10u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_BRAKING, mock_rte_signals[FZC_SIG_LIDAR_ZONE]);
+    mock_speed_quality = COM_SIGNAL_QUALITY_FRESH;
+    run_moving_frames(300u, 60u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, mock_rte_signals[FZC_SIG_LIDAR_ZONE]);
+}
+
+/** @verifies SSR-FZC-012 -- SD-18: a stop that has begun goes on until the vehicle stands */
+void test_SD18_stop_holds_while_slowing_down(void)
+{
+    uint16 rpm;
+    mock_speed_rpm = 3999u;
+    run_moving_frames(340u, 3u);
+    run_moving_frames(320u, 3u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_BRAKING, mock_rte_signals[FZC_SIG_LIDAR_ZONE]);
+    for (rpm = 3999u; rpm > 100u; rpm = (uint16)(rpm - 100u)) {
+        mock_speed_rpm = rpm;
+        run_moving_frames((uint16)(200u + (rpm / 40u)), 10u);
+        TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_BRAKING, mock_rte_signals[FZC_SIG_LIDAR_ZONE]);
+    }
+    mock_speed_rpm = 30u;
+    run_moving_frames(200u, 60u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_BRAKING, mock_rte_signals[FZC_SIG_LIDAR_ZONE]);
+    mock_speed_rpm = 0u;
+    run_moving_frames(200u, 49u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_BRAKING, mock_rte_signals[FZC_SIG_LIDAR_ZONE]);
+    run_moving_frames(200u, 10u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, mock_rte_signals[FZC_SIG_LIDAR_ZONE]);
+}
+
+/** @verifies SSR-FZC-012 -- SD-18: an obstacle that is gone ends the stop although the vehicle still moves */
+void test_SD18_stop_ends_when_obstacle_is_gone(void)
+{
+    mock_speed_rpm = 3999u;
+    run_moving_frames(320u, 5u);
+    mock_speed_rpm = 860u;
+    run_moving_frames(1000u, 60u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_CLEAR, mock_rte_signals[FZC_SIG_LIDAR_ZONE]);
+    run_moving_frames(80u, 5u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_WARNING, mock_rte_signals[FZC_SIG_LIDAR_ZONE]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1113,6 +1275,13 @@ int main(void)
     RUN_TEST(test_FaultInj_all_faults_produce_zero_distance);
     RUN_TEST(test_FaultInj_frame_distance_zero);
 
+    RUN_TEST(test_SD18_braking_zone_follows_speed);
+    RUN_TEST(test_SD18_threshold_order_over_all_speeds);
+    RUN_TEST(test_SD18_speed_never_received_or_lost);
+    RUN_TEST(test_SD18_speed_fails_E2E);
+    RUN_TEST(test_SD18_start_up_wall_releases_once_standing);
+    RUN_TEST(test_SD18_stop_holds_while_slowing_down);
+    RUN_TEST(test_SD18_stop_ends_when_obstacle_is_gone);
     return UNITY_END();
 }
 

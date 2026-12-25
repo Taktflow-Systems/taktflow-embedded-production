@@ -358,6 +358,18 @@ void test_FzcCanMonitor_armed_by_first_frame(void)
     TEST_ASSERT_EQUAL_UINT8(FZC_CAN_SILENCE, Swc_FzcCanMonitor_GetStatus());
 }
 
+/** @verifies SWR-FZC-024 -- SD-16: a silent bus is judged 2 s after the start */
+void test_FzcCanMonitor_start_up_time_2s(void)
+{
+    uint16 i;
+    for (i = 0u; i < 200u + FZC_CAN_SILENCE_CYCLES - 1u; i++) {
+        Swc_FzcCanMonitor_Check();
+    }
+    TEST_ASSERT_EQUAL_UINT8(FZC_CAN_OK, Swc_FzcCanMonitor_GetStatus());
+    Swc_FzcCanMonitor_Check();
+    TEST_ASSERT_EQUAL_UINT8(FZC_CAN_SILENCE, Swc_FzcCanMonitor_GetStatus());
+}
+
 /* ==================================================================
  * Test runner
  * ================================================================== */
@@ -374,5 +386,6 @@ int main(void)
     RUN_TEST(test_FzcCanMonitor_error_warning_sustained);
 
     RUN_TEST(test_FzcCanMonitor_armed_by_first_frame);
+    RUN_TEST(test_FzcCanMonitor_start_up_time_2s);
     return UNITY_END();
 }

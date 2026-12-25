@@ -48,10 +48,12 @@ static uint16  CanMon_SilenceCount;
 static uint16  CanMon_GraceCycles;    /**< Boot grace period — suppress monitoring */
 static uint8   CanMon_FrameSeen;      /**< First frame ends the grace period early */
 
-/** Grace period: 500 cycles × 10ms = 5 seconds.
- *  Allows other ECUs time to boot and start sending CAN frames
- *  before the silence monitor starts checking. */
-#define FZC_CAN_GRACE_CYCLES  500u
+/** SD-16: a bus without a first frame is judged 2 s after the start; HIL boards boot one by one, 10 s */
+#ifdef PLATFORM_HIL
+#define FZC_CAN_GRACE_CYCLES  1000u
+#else
+#define FZC_CAN_GRACE_CYCLES   200u
+#endif
 
 /** Error warning sustained counter */
 static uint16  CanMon_ErrWarnCount;
