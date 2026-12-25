@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import queue
 import re
@@ -24,11 +25,16 @@ from xil.engine.realtime import RealtimeEngine, elf, xcp
 REPO = Path(__file__).resolve().parents[2]
 SOURCE = REPO / "firmware" / "bsw" / "services" / "Xcp" / "src" / "Xcp.c"
 BASE = 0x20000100
+FLASH = 0x08000000
+BUILD_ID = bytes(range(100, 120))
+NOTE = FLASH + 0x1000 + 16  # where the identifier lies: after the note's head and name
 
 
 def build_elf(path: Path, symbols: dict[str, tuple[int, int]], wide: bool = False, order: str = "<",
-              kind: int = 2) -> Path:
-    """The smallest ELF with a symbol table: null, symtab and strtab sections."""
+              kind: int = 2, build_id: bytes = b"") -> Path:
+    """The smallest ELF with a symbol table: null, symtab and strtab sections.
+
+    build_id adds a loaded GNU build-id note at FLASH + 0x1000."""
     names, entries = b"\0", [bytes(24 if wide else 16)]
     for name, (address, size) in symbols.items():
         if wide:
@@ -38,14 +44,20 @@ def build_elf(path: Path, symbols: dict[str, tuple[int, int]], wide: bool = Fals
         names += name.encode() + b"\0"
     table = b"".join(entries)
     head_size, section = (64, "IIQQQQIIQQ") if wide else (52, "IIIIIIIIII")
-    offset = head_size + len(table) + len(names)
+    note = struct.pack(order + "III", 4, len(build_id), 3) + b"GNU\0" + build_id if build_id else b""
+    loaded = [(7, FLASH + 0x1000, note)] if note else []
+    offset = head_size + len(table) + len(names) + sum(len(part) for _, _, part in loaded)
     head = b"\x7fELF" + bytes([2 if wide else 1, 1 if order == "<" else 2, 1]) + bytes(9)
     head += struct.pack(order + ("HHIQQQIHHHHHH" if wide else "HHIIIIIHHHHHH"), kind, 40, 1, 0, 0, offset, 0,
-                        head_size, 0, 0, struct.calcsize(order + section), 3, 0)
+                        head_size, 0, 0, struct.calcsize(order + section), 3 + len(loaded), 0)
     sections = bytes(struct.calcsize(order + section))
     sections += struct.pack(order + section, 0, 2, 0, 0, head_size, len(table), 2, 1, 4, 24 if wide else 16)
     sections += struct.pack(order + section, 0, 3, 0, 0, head_size + len(table), len(names), 0, 0, 1, 0)
-    path.write_bytes(head + table + names + sections)
+    at = head_size + len(table) + len(names)
+    for kind_of, address, part in loaded:
+        sections += struct.pack(order + section, 0, kind_of, 2, address, at, len(part), 0, 0, 4, 0)
+        at += len(part)
+    path.write_bytes(head + table + names + b"".join(part for _, _, part in loaded) + sections)
     return path
 
 
@@ -54,6 +66,9 @@ class Slave:
 
     def __init__(self, channel: str, request: int, response: int):
         self.memory = bytearray(64)
+        self.flash: dict[int, bytes] = {NOTE: BUILD_ID}
+        self.reads: list[int] = []
+        self.silent = False
         self.request, self.response = request, response
         self.unlocked, self.seed, self.commands = False, 0, []
         self.bus = can.Bus(interface="virtual", channel=channel)
@@ -74,14 +89,19 @@ class Slave:
             self.unlocked = int.from_bytes(data[2:6], "big") == xcp.key_for(self.seed)
             return bytes([0xFF, 1]) if self.unlocked else bytes([0xFE, 0x25])
         if command == 0xF4 and self.unlocked:
-            start = int.from_bytes(data[4:8], "big") - BASE
+            address = int.from_bytes(data[4:8], "big")
+            self.reads.append(address)
+            for base, part in self.flash.items():
+                if base <= address < base + len(part):
+                    return b"\xff" + part[address - base:address - base + data[1]]
+            start = address - BASE
             return b"\xff" + bytes(self.memory[start:start + data[1]])
         return bytes([0xFE, 0x24 if command == 0xF4 else 0x20])
 
     def _run(self) -> None:
         while not self.stop.is_set():
             message = self.bus.recv(0.01)
-            if message is not None and message.arbitration_id == self.request:
+            if message is not None and message.arbitration_id == self.request and not self.silent:
                 self.bus.send(can.Message(arbitration_id=self.response, data=self.answer(bytes(message.data)),
                                           is_extended_id=False))
 
@@ -129,7 +149,7 @@ def test_a_master_reads_long_values_in_pieces_and_reports_a_silent_slave():
 
 def test_the_engine_polls_a_node_over_xcp_and_keeps_the_frames_out_of_the_trace(tmp_path):
     channel = f"xil-{uuid.uuid4().hex}"
-    image = build_elf(tmp_path / "board.elf", {"speed": (BASE, 2), "temps": (BASE + 2, 12)})
+    image = build_elf(tmp_path / "board.elf", {"speed": (BASE, 2), "temps": (BASE + 2, 12)}, build_id=BUILD_ID)
     slave = Slave(channel, 0x552, 0x553)
     slave.memory[0:2] = (1234).to_bytes(2, "little")
     slave.memory[2:14] = struct.pack("<3f", 1.5, -2.0, 4.0)
@@ -195,7 +215,7 @@ def fixed_address_fzc(tmp_path_factory) -> Path:
 
 
 @wallclock
-def test_the_same_probe_gives_the_same_value_over_xcp_and_from_memory(fixed_address_fzc):
+def test_the_same_probe_gives_the_same_value_over_xcp_and_from_memory(fixed_address_fzc, tmp_path):
     probes = [Probe("fzc", "g_dbg_xcp_rx_count", "u32"), Probe("fzc", "pwm_duty", "u16")]
     values = {}
     for via in ("xcp", "memory"):
@@ -217,3 +237,143 @@ def test_the_same_probe_gives_the_same_value_over_xcp_and_from_memory(fixed_addr
         finally:
             engine.close()
     assert values["xcp"] == values["memory"]
+    # In this test, not in its own: both talk to an FZC on one interface and must not run side by side.
+    check_the_real_slave(fixed_address_fzc, tmp_path)
+
+
+# ---- review findings R2, R3 and R4 ----
+
+@pytest.fixture
+def rig(tmp_path):
+    """An engine and a slave on one virtual bus; start(...) runs one external node with the given image."""
+    channel = f"xil-{uuid.uuid4().hex}"
+    slave = Slave(channel, 0x552, 0x553)
+    slave.memory[0:2] = (1234).to_bytes(2, "little")
+    engine = RealtimeEngine(interface="virtual", buses={"can0": {"channel": channel}}, probe_period_ms=10)
+
+    def start(**content):
+        image = build_elf(tmp_path / "board.elf", {"speed": (BASE, 2)}, **content)
+        spec = NodeSpec("fzc", Binding.EMULATED, {"can": "can0"},
+                        {"external": True, "elf": str(image), "xcp": {"request": 0x552, "response": 0x553}})
+        engine.start([spec], [Probe("fzc", "speed", "u16")], 1)
+        return image
+
+    yield engine, slave, start
+    engine.close()
+    slave.close()
+
+
+def test_a_stale_image_is_refused_before_a_probe_is_read(rig):
+    _, slave, start = rig
+    slave.flash = {NOTE: bytes(20)}
+    with pytest.raises(RuntimeError, match="fzc.*not the program"):
+        start(build_id=BUILD_ID)
+    assert BASE not in slave.reads
+
+
+def test_the_build_identifier_is_read_before_the_probes(rig):
+    engine, slave, start = rig
+    image = start(build_id=BUILD_ID)
+    assert slave.reads[:3] == [NOTE, NOTE + 7, NOTE + 14]
+    items = engine.advance(100_000)
+    assert engine.probe("fzc.speed") == (1234.0,)
+    assert engine.program_hashes == {"fzc": hashlib.sha256(image.read_bytes()).hexdigest()}
+    [images] = [item.data["images"] for item in items if getattr(item, "kind", "") == "log" and "images" in item.data]
+    assert images == {"fzc": "build id"}
+
+
+def test_an_image_with_nothing_to_compare_is_refused(rig):
+    _, slave, start = rig
+    with pytest.raises(RuntimeError, match="build-id"):
+        start()
+    assert BASE not in slave.reads
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="memory probes need /proc")
+def test_memory_probes_refuse_an_image_the_program_was_not_started_from(tmp_path):
+    image = build_elf(tmp_path / "other.elf", {"speed": (BASE, 2)}, wide=True, build_id=BUILD_ID)
+    engine = RealtimeEngine(interface="virtual", buses={"can0": {"channel": f"xil-{uuid.uuid4().hex}"}})
+    spec = NodeSpec("fzc", Binding.SOFTWARE, {"can": "can0"}, {"program": sys.executable, "elf": str(image)})
+    try:
+        with pytest.raises(ValueError, match="not the file"):
+            engine.start([spec], [Probe("fzc", "speed", "u16")], 1)
+    finally:
+        engine.close()
+
+
+def test_values_of_a_node_that_stops_answering_become_zero(rig):
+    engine, slave, start = rig
+    start(build_id=BUILD_ID)
+    engine.advance(100_000)
+    assert engine.probe("fzc.speed") == (1234.0,)
+    slave.silent = True
+    items = engine.advance(800_000)
+    assert engine.probe("fzc.speed") == (0.0,)
+    lost = [item.data for item in items if getattr(item, "kind", "") == "log" and "xcp_lost" in item.data]
+    assert lost == [{"xcp_lost": "fzc"}]
+    assert any("fzc" in reason for reason in engine.timing()["disturbed"])
+    slave.silent = False
+    engine.advance(1_400_000)
+    assert engine.probe("fzc.speed") == (1234.0,)
+
+
+def bounded(reply: bytes):
+    """A master whose slave always answers with reply; asking more than 50 times is the endless loop."""
+    replies, sent = queue.Queue(), []
+
+    def send(request):
+        assert len(sent) < 50, "asks for ever"
+        sent.append(request)
+        replies.put(reply)
+
+    return xcp.XcpMaster(send, replies)
+
+
+@pytest.mark.parametrize("reply", [b"\xff", b"\xff\x01"])
+def test_a_reply_without_the_asked_bytes_is_an_error(reply):
+    with pytest.raises(xcp.XcpError, match="short"):
+        bounded(reply).upload(BASE, 4)
+
+
+@pytest.mark.parametrize("reply", [b"\xff", b"\xff\x04\x01"])
+def test_a_short_seed_reply_is_an_error(reply):
+    with pytest.raises(xcp.XcpError, match="short"):
+        bounded(reply).open()
+
+
+def test_the_poller_survives_every_error():
+    def send(_request):
+        raise OSError("adapter gone")
+
+    poller = xcp.Poller(xcp.XcpMaster(send, queue.Queue()), [(Probe("fzc", "speed", "u16"), BASE)], True, 0.01)
+    poller.start()
+    try:
+        time.sleep(0.1)
+        assert poller._thread.is_alive() and "adapter gone" in poller.last_error
+    finally:
+        poller.stop()
+
+
+def check_the_real_slave(fixed_address_fzc: Path, tmp_path: Path) -> None:
+    """The image named for the probes is a copy, so the engine has to ask the running program what it holds."""
+    good = tmp_path / "flashed.elf"
+    good.write_bytes(fixed_address_fzc.read_bytes())
+    _, identifier = elf.read(good).build_id
+    other = tmp_path / "rebuilt.elf"
+    other.write_bytes(good.read_bytes().replace(identifier, bytes(len(identifier))))
+    probes = [Probe("fzc", "g_dbg_xcp_rx_count", "u32")]
+    for image, refusal in ((good, ""), (other, "not the program")):
+        engine = RealtimeEngine(buses={"can0": {"channel": _vcan()}}, probe_period_ms=10)
+        spec = NodeSpec("fzc", Binding.SOFTWARE, {"can": "can0"},
+                        {"program": str(fixed_address_fzc), "elf": str(image), "probe_via": "xcp",
+                         "xcp": {"request": 0x552, "response": 0x553}})
+        try:
+            if refusal:
+                with pytest.raises(RuntimeError, match=refusal):
+                    engine.start([spec], probes, 1)
+            else:
+                engine.start([spec], probes, 1)
+                engine.advance(500_000)
+                assert engine.probe("fzc.g_dbg_xcp_rx_count")[0] > 0 and not engine.disturbed()
+        finally:
+            engine.close()

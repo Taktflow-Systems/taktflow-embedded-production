@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import os
+import signal
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -15,7 +17,7 @@ import can
 import pytest
 
 from xil import targets
-from xil.contract import Binding, Engine, Event, Frame, NodeSpec, Probe, Stimulus, Unsupported
+from xil.contract import Binding, Engine, Event, Frame, NodeSpec, Probe, Status, Stimulus, Unsupported
 from xil.engine.realtime import RealtimeEngine, nodes
 from xil.world import load_manifest
 
@@ -98,7 +100,8 @@ def test_send_reaches_the_bus_and_the_stream_whatever_to_says(engine, peer):
     made.start([software("cvc")], [], 1)
     made.send("can0", 0x123, b"\x05", to=["cvc"])
     assert peer.recv(1.0).data == bytearray(b"\x05")
-    assert [(f.id, f.src) for f in frames(made.advance(10_000))] == [(0x123, "test")]
+    # The window also holds the start of the program, which takes several milliseconds on Windows.
+    assert [(f.id, f.src) for f in frames(made.advance(100_000))] == [(0x123, "test")]
 
 
 def test_inject_repeats_for_its_time_and_flood_loads_the_bus(engine):
@@ -122,9 +125,9 @@ def test_each_run_records_how_late_its_steps_and_frames_were(engine):
     for until_us in range(100_000, 1_100_001, 100_000):
         items += made.advance(until_us)
     logs = [item for item in items if isinstance(item, Event) and item.kind == "log" and "timing" in item.data]
-    assert [(log.source, log.t_us) for log in logs] == [("engine", 1_000_000)]
+    assert {log.source for log in logs} == {"engine"} and logs[-1].t_us >= 1_000_000
     for kind, count in (("advance", 10), ("send", 20)):
-        row = logs[0].data["timing"][kind]
+        row = logs[-1].data["timing"][kind]
         assert row["count"] >= count and 0 <= row["median_us"] <= row["p99_us"] <= row["max_us"]
 
 
@@ -333,3 +336,98 @@ def test_the_seven_programs_reach_run_and_the_loss_of_fzc_is_seen():
               f" jitter {timing['advance']} {timing['send']}")
     finally:
         made.close()
+
+
+# ---- review findings R1 and R5 ----
+
+# Owns an engine with one program, says the program's pid and then only waits to be ended from outside.
+OWNER = r"""
+import sys, threading, time
+from xil.contract import Binding, NodeSpec
+from xil.engine.realtime import RealtimeEngine
+
+engine = RealtimeEngine(interface="virtual", buses={"can0": {"channel": sys.argv[1]}})
+spec = NodeSpec("a", Binding[sys.argv[2]], {"can": "can0"},
+                {"program" if sys.argv[2] == "SOFTWARE" else "command": [sys.executable, "-c", "import time; time.sleep(60)"]})
+starter = threading.Thread(target=engine.start, args=([spec], [], 1))
+starter.start()
+starter.join()
+time.sleep(0.5)
+print(engine._programs["a"].pid, engine._programs["a"].exit_code(), flush=True)
+time.sleep(60)
+"""
+
+
+def alive(pid: int) -> bool:
+    if os.name == "nt":
+        import ctypes
+
+        kernel = ctypes.windll.kernel32
+        handle = kernel.OpenProcess(0x00100000, False, pid)
+        if not handle:
+            return False
+        try:
+            return kernel.WaitForSingleObject(handle, 0) == 0x102
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] not in "ZX"
+    except OSError:
+        return False
+
+
+@pytest.mark.skipif(not (os.name == "nt" or sys.platform.startswith("linux")), reason="Linux and Windows only")
+@pytest.mark.parametrize("binding", ["SOFTWARE", "EMULATED"])
+@pytest.mark.parametrize("how", ["terminate", "kill"])
+def test_a_program_never_survives_the_process_that_owns_the_engine(channel, binding, how):
+    owner = subprocess.Popen([sys.executable, "-c", OWNER, channel, binding], cwd=REPO, stdout=subprocess.PIPE,
+                             text=True)
+    watchdog = threading.Timer(30, owner.kill)
+    watchdog.start()
+    pid = None
+    try:
+        words = owner.stdout.readline().split()
+        pid, code = int(words[0]), words[1]
+        # The thread that started it has ended: that alone must not end the program.
+        assert code == "None" and alive(pid)
+        getattr(owner, how)()
+        owner.wait(timeout=10)
+        end = time.monotonic() + 5
+        while alive(pid) and time.monotonic() < end:
+            time.sleep(0.02)
+        assert not alive(pid)
+    finally:
+        watchdog.cancel()
+        owner.kill()
+        owner.wait(timeout=10)
+        if pid and alive(pid):
+            os.kill(pid, signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
+
+
+def timings(items):
+    return [item.data["timing"] for item in items
+            if isinstance(item, Event) and item.kind == "log" and "timing" in item.data]
+
+
+def test_a_run_shorter_than_a_second_has_its_timing_up_to_its_last_tenth(engine):
+    made = engine()
+    made.start([software("cvc")], [], 1)
+    items = []
+    for until_us in range(10_000, 350_001, 10_000):
+        items += made.advance(until_us)
+    rows = timings(items)
+    assert rows and rows[-1]["advance"]["count"] >= 25  # 350 ms in steps of 10, less the last 100 ms at most
+
+
+def test_a_disturbed_run_is_marked_and_has_a_verdict(engine):
+    made = engine(late_limit_us=5_000)
+    made.start([software("cvc")], [], 1)
+    items = made.advance(20_000)
+    assert timings(items)[-1]["disturbed"] == [] and made.verdicts(20_000) == []
+    time.sleep(0.2)
+    items = []
+    for until_us in range(30_000, 130_001, 10_000):
+        items += made.advance(until_us)
+    assert any("late" in reason for reason in timings(items)[-1]["disturbed"])
+    [verdict] = made.verdicts(130_000)
+    assert verdict.status is Status.INCONCLUSIVE and verdict.signature == "timing:disturbed"

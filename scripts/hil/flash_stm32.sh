@@ -10,6 +10,8 @@
 #
 # Requires: arm-none-eabi-gcc, st-flash (stlink-tools)
 #
+# With more than one ST-Link attached the serial is required.
+#
 # Board serial mapping (set via env or --serial):
 #   STLINK_CVC=<first board serial>
 #   STLINK_FZC=<second board serial>
@@ -100,10 +102,20 @@ if [ "${FLAG}" != "build-only" ]; then
     # Pre-flash: verify binary is from current commit
     verify_binary "${ELF}" "${TARGET}"
 
-    FLASH_ARGS="write ${BIN} 0x08000000"
-    if [ -n "${SERIAL}" ]; then
-        FLASH_ARGS="--serial ${SERIAL} ${FLASH_ARGS}"
+    # The tool is always told the board: without a serial it takes whichever probe it finds first.
+    if [ -z "${SERIAL}" ]; then
+        mapfile -t PROBES < <(st-info --probe | sed -n 's/^[[:space:]]*serial:[[:space:]]*\([^[:space:]]*\).*/\1/p')
+        if [ "${#PROBES[@]}" -ne 1 ]; then
+            echo "  [FAIL] ${#PROBES[@]} ST-Link probes found: name the board with --serial or STLINK_${TARGET^^}"
+            exit 1
+        fi
+        SERIAL="${PROBES[0]}"
     fi
+    if [[ ! "${SERIAL}" =~ ^[A-Za-z0-9]+$ ]]; then
+        echo "  [FAIL] not a probe serial: ${SERIAL}"
+        exit 1
+    fi
+    FLASH_ARGS="--serial ${SERIAL} write ${BIN} 0x08000000"
 
     echo "  Flashing ${TARGET} via st-flash..."
     if ! st-flash ${FLASH_ARGS} 2>&1; then

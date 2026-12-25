@@ -17,7 +17,7 @@ import yaml
 REPO = Path(__file__).resolve().parents[2]
 _BOARDS = Path(__file__).with_name("boards.yaml")
 _LOCAL = Path(__file__).with_name("boards.local.yaml")
-_LOCAL_KEYS = {"serial", "port", "image", "elf"}
+_LOCAL_KEYS = {"serial", "port", "elf"}
 
 
 class TargetError(RuntimeError):
@@ -76,19 +76,28 @@ def xds110_probes(text: str) -> list[str]:
 def identify(name: str, local: str | Path | None = None) -> None:
     """Raise unless the probe named in the local file is attached and, where it can be read, the chip matches."""
     board = _board(name, local)
-    serial = board.get("serial")
+    serial = str(board.get("serial") or "")
     if not serial:
         raise TargetError(f"{name}: no serial in the local board file, so the board cannot be identified")
     wanted = board["identify"]
     if wanted["probe"] == "xds110":
-        if serial not in xds110_probes(_output(["xdsdfu", "-e"])):
+        probes = xds110_probes(_output(["xdsdfu", "-e"]))
+        _only_one(name, serial, probes)
+        if serial not in probes:
             raise TargetError(f"{name}: its XDS110 probe is not attached")
         return
-    attached = stlink_probes(_output(["st-info", "--probe"]))
+    text = _output(["st-info", "--probe"])
+    _only_one(name, serial, re.findall(r"serial:\s*(\S+)", text))
+    attached = stlink_probes(text)
     if serial not in attached:
         raise TargetError(f"{name}: its ST-Link probe is not attached")
     if attached[serial] != wanted["chipid"]:
         raise TargetError(f"{name}: the probe holds chip 0x{attached[serial]:03X}, not 0x{wanted['chipid']:03X}")
+
+
+def _only_one(name: str, serial: str, attached: list[str]) -> None:
+    if attached.count(serial) > 1:
+        raise TargetError(f"{name}: two attached probes have the same serial, so it does not name one board")
 
 
 def command_for(board: Mapping[str, Any], action: str) -> list[str]:
@@ -111,15 +120,24 @@ def flash(target: str, image: str | Path, local: str | Path | None = None) -> No
     command = command_for(board, "flash")
     if (REPO / board["image"]).resolve() != (REPO / image).resolve():
         raise TargetError(f"{target}: its flash command writes {board['image']}, not {image}")
+    _names_the_board(target, board, "flash")
     identify(target, local)
-    if board["identify"]["probe"] == "stlink" and "{serial}" not in board["flash"]:
-        if len(stlink_probes(_output(["st-info", "--probe"]))) != 1:
-            raise TargetError(f"{target}: its flash command cannot choose a probe: attach only this board")
+    # DSLite takes the serial from a target configuration the script writes; never tried with two probes attached.
+    if board["identify"]["probe"] == "xds110" and len(xds110_probes(_output(["xdsdfu", "-e"]))) != 1:
+        raise TargetError(f"{target}: more than one XDS110 is attached: attach only this board")
     _run(command)
 
 
+def _names_the_board(target: str, board: Mapping[str, Any], action: str) -> None:
+    """Without the serial in the call the tool picks a probe by itself, and it may pick another board."""
+    if "{serial}" not in board[action]:
+        raise TargetError(f"{target}: its {action} command does not pass the probe's serial to the tool")
+
+
 def reset(target: str, local: str | Path | None = None) -> None:
-    command = command_for(_board(target, local), "reset")
+    board = _board(target, local)
+    command = command_for(board, "reset")
+    _names_the_board(target, board, "reset")
     identify(target, local)
     _run(command)
 

@@ -26,6 +26,7 @@ function showBanner() {
     text = "⚠ Connection to the console lost. What you see is old.";
   } else if (campaign && FROM_CAMPAIGN.has(name)) {
     if (!campaign.present) text = "⚠ No campaign status in the state folder yet.";
+    else if (campaign.status?.state === "failed") text = "⚠ The campaign failed; it does not run any more.";
     else if (campaign.stale) text = `⚠ Old data: the last status is ${age(campaign.age_s)} old.`;
   }
   if (banner.textContent !== text) banner.textContent = text;

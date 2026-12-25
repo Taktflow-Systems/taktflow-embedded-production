@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Engine on wall-clock time: programs, external nodes and boards on python-can buses.
 
-Not reproducible: every run records how late its steps and frames were, so a disturbed run can be recognised.
+Not reproducible: every run records how late its steps and frames were and marks itself when it was disturbed.
 """
 
 from __future__ import annotations
 
+import hashlib
 import heapq
 import importlib
+import os
 import itertools
 import math
 import queue
@@ -22,8 +24,8 @@ from typing import Any
 import can
 
 from xil import targets
-from xil.contract import Binding, Event, Frame, NodeSpec, Probe, Stimulus, Unsupported
-from xil.engine.realtime import elf, faults, nodes, xcp
+from xil.contract import Binding, Event, Frame, NodeSpec, Probe, Status, Stimulus, Unsupported, Verdict
+from xil.engine.realtime import elf, faults, nodes, winjob, xcp
 from xil.engine.realtime.bus import Port
 from xil.engine.realtime.inline import InlineDevice
 
@@ -31,7 +33,13 @@ _ALWAYS = {"clock.wall", "bus.inject", "bus.flood"}
 _NODE_ACTIONS = {"node.kill", "node.restart"} | ({"node.freeze"} if nodes.CAN_FREEZE else set())
 _LINE_ACTIONS = {"bus.drop", "bus.delay", "bus.corrupt"}
 _SETTLE_US = 500
-_SUMMARY_US = 1_000_000
+# The World makes no last call, so the summary is repeated often; the last one stands for the run.
+_SUMMARY_US = 100_000
+_LATE_LIMIT_US = 10_000
+
+
+def _sha(path: str | Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def _quantiles(samples: list[int]) -> dict[str, int]:
@@ -53,7 +61,8 @@ class RealtimeEngine:
     def __init__(self, folder: str | Path | None = None, interface: str = "socketcan",
                  buses: Mapping[str, Mapping[str, Any]] | None = None,
                  senders: Mapping[int, str] | str | None = None, probe_period_ms: int = 20,
-                 inline: InlineDevice | str | None = None, boards: str | Path | None = None):
+                 inline: InlineDevice | str | None = None, boards: str | Path | None = None,
+                 late_limit_us: int = _LATE_LIMIT_US):
         self.folder = Path(folder or ".")
         self.buses = {name: {"interface": interface, **options}
                       for name, options in (buses or {"can0": {"channel": "vcan0"}}).items()}
@@ -61,6 +70,7 @@ class RealtimeEngine:
         self.period_s = probe_period_ms / 1000
         self.inline = self._device(inline)
         self.boards_file = boards
+        self.late_limit_us = int(late_limit_us)
         self.capabilities = frozenset(_ALWAYS | _NODE_ACTIONS | (_LINE_ACTIONS if self.inline else set()))
         self._reset()
 
@@ -75,7 +85,14 @@ class RealtimeEngine:
         self._lock = threading.Lock()
         self._zero: float | None = None
         self.planned_us = 0
-        self._summary_us = _SUMMARY_US
+        self._summary_us = 0
+        self.program_hashes: dict[str, str] = {}
+        self._images: dict[str, str] = {}  # node -> how its probe addresses are known to fit
+        self._unchecked: list[tuple[str, nodes.XcpProbes, elf.Image]] = []
+        self._ready_us = 0
+        self._settled: tuple[list[int], list[int]] = ([], [])  # lateness after the start: the catch-up does not count
+        self._silent: set[str] = set()
+        self._was_silent: set[str] = set()
         self._late_step: list[int] = []
         self._late_send: list[int] = []
         self._send_errors = 0
@@ -128,7 +145,10 @@ class RealtimeEngine:
             program = self._program(spec, options, scratch, isolate)
             if program:
                 self._programs[spec.name] = program
+                self.program_hashes[spec.name] = _sha(program.command[0])
             self._attach_probes(spec, options, [p for p in probes if p.node == spec.name])
+        if self._programs:
+            winjob.prepare()
         # What already runs is checked first; what the engine starts is checked once it runs.
         self._restart_clock()
         self._check_alive([(spec, beat) for spec, beat in waiting if spec.name not in self._programs])
@@ -136,6 +156,10 @@ class RealtimeEngine:
         for program in self._programs.values():
             program.start()
         self._check_alive([(spec, beat) for spec, beat in waiting if spec.name in self._programs])
+        self._check_images()
+        self._ready_us = self.now_us()
+        if self._images:
+            self._log({"images": dict(self._images)})
         if not isolate and self._programs:
             self._log({"warning": "nodes share /tmp: fault memory of earlier runs is visible"})
         for source in self._probes.values():
@@ -187,13 +211,26 @@ class RealtimeEngine:
         if not path.is_file():
             raise FileNotFoundError(f"node {spec.name}: no image {path} to take probe addresses from")
         image = elf.read(path)
+        own = (program is not None and spec.binding is Binding.SOFTWARE
+               and os.path.samefile(path, program.command[0]))
+        digest = _sha(path)
+        if digest != self.program_hashes.setdefault(spec.name, digest):
+            self.program_hashes[f"{spec.name}.elf"] = digest
         link = options.get("xcp")
         memory = program is not None and spec.binding is Binding.SOFTWARE
         via = options.get("probe_via") or ("xcp" if link and not (memory and image.pie) else "memory")
         if via == "xcp" and link:
-            self._probes[spec.name] = nodes.XcpProbes(self._master(spec, link), image, probes, self.period_s)
+            source = self._probes[spec.name] = nodes.XcpProbes(self._master(spec, link), image, probes, self.period_s)
+            if own:
+                self._images[spec.name] = "started from this file"
+            else:
+                self._unchecked.append((spec.name, source, image))
         elif via == "memory" and memory:
+            if not own:
+                raise ValueError(f"node {spec.name}: {path.name} is not the file the program was started from,"
+                                 " so its addresses cannot be trusted")
             self._probes[spec.name] = nodes.MemoryProbes(program, image, probes)
+            self._images[spec.name] = "started from this file"
         elif options.get("probe_via"):
             raise ValueError(f"node {spec.name}: probe_via {via!r} needs an xcp entry or a program of this engine")
 
@@ -210,6 +247,16 @@ class RealtimeEngine:
                 raise xcp.XcpError(f"request not sent: {exc}") from exc
 
         return xcp.XcpMaster(send, replies)
+
+    def _check_images(self) -> None:
+        """Before the first probe is read: a node that holds another program would drive the plant with wrong values."""
+        for name, source, image in self._unchecked:
+            try:
+                self._images[name] = xcp.check_image(source.poller.master, image)
+            except xcp.XcpError as exc:
+                raise RuntimeError(f"node {name}: probe addresses cannot be trusted: {exc}") from exc
+        if self._unchecked:
+            self._restart_clock()  # comparing takes time that no node is late by
 
     def _check_alive(self, waiting: Sequence[tuple[NodeSpec, Mapping[str, Any]]]) -> None:
         """Every node with a heartbeat must be heard before the run starts."""
@@ -273,9 +320,29 @@ class RealtimeEngine:
         unread = sorted(key for source in self._probes.values() if isinstance(source, nodes.XcpProbes)
                         for key in source.places if key not in source.values)
         return {"unread_probes": unread, "advance": _quantiles(self._late_step), "send": _quantiles(self._late_send),
+                "disturbed": self.disturbed(),
                 "send_errors": self._send_errors, "xcp_errors": xcp_errors,
                 "probes": {name: "xcp" if isinstance(source, nodes.XcpProbes) else "memory"
                            for name, source in self._probes.items()}}
+
+    def disturbed(self) -> list[str]:
+        """Why this run is not to be trusted; empty when the limits held."""
+        reasons = []
+        for name, samples in zip(("steps", "sent frames"), self._settled):
+            late = _quantiles(samples).get("p99_us", 0)
+            if late > self.late_limit_us:
+                reasons.append(f"{name} late: p99 {late} us, limit {self.late_limit_us} us")
+        if self._send_errors:
+            reasons.append(f"{self._send_errors} frames not sent")
+        reasons += [f"node {name} stopped answering XCP" for name in sorted(self._was_silent)]
+        return reasons
+
+    def verdicts(self, t_us: int) -> list[Verdict]:
+        """The engine's own verdict on the run, for whoever judges it."""
+        reasons = self.disturbed()
+        if not reasons:
+            return []
+        return [Verdict("timing", Status.INCONCLUSIVE, t_us, "; ".join(reasons), "timing:disturbed")]
 
     def advance(self, until_us: int) -> list[Frame | Event]:
         self.planned_us = until_us
@@ -286,9 +353,11 @@ class RealtimeEngine:
                 break
             next_us = min(until_us + _SETTLE_US, self._due[0][0] if self._due else until_us + _SETTLE_US)
             time.sleep(min(0.005, max(0, next_us - now) / 1_000_000))
-        self._late_step.append(self.now_us() - until_us)
+        late = self.now_us() - until_us
+        self._late_step.append(late)
+        if until_us > self._ready_us:
+            self._settled[0].append(late)
         self._watch()
-        # The World makes no last call, so the summary is repeated; the last one stands for the run.
         if until_us >= self._summary_us:
             self._summary_us = (until_us // _SUMMARY_US + 1) * _SUMMARY_US
             self._log({"timing": self.timing()})
@@ -305,6 +374,15 @@ class RealtimeEngine:
         heapq.heappush(self._due, (t_us, next(self._order), action))
 
     def _watch(self) -> None:
+        for name, source in self._probes.items():
+            if not isinstance(source, nodes.XcpProbes):
+                continue
+            if not source.silent():
+                self._silent.discard(name)
+            elif name not in self._silent:
+                self._silent.add(name)
+                self._was_silent.add(name)
+                self._log({"xcp_lost": name})
         for name, program in self._programs.items():
             code = program.exit_code()
             if code is not None and not program.reported:
@@ -326,6 +404,8 @@ class RealtimeEngine:
         with self._lock:
             now = self.now_us()
             self._late_send.append(now - planned_us)
+            if planned_us > self._ready_us:
+                self._settled[1].append(now - planned_us)
             self._items.append(Frame(now, bus, can_id, bytes(data), "test"))
 
     def datagram(self, node: str, port: int, payload: bytes) -> None:
@@ -363,6 +443,8 @@ class RealtimeEngine:
 
     def start_node(self, name: str) -> None:
         self._programs[name].kill()
+        if name in self._probes and _sha(self._programs[name].command[0]) != self.program_hashes[name]:
+            raise RuntimeError(f"node {name}: its program file changed during the run: probe addresses no longer fit")
         self._programs[name].start()
         self._event("node", name, {"state": "started"})
 

@@ -42,6 +42,7 @@ def _status(status: dict[str, Any], age_s: float, now: float) -> dict[str, Any]:
                                      ("runs", "runs_per_minute", "simulated_hours", "speed", "corpus") if key in status},
         "workers": sum(1 for w in workers if w.get("state") in ("running", "shrinking")),
         **{key: counts[key] for key in COUNTS if key in counts},
+        **({"error": str(status.get("error", ""))} if state == "failed" else {}),
     }
 
 

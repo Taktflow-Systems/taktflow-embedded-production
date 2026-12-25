@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from xil import registry
 from xil.monitor.live import LiveSession
 from xil.monitor.rules import allowed_edges
-from xil.monitor.runs import Runs
+from xil.monitor.runs import MAX_LISTED, Runs
 from xil.monitor.state import STALE_AFTER_S, StateDir, coverage_view
 from xil.world import Manifest, load_manifest, manifest_from_dict
 
@@ -56,6 +56,15 @@ def _actions(profile: str) -> list[str]:
         return sorted(registry.create("profile", profile).action_space())
     except Exception:  # noqa: BLE001 - without a usable profile the applied stimuli are all that is known
         return []
+
+
+def _count(query: Mapping[str, list[str]], name: str, default: int) -> int:
+    """A number of the request between 0 and the longest list; anything else is the default."""
+    try:
+        value = int(query.get(name, [""])[0])
+    except ValueError:
+        return default
+    return min(value, 1_000_000 if name == "offset" else MAX_LISTED) if value >= 0 else default
 
 
 class Console:
@@ -97,13 +106,7 @@ class Console:
 
     def _run_of(self, finding: Mapping[str, Any]) -> str | None:
         """The newest kept run of the finding's scenario, else the newest with its signature."""
-        kept = [run for run in self.runs.list() if run["kept"]]
-        signature = finding.get("signature")
-        for match in (lambda run: run["scenario_id"] == finding.get("scenario_id") and signature in run["signatures"],
-                      lambda run: signature in run["signatures"]):
-            if found := next((run for run in kept if match(run)), None):
-                return found["run_id"]
-        return None
+        return self.runs.find(str(finding.get("signature")), str(finding.get("scenario_id")))
 
     def _verdicts_of(self, run_id: str | None, signature: str | None) -> list[dict[str, Any]]:
         """The verdicts with their evidence, as the replayed run recorded them."""
@@ -196,18 +199,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._refuse(HTTPStatus.FORBIDDEN, "unknown host name")
         url = urlsplit(self.path)
         path = unquote(url.path)
-        wanted = parse_qs(url.query).get("signal", [])[:12]
+        query = parse_qs(url.query)
+        wanted = query.get("signal", [])[:12]
         if path.startswith("/api/"):
-            return self._api(path.removeprefix("/api/").split("/"), wanted)
+            return self._api(path.removeprefix("/api/").split("/"), wanted, query)
         return self._static("index.html" if path == "/" else path.removeprefix("/static/"))
 
     def _static(self, name: str) -> None:
-        file = (STATIC / name).resolve()
-        if not file.is_relative_to(STATIC) or file.suffix not in TYPES or not file.is_file():
+        # The request's text reaches no file call: a UNC name alone would open a share and send the user's login hash.
+        file = next((path for path in STATIC.iterdir() if path.name == name and path.suffix in TYPES), None)
+        if file is None or not file.is_file():
             return self._refuse(HTTPStatus.NOT_FOUND, "not found")
         self._send(HTTPStatus.OK, file.read_bytes(), TYPES[file.suffix])
 
-    def _api(self, parts: list[str], wanted: list[str]) -> None:
+    def _api(self, parts: list[str], wanted: list[str], query: Mapping[str, list[str]]) -> None:
         console = self.server.console
         match parts:
             case ["campaign"]:
@@ -219,7 +224,8 @@ class Handler(BaseHTTPRequestHandler):
             case ["findings", key]:
                 data = console.finding(key)
             case ["runs"]:
-                data = console.runs.list()
+                data = console.runs.list(query.get("status", [""])[0], query.get("kept") == ["1"],
+                                         _count(query, "offset", 0), _count(query, "limit", MAX_LISTED))
             case ["runs", run_id]:
                 data = console.run(run_id, wanted)
             case ["live"]:

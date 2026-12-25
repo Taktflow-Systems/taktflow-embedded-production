@@ -10,11 +10,15 @@ import time
 from collections.abc import Callable, Sequence
 
 from xil.contract import Probe
+from xil.engine.realtime import elf
 
 _CONNECT, _DISCONNECT, _GET_SEED, _UNLOCK, _SHORT_UPLOAD = 0xFF, 0xFE, 0xF8, 0xF7, 0xF4
 _OK = 0xFF
 _CAL = 0x01
 MAX_UPLOAD = 7
+STALE_MIN_S = 0.25
+_BOOT_S = 3.0
+_TRIES = 3
 TYPES = {"u8": "B", "u16": "H", "u32": "I", "i8": "b", "i16": "h", "i32": "i", "f32": "f"}
 
 
@@ -60,6 +64,8 @@ class XcpMaster:
         """Connect and unlock; the slave locks again on every connect."""
         self._ask(_CONNECT, 0)
         reply = self._ask(_GET_SEED, 0, _CAL)
+        if len(reply) < 2 or (reply[1] and len(reply) < 6):
+            raise XcpError(f"seed reply too short: {reply.hex()}")
         if reply[1]:
             key = key_for(int.from_bytes(reply[2:6], "big"))
             self._ask(_UNLOCK, 4, *key.to_bytes(4, "big"))
@@ -74,8 +80,43 @@ class XcpMaster:
         while len(out) < length:
             step = min(MAX_UPLOAD, length - len(out))
             reply = self._ask(_SHORT_UPLOAD, step, 0, 0, *(address + len(out)).to_bytes(4, "big"))
+            if len(reply) < 1 + step:
+                raise XcpError(f"reply too short for {step} bytes: {reply.hex()}")
             out += reply[1:1 + step]
         return out
+
+
+def check_image(master: XcpMaster, image: elf.Image) -> str:
+    """Raise unless the node holds the program of this ELF file, told by the build identifier both carry."""
+    if not image.build_id:
+        raise XcpError(f"{image.path.name} carries no build identifier to compare: link the firmware with"
+                       " -Wl,--build-id and keep .note.gnu.build-id in memory that XCP can read")
+    address, wanted = image.build_id
+    deadline = time.monotonic() + _BOOT_S
+    while True:
+        try:
+            master.open()
+            break
+        except XcpError:
+            if time.monotonic() > deadline:
+                raise
+    for at in range(0, len(wanted), MAX_UPLOAD):
+        part = wanted[at:at + MAX_UPLOAD]
+        if _read(master, address + at, len(part)) != part:
+            raise XcpError(f"{image.path.name} is not the program on the node (another build identifier):"
+                           " flash it, or name the ELF file that was flashed")
+    return "build id"
+
+
+def _read(master: XcpMaster, address: int, length: int) -> bytes:
+    for attempt in range(1, _TRIES + 1):
+        try:
+            return master.upload(address, length)
+        except XcpError:
+            if attempt == _TRIES:
+                raise
+            master.open()
+    raise AssertionError("unreachable")
 
 
 class Poller:
@@ -84,6 +125,8 @@ class Poller:
     def __init__(self, master: XcpMaster, items: Sequence[tuple[Probe, int]], little: bool, period_s: float):
         self.master, self.items, self.little, self.period_s = master, list(items), little, period_s
         self.values: dict[str, tuple[float, ...]] = {}
+        self.stamps: dict[str, float] = {}
+        self._round_s = 0.0
         self.errors = 0  # failures after the first full round; a node that is still booting does not answer
         self.last_error = ""
         self._open = False
@@ -94,16 +137,25 @@ class Poller:
         self._thread.start()
 
     def read_once(self) -> None:
+        began = time.monotonic()
         try:
             if not self._open:
                 self.master.open()
                 self._open = True
             for probe, address in self.items:
                 self.values[probe.key] = decode(probe, self.master.upload(address, size_of(probe)), self.little)
-        except XcpError as exc:
+                self.stamps[probe.key] = time.monotonic()
+            self._round_s = time.monotonic() - began
+        except Exception as exc:  # noqa: BLE001 - no error may end the thread: its values would stay for ever
             self._open = False
             self.errors += len(self.values) == len(self.items)
             self.last_error = str(exc)
+
+    def stale(self, key: str) -> bool:
+        """True when the value was read once and not again for several periods: the node does not answer."""
+        limit = max(STALE_MIN_S, 5 * self.period_s, 3 * self._round_s)
+        stamp = self.stamps.get(key)
+        return stamp is not None and time.monotonic() - stamp > limit
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -119,5 +171,5 @@ class Poller:
             self._open = False
             try:
                 self.master.close()
-            except XcpError as exc:
+            except Exception as exc:  # noqa: BLE001 - closing must go on whatever the bus does
                 self.last_error = str(exc)

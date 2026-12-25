@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from collections.abc import Iterable, Mapping
@@ -20,6 +21,12 @@ _NO_STATE = {"None", "NONE"}
 def safe_child(folder: Path, name: str) -> Path | None:
     """The entry `name` directly below folder, or None when the name could leave the folder."""
     if not SAFE_ID.fullmatch(name):
+        return None
+    try:
+        # Only a listed name: Windows takes CON, NUL or "x." for a device or another file.
+        if name not in os.listdir(folder):
+            return None
+    except OSError:
         return None
     path = folder / name
     return path if path.resolve().parent == folder.resolve() else None

@@ -4,15 +4,19 @@
 from __future__ import annotations
 
 import os
+import queue
 import shutil
 import signal
 import subprocess
 import sys
+import threading
 from collections.abc import Mapping, Sequence
+from concurrent.futures import Future
 from pathlib import Path
+from typing import Any
 
 from xil.contract import Probe
-from xil.engine.realtime import elf, xcp
+from xil.engine.realtime import elf, winjob, xcp
 
 REPO = Path(__file__).resolve().parents[3]
 _LAUNCH = Path(__file__).with_name("launch.py")
@@ -38,6 +42,33 @@ def find_program(text: str, folder: Path) -> str:
         if candidate.is_file():
             return str(candidate.resolve())
     raise FileNotFoundError(f"program {text!r} not found: looked for {path} and {built}")
+
+
+_SPAWNERS: dict[int, queue.Queue] = {}
+_SPAWNERS_LOCK = threading.Lock()
+
+
+def _spawn_forever(jobs: queue.Queue) -> None:
+    while True:
+        done, command, options = jobs.get()
+        try:
+            done.set_result(subprocess.Popen(command, **options))
+        except BaseException as exc:  # noqa: BLE001 - the caller gets it
+            done.set_exception(exc)
+
+
+def _spawn(command: Sequence[str], **options: Any) -> subprocess.Popen:
+    """Start from one thread that lives as long as this process: Linux ties the death signal to the starting thread."""
+    if not sys.platform.startswith("linux"):
+        return subprocess.Popen(command, **options)
+    with _SPAWNERS_LOCK:
+        jobs = _SPAWNERS.get(os.getpid())  # by process: a forked child has no thread of its parent
+        if jobs is None:
+            jobs = _SPAWNERS[os.getpid()] = queue.Queue()
+            threading.Thread(target=_spawn_forever, args=(jobs,), daemon=True, name="xil-spawner").start()
+    done: Future = Future()
+    jobs.put((done, command, options))
+    return done.result()
 
 
 def can_isolate(folder: Path) -> bool:
@@ -66,13 +97,16 @@ class Program:
 
     def start(self) -> None:
         command = self.command
-        if self.isolate:
+        if sys.platform.startswith("linux"):
             private = self.folder / "tmp"
-            private.mkdir(exist_ok=True)
-            command = [sys.executable, "-I", str(_LAUNCH), str(private), *command]
+            if self.isolate:
+                private.mkdir(exist_ok=True)
+            command = [sys.executable, "-I", str(_LAUNCH), str(os.getpid()), str(private) if self.isolate else "-",
+                       *command]
         with open(self.folder / "output.log", "ab") as log:
-            self.process = subprocess.Popen(command, cwd=self.folder, env=self.env, stdin=subprocess.DEVNULL,
-                                            stdout=log, stderr=subprocess.STDOUT)
+            self.process = _spawn(command, cwd=self.folder, env=self.env, stdin=subprocess.DEVNULL, stdout=log,
+                                  stderr=subprocess.STDOUT)
+        winjob.end_with_this_process(self.process)
         self.reported = False
 
     def exit_code(self) -> int | None:
@@ -141,4 +175,9 @@ class XcpProbes:
         return self.poller.values
 
     def read(self, key: str) -> tuple[float, ...]:
-        return self.poller.values.get(key, (0.0,) * self.places[key][0].count)
+        """Zeros before the first reading and when the node stopped answering: a silent node drives nothing."""
+        zeros = (0.0,) * self.places[key][0].count
+        return zeros if self.poller.stale(key) else self.poller.values.get(key, zeros)
+
+    def silent(self) -> bool:
+        return any(self.poller.stale(key) for key in self.places)

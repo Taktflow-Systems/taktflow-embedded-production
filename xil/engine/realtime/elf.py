@@ -9,6 +9,9 @@ from pathlib import Path
 
 _ET_DYN = 3
 _SHT_SYMTAB = 2
+_SHT_NOTE = 7
+_SHF_ALLOC = 2
+_NT_GNU_BUILD_ID = 3
 _STT_OBJECT = 1
 
 
@@ -20,6 +23,7 @@ class Image:
     pie: bool
     little: bool
     symbols: dict[str, set[tuple[int, int]]]
+    build_id: tuple[int, bytes] | None = None  # (address, bytes) of a GNU build identifier that is loaded with the program
 
     def lookup(self, name: str) -> tuple[int, int]:
         """(address, size) of a data symbol; a name with none or several places is an error."""
@@ -46,7 +50,23 @@ def read(path: str | Path) -> Image:
     for section in sections:
         if section[1] == _SHT_SYMTAB:
             _symbols(data, order, wide, section, sections[section[6]][4], symbols)
-    return Image(path, kind == _ET_DYN, little, symbols)
+    build_id = None
+    for section in sections:
+        _name, kind_of, flags, address, offset, size = section[:6]
+        if kind_of == _SHT_NOTE and flags & _SHF_ALLOC:
+            build_id = build_id or _build_id(data[offset:offset + size], order, address)
+    return Image(path, kind == _ET_DYN, little, symbols, build_id)
+
+
+def _build_id(notes: bytes, order: str, address: int) -> tuple[int, bytes] | None:
+    at = 0
+    while at + 12 <= len(notes):
+        name_size, size, kind = struct.unpack_from(order + "III", notes, at)
+        value = at + 12 + (name_size + 3 & ~3)
+        if kind == _NT_GNU_BUILD_ID and notes[at + 12:at + 12 + name_size] == b"GNU\0" and size:
+            return address + value, notes[value:value + size]
+        at = value + (size + 3 & ~3)
+    return None
 
 
 def _symbols(data: bytes, order: str, wide: bool, section: tuple, names: int,

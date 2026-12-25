@@ -82,7 +82,9 @@ export function campaignView(main) {
     }
     charts = [growth("Coverage over time", c.history, "features", "features seen"),
       growth("Findings over time", c.history, "findings", "findings")];
-    const head = h("p", { class: "muted" }, `World ${c.status.world || "unknown"}, seed ${c.status.seed ?? "–"}`);
+    const head = h("div", null,
+      c.status.state === "failed" && h("p", { role: "alert" }, `⚠ The campaign failed: ${c.status.error || "no reason given"}`),
+      h("p", { class: "muted" }, `World ${c.status.world || "unknown"}, seed ${c.status.seed ?? "–"}`));
     holder.replaceChildren(head, tiles(c), h("div", { class: "grid" }, charts.map((chart) => chart.node)),
       h("div", { class: "grid" }, outcomes(c.status.counts), workers(c.status.workers)));
     charts.forEach((chart) => chart.draw());

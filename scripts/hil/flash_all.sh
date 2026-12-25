@@ -7,8 +7,8 @@
 #   ./scripts/hil/flash_all.sh [--build-only]
 #
 # Flashes in order: SC (TMS570), CVC, FZC, RZC (STM32)
-# Note: If multiple Nucleo boards are connected, OpenOCD selects by serial.
-#       Set OPENOCD_SERIAL_CVC, OPENOCD_SERIAL_FZC, OPENOCD_SERIAL_RZC env vars.
+# Note: With more than one ST-Link attached set STLINK_CVC, STLINK_FZC and STLINK_RZC; XDS110_SC names the SC
+#       probe. A script that cannot name one board fails and writes nothing.
 
 set -euo pipefail
 

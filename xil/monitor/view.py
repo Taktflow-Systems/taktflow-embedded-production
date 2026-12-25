@@ -64,6 +64,7 @@ class Collector:
         self.first_us: int | None = None
         self.end_us = 0
         self.frames = 0
+        self._timing: dict[str, Any] | None = None
 
     def feed(self, item: Frame | Event, signals: Mapping[str, float] | None) -> None:
         self.first_us = item.t_us if self.first_us is None else self.first_us
@@ -81,7 +82,13 @@ class Collector:
         elif item.kind == "verdict":
             self.verdicts.append({"t_us": item.t_us, "oracle": item.source, **item.data})
         else:
-            self.notes.append({"t_us": item.t_us, "kind": item.kind, "source": item.source, "data": dict(item.data)})
+            note = {"t_us": item.t_us, "kind": item.kind, "source": item.source, "data": dict(item.data)}
+            # The wall-clock engine repeats its summary; only the newest is worth a line.
+            if "timing" in item.data:
+                if self._timing in self.notes:
+                    self.notes.remove(self._timing)
+                self._timing = note
+            self.notes.append(note)
 
     def prune(self, before_us: int) -> None:
         for points in (*self.signals.values(), *self.truth.values()):

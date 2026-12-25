@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Console, live world and telemetry, on a state folder written by the campaign's own classes and the toy world."""
 
+import builtins
 import http.client
+import io
 import json
 import os
 import re
@@ -18,6 +20,7 @@ from xil.explore.coverage import Coverage
 from xil.explore.findings import Findings
 from xil.monitor import mqtt, server
 from xil.monitor.live import LiveSession
+from xil.monitor.runs import Runs
 from xil.monitor.state import StateDir, coverage_view, feature_counts
 from xil.monitor.view import Collector, state_signal, thin
 from xil.record.recorder import Recorder
@@ -387,3 +390,123 @@ def test_an_unreachable_broker_is_said_with_the_reason(campaign, paho, capsys):
 def test_a_folder_without_a_campaign_is_said(tmp_path, paho, capsys):
     assert publish_once(tmp_path) == 1
     assert "no status.json" in capsys.readouterr().err
+
+
+# ---- review findings C1 to C3 ----
+
+HOSTILE = ["/static/%5C%5Cattacker.invalid%5Cshare%5Cx.js", "/static///attacker.invalid/share/x.js",
+           "/static/%5C%5C%3F%5CUNC%5Cattacker.invalid%5Cs%5Cx.js", "/static/%5C%5C.%5CPhysicalDrive0.js",
+           "/static/Q:attacker.js", "/static/app.js::$DATA", "/static/app.js:attacker", "/static/CON.js",
+           "/static/app.js.", "/static/app.js%20", "/static/APP.JS", "/static/NUL", "/static/attacker%00.js",
+           "/api/runs/CON", "/api/runs/NUL", "/api/runs/COM1.x", "/api/findings/CON", "/api/findings/NUL",
+           "/api/runs/Q:attacker", "/api/findings/abc::$DATA"]
+_TOKENS = ("attacker", "physicaldrive", "::$data", ":attacker", os.sep + "con", "/con", os.sep + "nul", "/nul", "com1",
+           "app.js.", "app.js ", "app.js:")
+
+
+@pytest.fixture()
+def file_calls(monkeypatch):
+    """Every path a file call is given; a hostile one is refused before the call, so nothing leaves this host."""
+    seen = []
+
+    def spy(real):
+        def call_it(path, *args, **kwargs):
+            if isinstance(path, (str, bytes, os.PathLike)):
+                text = os.fsdecode(path)
+                seen.append(text)
+                if any(token in text.lower() for token in _TOKENS) or text.lower().endswith("app.js"):
+                    if not text.endswith(os.path.join("static", "app.js")):
+                        raise OSError(f"intercepted {text!r}")
+            return real(path, *args, **kwargs)
+
+        return call_it
+
+    def start():
+        for module, names in ((os, "stat lstat open listdir scandir"), (os.path, "realpath isfile isdir exists"),
+                              (io, "open"), (builtins, "open")):
+            for name in names.split():
+                monkeypatch.setattr(module, name, spy(getattr(module, name)))
+        return seen
+
+    return start
+
+
+@pytest.mark.parametrize("path", HOSTILE)
+def test_no_request_makes_a_file_call_outside_the_two_folders(campaign, serve, file_calls, path):
+    made = serve(campaign[0])
+    seen = file_calls()
+    status = call(made, path)[0]
+    roots = [os.path.normcase(str(root)) for root in (server.STATIC, campaign[0])]
+    outside = [text for text in seen
+               if not any(os.path.normcase(text) == root or os.path.normcase(text).startswith(root + os.sep)
+                          for root in roots)]
+    hostile = [text for text in seen if any(token in text.lower() for token in _TOKENS)]
+    assert (status, outside, hostile) == (404, [], [])
+
+
+def many_runs(folder: Path, count: int) -> None:
+    """Passing runs without a stream, all newer than the run of the finding."""
+    store = RunStore(folder / "store")
+    record = json.loads(next((folder / "store" / "runs").glob("*/run.json")).read_text(encoding="utf-8"))
+    record["result"] = {**record["result"], "status": "pass", "verdicts": []}
+    for number in range(count):
+        store.save({**record, "times": {**record["times"], "started": record["times"]["started"] + number + 1}}, None)
+
+
+@pytest.fixture(scope="module")
+def crowded(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("crowded")
+    run_id = write_state(folder)
+    many_runs(folder, 601)
+    return folder, run_id
+
+
+def test_a_finding_keeps_its_replay_link_however_many_runs_exist(crowded, serve):
+    folder, run_id = crowded
+    made = serve(folder)
+    key = call(made, "/api/findings")[1][0]["key"]
+    detail = call(made, f"/api/findings/{key}")[1]
+    assert detail["run_id"] == run_id and detail["verdicts"][0]["status"] == "fail"
+
+
+def test_the_run_list_filters_by_status_and_pages(crowded, serve):
+    folder, run_id = crowded
+    made = serve(folder)
+    assert [row["run_id"] for row in call(made, "/api/runs?status=fail")[1]] == [run_id]
+    assert [row["run_id"] for row in call(made, "/api/runs?kept=1")[1]] == [run_id]
+    first, second = call(made, "/api/runs")[1], call(made, "/api/runs?offset=500")[1]
+    assert (len(first), len(second)) == (500, 102) and second[-1]["run_id"] == run_id
+    assert not {row["run_id"] for row in first} & {row["run_id"] for row in second}
+    assert len(call(made, "/api/runs?limit=10&offset=600&status=")[1]) == 2
+    assert len(call(made, "/api/runs?limit=x&offset=-3")[1]) == 500
+
+
+def test_without_the_index_the_folders_are_searched(tmp_path, serve):
+    run_id = write_state(tmp_path)
+    many_runs(tmp_path, 3)
+    (tmp_path / "store" / "index.sqlite").write_bytes(b"not a database")
+    made = serve(tmp_path)
+    key = call(made, "/api/findings")[1][0]["key"]
+    assert call(made, f"/api/findings/{key}")[1]["run_id"] == run_id
+    assert [row["run_id"] for row in call(made, "/api/runs?status=fail")[1]] == [run_id]
+    assert len(call(made, "/api/runs?offset=2")[1]) == 2
+
+
+def test_a_campaign_that_died_is_said_with_its_reason(tmp_path, serve):
+    (tmp_path / "status.json").write_text('{"state": "failed", "error": "20 engine failures"}', encoding="utf-8")
+    assert call(serve(tmp_path), "/api/campaign")[1]["status"]["error"] == "20 engine failures"
+    broker = Broker()
+    mqtt.Publisher(StateDir(tmp_path), broker).publish_once()
+    sent = broker.sent[0][1]
+    assert (sent["state"], sent["error"]) == ("failed", "20 engine failures")
+    assert "error" not in mqtt._status({"state": "running", "error": ""}, 1.0, 0.0)
+    for name in ("campaign.js", "app.js"):
+        assert "failed" in (server.STATIC / name).read_text(encoding="utf-8")
+
+
+def test_a_late_page_does_not_read_the_runs_before_it(crowded, serve, monkeypatch):
+    """Reading run.json of 9000 earlier runs took more than a minute with 10 000 stored."""
+    made = serve(crowded[0])
+    read, row = [], Runs._row
+    monkeypatch.setattr(Runs, "_row", staticmethod(lambda folder: read.append(folder) or row(folder)))
+    assert len(call(made, "/api/runs?offset=590&limit=5")[1]) == 5 and len(read) == 5

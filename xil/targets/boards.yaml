@@ -42,10 +42,10 @@ boards:
     mcu: STM32F413
     makefile: firmware/platform/stm32f4/Makefile.stm32f4
     target: rzc_f4
-    image: build/stm32f4/rzc_f4.elf
+    image: build/stm32f4/rzc_f4.bin
     elf: build/stm32f4/rzc_f4.elf
-    # The makefile cannot choose a probe, so flashing needs exactly one ST-Link attached.
-    flash: [make, -f, firmware/platform/stm32f4/Makefile.stm32f4, TARGET=rzc_f4, flash]
+    # Not the makefile's flash target: it cannot choose a probe. Build first, then this writes the built file.
+    flash: [st-flash, --serial, "{serial}", --reset, write, "{image}", "0x08000000"]
     reset: [st-flash, --serial, "{serial}", reset]
     identify: {probe: stlink, chipid: 0x463}
     heartbeat: {id: 0x012}
@@ -56,8 +56,8 @@ boards:
     makefile: firmware/platform/tms570/Makefile.tms570
     image: build/tms570/sc.elf
     elf: build/tms570/sc.elf
-    # The script takes no probe serial and there is no script that resets this board alone.
-    flash: [bash, scripts/hil/flash_tms570.sh, --flash-only]
+    # No script resets this board alone. Flashing needs exactly one XDS110 attached.
+    flash: [bash, scripts/hil/flash_tms570.sh, --flash-only, --serial, "{serial}"]
     identify: {probe: xds110}
     heartbeat: {id: 0x013}
   l552:

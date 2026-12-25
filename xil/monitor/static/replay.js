@@ -5,17 +5,53 @@ import { h, card, table, status, number, getJson, seconds } from "./dom.js";
 import { createRunView } from "./runview.js";
 
 const SPEEDS = [0.25, 0.5, 1, 2, 5, 10];
+const PAGE = 100;
 
 const startedAt = (run) => (run.started ? new Date(run.started * 1000).toLocaleString("en-GB") : run.run_id);
 
-function runList(main, runs) {
+function runList(main, gone) {
   const holder = h("div");
-  const only = h("input", { type: "checkbox", checked: runs.some((r) => r.kept) });
-  const draw = () => holder.replaceChildren(runTable(only.checked ? runs.filter((r) => r.kept) : runs));
-  only.addEventListener("change", draw);
+  const only = h("input", { type: "checkbox", checked: true });
+  const result = h("select", { "aria-label": "Result" }, h("option", { value: "" }, "every result"),
+    ["fail", "inconclusive", "pass"].map((value) => h("option", { value }, value)));
+  const newer = h("button", { type: "button" }, "← Newer");
+  const older = h("button", { type: "button" }, "Older →");
+  const shown = h("span", { class: "muted" });
+  let offset = 0;
+  let asked = 0;
+
+  async function draw() {
+    const mine = ++asked;
+    const query = new URLSearchParams({ offset, limit: PAGE, status: result.value, kept: only.checked ? "1" : "0" });
+    try {
+      const runs = await getJson(`/api/runs?${query}`);
+      if (gone() || mine !== asked) return;
+      holder.replaceChildren(runTable(runs));
+      shown.textContent = runs.length ? `runs ${offset + 1} to ${offset + runs.length}, newest first` : "";
+      newer.disabled = offset === 0;
+      older.disabled = runs.length < PAGE;
+    } catch {
+      holder.replaceChildren(h("p", { role: "alert" }, "⚠ The runs cannot be read."));
+    }
+  }
+
+  const fromStart = () => {
+    offset = 0;
+    draw();
+  };
+  only.addEventListener("change", fromStart);
+  result.addEventListener("change", fromStart);
+  newer.addEventListener("click", () => {
+    offset = Math.max(0, offset - PAGE);
+    draw();
+  });
+  older.addEventListener("click", () => {
+    offset += PAGE;
+    draw();
+  });
+  main.append(card("Stored runs", h("div", { class: "row" }, h("label", null, only, "Only runs with a kept stream"),
+    h("label", null, "Result ", result), newer, older, shown), holder));
   draw();
-  main.append(card(`Stored runs (${runs.length})`,
-    h("div", { class: "row" }, h("label", null, only, "Only runs with a kept stream")), holder));
 }
 
 function runTable(runs) {
@@ -26,7 +62,7 @@ function runTable(runs) {
     { label: "Result", cell: (r) => status(r.status) },
     { label: "Simulated", num: true, cell: (r) => `${number(r.simulated_s)} s` },
     { label: "Stream", cell: (r) => (r.kept ? "kept" : "not kept") },
-  ], runs, "The run store has no such run.");
+  ], runs, "No stored run passes the filter.");
 }
 
 // A passing run in simulated time keeps no stream: its scenario gives the same run again.
@@ -134,10 +170,7 @@ export function replayView(main, [runId]) {
   }
 
   if (runId) loadRun();
-  else {
-    getJson("/api/runs").then((runs) => !gone && runList(main, runs))
-      .catch(() => main.append(card("Runs", h("p", { role: "alert" }, "⚠ The runs cannot be read."))));
-  }
+  else runList(main, () => gone);
   return {
     destroy() {
       gone = true;
