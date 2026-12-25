@@ -133,7 +133,8 @@ rules:
       150 ms of TSR-027 is tolerated and not judged.
     trigger: {loss: CVC_Heartbeat, missing_ms: 150}
     unless: *down_cvc_lost
-    armed_when: &operating {signal: Vehicle_State.Mode, in: [RUN, DEGRADED, LIMP]}
+    # Also in SAFE_STOP: a CVC that stopped the vehicle and then died could start again with a closed relay.
+    armed_when: &supervised {signal: Vehicle_State.Mode, in: [RUN, DEGRADED, LIMP, SAFE_STOP, SHUTDOWN]}
     response: &relay_open {signal: truth.relay_closed, eq: 0}
     limit_ms: 100
     late_ms: 205
@@ -147,7 +148,7 @@ rules:
       150 ms of TSR-027 is tolerated and not judged.
     trigger: {loss: FZC_Heartbeat, missing_ms: 150}
     unless: *down_fzc_lost
-    armed_when: *operating
+    armed_when: *supervised
     response: *relay_open
     limit_ms: 100
     late_ms: 205
@@ -161,7 +162,7 @@ rules:
       150 ms of TSR-027 is tolerated and not judged.
     trigger: {loss: RZC_Heartbeat, missing_ms: 150}
     unless: *down_rzc_lost
-    armed_when: *operating
+    armed_when: *supervised
     response: *relay_open
     limit_ms: 100
     late_ms: 205
@@ -171,7 +172,7 @@ rules:
     requirement: SG-008
     why: An actuated emergency stop must reach the safe state within the 100 ms of SG-008.
     trigger: {stimulus: driver.estop, with: {active: true}}
-    armed_when: *operating
+    armed_when: &operating {signal: Vehicle_State.Mode, in: [RUN, DEGRADED, LIMP]}
     response: &safe
       any:
         - {signal: truth.relay_closed, eq: 0}
@@ -219,14 +220,12 @@ rules:
     requirement: TSR-009
     why: >-
       From 60 degrees C the current is derated and the vehicle state is DEGRADED (LIMP from 80, SAFE_STOP from 100).
-      Judged from 61 so that sensor noise is not judged, within the 500 ms of SG-006. With the relay open the motor
-      has no power and there is nothing to derate; a CVC that is down cannot change its state either.
+      Judged from 61 so that sensor noise is not judged, within the 500 ms of SG-006. While the relay is open the motor
+      has no power and there is nothing to derate; the limit starts again when it closes.
     trigger: {when: {signal: truth.motor_temp_c, ge: 61}}
     armed_when: {signal: Vehicle_State.Mode, in: [RUN]}
-    response:
-      any:
-        - {signal: Vehicle_State.Mode, in: [DEGRADED, LIMP, SAFE_STOP, SHUTDOWN]}
-        - {signal: truth.relay_closed, eq: 0}
+    response: {signal: Vehicle_State.Mode, in: [DEGRADED, LIMP, SAFE_STOP, SHUTDOWN]}
+    aside_while: *relay_open
     # A disturbed Vehicle_State shows no new mode: the heartbeat of the CVC carries it too.
     stand_ins:
       - for: Vehicle_State
@@ -452,12 +451,13 @@ rules:
     requirement: SG-007
     why: >-
       FSR-011 and TSR-019: from 50 cm the FZC brakes with 50 percent. SG-007 gives 200 ms; the servo then holds
-      at least 10 percent. Judged on the true distance, so a lidar value the FZC never reads fails. With the relay
-      open the servo has no supply (TSR-029), which brake_with_open_relay reports. Judged for an obstacle that stays
+      at least 10 percent. Judged on the true distance, so a lidar value the FZC never reads fails. While the
+      relay is open the servo has no supply (TSR-029), which brake_with_open_relay reports. Judged for an obstacle that stays
       30 ms, three readings: the median filter of the FZC drops a single one (SG-005).
     trigger: {when: {signal: truth.obstacle_m, le: 0.5}, hold_ms: 30}
     armed_when: *operating
-    response: {any: [{signal: truth.brake_pct, ge: 10}, {signal: truth.relay_closed, eq: 0}]}
+    response: {signal: truth.brake_pct, ge: 10}
+    aside_while: *relay_open
     limit_ms: 200
     unless: *down_fzc
 
@@ -466,16 +466,14 @@ rules:
     requirement: SG-007
     why: >-
       FSR-011 and TSR-019: from 20 cm the FZC brakes fully and asks for motor cutoff, within the 200 ms of SG-007.
-      With the relay open the servo has no supply (TSR-029), which brake_with_open_relay reports. Held 30 ms as
-      for obstacle_braking.
+      Set aside while the relay is open and held 30 ms, both as for obstacle_braking.
     trigger: {when: {signal: truth.obstacle_m, le: 0.2}, hold_ms: 30}
     armed_when: *operating
     response:
-      any:
-        - all:
-            - {signal: truth.brake_pct, ge: 10}
-            - {signal: truth.drive_torque_nm, abs_le: 0.01}
-        - {signal: truth.relay_closed, eq: 0}
+      all:
+        - {signal: truth.brake_pct, ge: 10}
+        - {signal: truth.drive_torque_nm, abs_le: 0.01}
+    aside_while: *relay_open
     limit_ms: 200
     unless: *down_fzc
 
@@ -489,7 +487,8 @@ rules:
       brake_with_open_relay reports.
     trigger: {when: {signal: truth.obstacle_m, le: 0.5}, hold_ms: 200}
     armed_when: *operating
-    response: {any: [{signal: truth.brake_pct, ge: 49}, {signal: truth.relay_closed, eq: 0}]}
+    response: {signal: truth.brake_pct, ge: 49}
+    aside_while: *relay_open
     limit_ms: 450
     unless: [&down_brake {all: [{stimulus: plant.brake_stuck}]}, *down_fzc]
 
@@ -501,7 +500,8 @@ rules:
       second (plant parameter brake_rate_pct_s): 700 ms. Otherwise as obstacle_braking_force.
     trigger: {when: {signal: truth.obstacle_m, le: 0.2}, hold_ms: 200}
     armed_when: *operating
-    response: {any: [{signal: truth.brake_pct, ge: 99}, {signal: truth.relay_closed, eq: 0}]}
+    response: {signal: truth.brake_pct, ge: 99}
+    aside_while: *relay_open
     limit_ms: 700
     unless: [*down_brake, *down_fzc]
 
@@ -607,8 +607,10 @@ rules:
     stand_ins:
       - *cvc_mode_commands
       # Without Steering_Status the CVC cannot know: the local safe state SS-MOTOR-OFF answers, brake on, no torque.
+      # The full brake of that state takes the servo 500 ms; after the limit of this rule it has to be on its way.
       - for: Steering_Status
-        response: {all: [{signal: truth.brake_pct, gt: 0}, {signal: truth.drive_torque_nm, abs_le: 0.01}]}
+        by: [bus.drop, bus.flood]
+        response: {all: [{signal: truth.brake_pct, ge: 10}, {signal: truth.drive_torque_nm, abs_le: 0.01}]}
     limit_ms: 150
 
   - id: steering_centred_in_safe_state

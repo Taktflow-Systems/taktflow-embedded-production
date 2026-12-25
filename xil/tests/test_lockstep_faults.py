@@ -12,9 +12,9 @@ def stub(tmp_path_factory):
     return compile_stub(tmp_path_factory.mktemp("stub"))
 
 
-def world(stub, faults=(), until_ms=100):
+def world(stub, faults=(), until_ms=100, **options):
     """Two nodes; each (at_ms, action, args, for_ms) is applied at its time."""
-    engine = started([node(stub, "a", 0), node(stub, "b", 1)])
+    engine = started([node(stub, "a", 0), node(stub, "b", 1)], **options)
     items = []
     for at_ms, action, args, for_ms in faults:
         items += run(engine, at_ms)
@@ -89,6 +89,13 @@ def test_a_periodic_injector_keeps_one_waiting_frame_and_counts_the_replaced_one
     assert 1 <= len([t for t in injected if free < t <= free + 2000]) <= 3  # not the 20 it was offered during the flood
     replaced = [e.data for e in got if isinstance(e, Event) and e.data.get("state") == "replaced"]
     assert [(r["id"], 19 <= r["count"] <= 22) for r in replaced] == [(0x200, True)]
+
+
+def test_an_injected_frame_on_the_bus_is_not_replaced_any_more(stub):
+    """At 100 kbit/s a frame takes 1.1 ms: the second injector comes while the first frame is being sent."""
+    first, second = {"id": 0x200, "data": "01" * 8, "period_ms": 100}, {"id": 0x200, "data": "11" * 8, "period_ms": 100}
+    got = world(stub, [(15, "bus.inject", first, 40), (16, "bus.inject", second, 40)], bitrate=100_000)
+    assert [bytes(f.data)[0] for f in frames(got, 0x200) if f.src == "test"] == [0x01, 0x11]
 
 
 def test_a_delayed_injector_does_not_pile_up_behind_a_flood(stub):

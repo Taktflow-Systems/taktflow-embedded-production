@@ -159,7 +159,9 @@ optionally `with_actions`, a list of action names:
 With `with_actions` a row accepts the finding only when every step of its shrunk scenario is one of these actions,
 and no further scenario of it is free of all of them. With several rows for one signature, each scenario may have a
 row of its own. `needs_one_of` names those of the listed actions without which the row does not count: a shorted
-switch is known only together with a lost message (`needs_one_of: [bus.drop, bus.flood]`). Otherwise the report says `known signature, new cause` and
+switch is known only together with a lost message. An entry may name arguments, so that a lost message of somebody else
+does not count: `{do: [bus.drop, bus.delay], with: {id: 0x301}}` or `{do: bus.flood, at_most: {id: 0x301}}`. The report
+reads them from the scenario files of the finding. Otherwise the report says `known signature, new cause` and
 fails. A finding that is not shrunk yet still holds unrelated actions and may be reported this way. The cause is
 judged on the shrunk scenario: a second cause that also uses a listed action is only kept as a file under `more/`.
 Failures that did not repeat are listed below the table and do not change the exit code.

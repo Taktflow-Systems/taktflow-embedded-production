@@ -217,6 +217,11 @@ static int send_grant(struct xk *k, struct node *n)
     return sent == (ssize_t)(p - k->buf) ? 0 : -1;
 }
 
+struct choice {
+    uint64_t end;
+    int pending, source; /* one of them is -1 */
+};
+
 static void submit(struct xk *k, uint8_t src, const struct xp_frame *in, int periodic);
 static void deliver(struct xk *k, uint32_t to, uint8_t src, const struct xp_frame *f);
 
@@ -336,14 +341,19 @@ static void stand_still(struct fault *f, const struct last *last, struct xp_fram
     memcpy(frame->data, f->data, 8);
 }
 
+static uint64_t start_on(const struct xk *k, uint8_t bus);
+static struct choice next_on(const struct xk *k, uint8_t bus);
+
 /* A repeating injector has one mailbox per identifier, as a controller: newer data replaces the waiting frame.
  * Returns 1 when the frame went into that mailbox. */
 static int replace_waiting(struct xk *k, const struct xp_frame *f, uint64_t ready)
 {
     uint32_t kept = PENDING, i = 0;
+    /* The frame that is on the bus now cannot be changed any more. */
+    uint32_t sending = start_on(k, f->bus) < k->now ? (uint32_t)next_on(k, f->bus).pending : PENDING;
     while (i < k->npend) {
         struct pending *p = &k->pend[i];
-        if (!p->periodic || p->f.bus != f->bus || p->f.id != f->id || p->ready > k->now) {
+        if (i == sending || !p->periodic || p->f.bus != f->bus || p->f.id != f->id || p->ready > k->now) {
             i++;
         } else if (kept == PENDING) {
             kept = i++;
@@ -353,6 +363,7 @@ static int replace_waiting(struct xk *k, const struct xp_frame *f, uint64_t read
             if (p->seq > held->seq) *held = *p;
             held->replaced = lost;
             *p = k->pend[--k->npend];
+            if (sending == k->npend) sending = i;
         }
     }
     if (kept == PENDING || ready > k->now) return 0;
@@ -409,11 +420,6 @@ static uint32_t rank(uint32_t id)
     if (id & CAN_EFF_FLAG) return ((id & CAN_EFF_MASK) >> 18) << 19 | 1u << 18 | (id & 0x3FFFFu);
     return (id & CAN_SFF_MASK) << 19;
 }
-
-struct choice {
-    uint64_t end;
-    int pending, source; /* one of them is -1 */
-};
 
 /* When the bus starts its next frame: when it is free and something is ready; NEVER when nothing waits. */
 static uint64_t start_on(const struct xk *k, uint8_t bus)

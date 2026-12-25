@@ -20,7 +20,7 @@ from xil.explore.campaign import Campaign, CampaignError
 from xil.explore.coverage import Coverage
 from xil.explore.findings import Findings
 from xil.explore.mutate import Mutator
-from xil.explore.report import Accepted, known_as, known_findings
+from xil.explore.report import Accepted, known_as, known_findings, need
 from xil.explore.report import main as report
 from xil.explore.seam import commit_id
 from xil.explore.shrink import shrink
@@ -449,11 +449,26 @@ def test_a_further_occurrence_without_any_known_action_is_a_new_cause():
 
 
 def test_a_row_can_ask_for_the_action_that_makes_the_cause():
-    lost = Accepted(frozenset({"bus.drop", "bus.flood", "plant.short"}), frozenset({"bus.drop", "bus.flood"}))
+    lost = Accepted(frozenset({"bus.drop", "bus.flood", "plant.short"}), (need("bus.drop"), need("bus.flood")))
     row = {"signature": "s", "actions": ["bus.drop", "plant.short"]}
     assert known_as(row, {"s": [lost]}) == "yes"
     assert known_as({**row, "actions": ["plant.short"]}, {"s": [lost]}) == "known signature, new cause"
     assert known_as({**row, "more_actions": [["plant.short", "x.y"]]}, {"s": [lost]}) == "known signature, new cause"
+
+
+def test_a_row_can_name_the_arguments_of_the_causing_action():
+    lost = Accepted(frozenset({"bus.drop", "bus.flood", "plant.short"}),
+                    (need({"do": "bus.drop", "with": {"id": 0x301}}), need({"do": ["bus.flood"], "at_most": {"id": 0x301}})))
+
+    def judged(action, **args):
+        short = ("plant.short", {})
+        row = {"signature": "s", "stimuli": [[(action, args), short], [(action, args), short, ("x.y", {})]]}
+        return known_as(row, {"s": [lost]})
+
+    assert judged("bus.drop", id=0x301) == judged("bus.flood", id=0x100) == "yes"
+    assert judged("bus.drop", id=0x400) == judged("bus.flood", id=0x302) == "known signature, new cause"
+    # A status without arguments cannot prove the cause.
+    assert known_as({"signature": "s", "actions": ["bus.drop", "plant.short"]}, {"s": [lost]}) != "yes"
 
 
 def test_the_needed_actions_of_a_row_are_among_its_accepted_ones(tmp_path):
@@ -464,9 +479,9 @@ def test_the_needed_actions_of_a_row_are_among_its_accepted_ones(tmp_path):
         return known_findings(path)
 
     assert write(with_actions=["a.x", "b.y"], needs_one_of=["a.x"]) == {
-        "s": [Accepted(frozenset({"a.x", "b.y"}), frozenset({"a.x"}))]}
+        "s": [Accepted(frozenset({"a.x", "b.y"}), (need("a.x"),))]}
     for keys in ({"needs_one_of": ["a.x"]}, {"with_actions": ["b.y"], "needs_one_of": ["a.x"]},
-                 {"with_actions": ["b.y"], "needs_one_of": []}):
+                 {"with_actions": ["b.y"], "needs_one_of": []}, {"with_actions": ["b.y"], "needs_one_of": [{"with": {}}]}):
         with pytest.raises(ValueError):
             write(**keys)
 

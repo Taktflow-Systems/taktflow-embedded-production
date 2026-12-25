@@ -244,6 +244,11 @@ class Row:
         return bool(self.affects & set(reached))
 
 
+def _one_frame(action: str, args: Mapping[str, Any]) -> bool:
+    """An injection without a period is over at once, although it has no duration."""
+    return action == "bus.inject" and not args.get("period_ms")
+
+
 class Combination:
     """Stimuli that are all in force at once, for example two independent faults: {all: [rows], while_first}.
 
@@ -282,6 +287,8 @@ class Combination:
         back = self.boot_us + row.get("back_ms", 0) * 1000
         if action == "node.restart":
             return t_us + int(args.get("off_ms") or 0) * 1000 + back
+        if _one_frame(action, args):
+            return t_us + self.settle_us
         end = t_us + for_ms * 1000 + (back if action == "node.kill" else self.settle_us) if for_ms else _FOREVER
         if action == "node.freeze" and row.get("max_freeze_ms") is not None:
             end = min(end, t_us + row.get("max_freeze_ms") * 1000)
@@ -454,6 +461,8 @@ class Excuses:
         recovery = row.get("recovery_ms", 0) * 1000 + self.settle_us
         if action == "node.restart":
             return t_us + int(args.get("off_ms") or 0) * 1000 + self.boot_us + recovery
+        if _one_frame(action, args):
+            return t_us + recovery
         if not for_us:
             return _FOREVER
         if action == "node.kill":
@@ -686,15 +695,17 @@ def _trigger(spec: Any, ctx: Context, where: str):
 
 
 class _StandIn:
-    """Another sign of the response, accepted only while the scenario disturbs the message that normally shows it."""
+    """Another sign of the response, accepted only while the scenario disturbs the message that normally shows it.
+
+    by: the actions that count as such a disturbance, when not all of them do."""
 
     DISTURBING = ("bus.drop", "bus.delay", "bus.corrupt", "bus.replay", "bus.flood")
 
     def __init__(self, spec, ctx, where):
-        check_keys(spec, {"for", "response"}, set(), where)
+        check_keys(spec, {"for", "response"}, {"by"}, where)
         self.message = ctx.message(spec["for"], where).name
         self.condition = Condition(spec["response"], ctx, where)
-        self.disturbed = Excuser(ctx, self.DISTURBING)
+        self.disturbed = Excuser(ctx, spec.get("by", self.DISTURBING))
 
     def holds(self, values: Mapping[str, float], t_us: int) -> bool:
         return self.disturbed(self.message, t_us) and bool(self.condition.eval(values))
@@ -709,17 +720,22 @@ class Reaction(Rule):
     unless: a combination in force at the deadline sets the obligation aside; when it ends, the limit starts
     again. only_when: judged only while the combination is in force at the deadline.
 
+    aside_while: a condition that takes the means of the response away; the limit starts again when it ends.
+
     stand_ins: [{for: message, response}], see _StandIn."""
 
     REQUIRED = {"trigger", "response", "limit_ms"}
-    OPTIONAL = {"armed_when", "late_ms", "latch", "unless", "only_when", "reset_nodes", "stand_ins"}
+    OPTIONAL = {"armed_when", "late_ms", "latch", "unless", "only_when", "reset_nodes", "stand_ins",
+                "aside_while"}
 
     def setup(self, spec, ctx, where):
         self.trigger = _trigger(spec["trigger"], ctx, where)
         self.response = _Tracked(Condition(spec["response"], ctx, where))
         self.armed = _Tracked(Condition(spec["armed_when"], ctx, where)) if "armed_when" in spec else None
         self.stand_ins = [_StandIn(row, ctx, where) for row in spec.get("stand_ins", [])]
-        watched = [self.response.condition, *(row.condition for row in self.stand_ins)]
+        self.aside_while = Condition(spec["aside_while"], ctx, where) if "aside_while" in spec else None
+        watched = [self.response.condition, *(row.condition for row in self.stand_ins),
+                   *([self.aside_while] if self.aside_while else [])]
         self.watch = tuple(dict.fromkeys(key for condition in watched for key in condition.watch))
         self.limit_us = spec["limit_ms"] * 1000
         self.late_us = spec.get("late_ms", spec["limit_ms"]) * 1000
@@ -762,8 +778,14 @@ class Reaction(Rule):
             self.pending = self.aside_since = None  # the cause went away before anything could have reacted
         if start is not None and self.pending is None:
             self._open(start)
+        if self.pending is not None and self._without_means():
+            self.aside_since = self.pending if self.aside_since is None else self.aside_since
+            self.pending = t
         if self.pending is not None:
             self._resolve(t)
+
+    def _without_means(self) -> bool:
+        return bool(self.aside_while and self.aside_while.eval(self.values)) and not self.response.value
 
     def _open(self, start: int) -> None:
         already = self.response.value and self.response.since < start
@@ -834,6 +856,8 @@ class Reaction(Rule):
         self.feed(Event(t_us, "log", "end", {}), None)
         if self.pending is not None and self.only_when and self.only_when.until(t_us) is None:
             self.pending = None  # the combination it judges never came
+        if self.pending is not None and self._without_means():
+            self.pending = None
         if self.pending is not None and t_us > self.pending + self.limit_us and not self._set_aside(t_us):
             if self.answerable and not self.response.value:
                 self._failed(t_us, "")

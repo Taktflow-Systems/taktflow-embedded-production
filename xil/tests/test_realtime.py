@@ -605,3 +605,7 @@ def test_a_step_of_the_wall_clock_does_not_move_a_frame_in_time(step):
     later(0.002)
     assert age(stamp) == pytest.approx(0.002)  # stamped on the new clock
     assert age(17.0) == 0.0  # a device that counts from power-on
+    later(1.5)
+    stamp = clock["wall"]
+    later(2.0)  # long after the step only one clock is left, also for a frame that waited
+    assert age(stamp) == pytest.approx(2.0)

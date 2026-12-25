@@ -1229,6 +1229,8 @@ def test_a_flood_that_holds_back_the_steering_status_is_answered_by_the_local_sa
 
     flood = stimulus(995, "bus.flood", id=CTX.messages["Vehicle_State"].id)
     assert rule("steering_follows_command", stuck(10, flood), 1400) is PASS
+    late = stimulus(995, "bus.delay", id=CTX.messages["Steering_Status"].id, ms=1)
+    assert rule("steering_follows_command", stuck(10, late), 1400) is FAIL  # the CVC gets that status
     assert rule("steering_follows_command", stuck(0, flood), 1400) is FAIL
     assert rule("steering_follows_command", stuck(10), 1400) is FAIL
 
@@ -1237,6 +1239,49 @@ def test_a_cvc_that_reached_the_safe_state_before_it_died_needs_no_relay_backup(
     kill = stimulus(1150, "node.kill", node="cvc")
     assert rule("brake_fault_backup", brake_fault(mode(1020, SAFE_STOP), kill), 1500) is not FAIL
     assert rule("brake_fault_backup", brake_fault(mode(1020, DEGRADED), kill), 1500) is FAIL
+
+
+@pytest.mark.parametrize("state", [SAFE_STOP, SHUTDOWN])
+def test_a_heartbeat_lost_in_a_safe_state_opens_the_relay_too(state):
+    """A CVC that stopped the vehicle and then died could start again with a closed relay (FSR-016)."""
+    items = [mode(700, state), truth(700, relay_closed=1), *[frame(t, "CVC_Heartbeat") for t in range(800, 1001, 50)]]
+    assert rule("cvc_heartbeat_loss", items + held(1000, 1400, relay_closed=1), 1400) is FAIL
+    assert rule("cvc_heartbeat_loss", items + held(1000, 1080, relay_closed=1) + held(1090, 1400, relay_closed=0),
+                1400) is PASS
+
+
+@pytest.mark.parametrize("name, near", [
+    ("obstacle_braking", {"obstacle_m": 0.15, "drive_torque_nm": 1.0}),
+    ("obstacle_emergency", {"obstacle_m": 0.15, "drive_torque_nm": 1.0}),
+    ("obstacle_braking_force", {"obstacle_m": 0.15, "drive_torque_nm": 1.0}),
+    ("obstacle_emergency_force", {"obstacle_m": 0.15, "drive_torque_nm": 1.0}),
+    ("derating_degrades_state", {"motor_temp_c": 90})])
+def test_a_relay_that_closes_again_asks_for_the_reaction_again(name, near):
+    far = {"obstacle_m": 10.0, "motor_temp_c": 20, "drive_torque_nm": 0.0}
+
+    def seen(closed_again_at):
+        return [mode(900, RUN), truth(900, brake_pct=0, relay_closed=1, **far), *held(1000, 3000, brake_pct=0, **near),
+                *[truth(t, relay_closed=int(not 1050 <= t < closed_again_at)) for t in range(1005, 3000, 10)]]
+
+    assert rule(name, seen(1300), 3000) is FAIL
+    assert rule(name, seen(9999), 3000) is not FAIL
+
+
+def test_one_injected_frame_excuses_no_more_than_its_own_time():
+    def braked(at_ms):
+        items = [mode(100, RUN), *commands(100, 9000, 0), truth(100, brake_pct=0, obstacle_m=10.0),
+                 stimulus(995, "bus.inject", id=CTX.messages["Brake_Command"].id, data="ffffffffffffffff")]
+        return rule("no_brake_without_command", items + held(at_ms, 9000, brake_pct=60), 9000)
+
+    assert braked(7000) is FAIL
+
+    def event(at_ms):
+        items = [mode(900, RUN), truth(900, relay_closed=1),
+                 stimulus(950, "bus.inject", id=CTX.messages["Brake_Fault"].id, data="ffffffff")]
+        return rule("brake_fault_event_reaction", items + [frame(at_ms, "Brake_Fault", FaultType=1),
+                                                          mode(at_ms + 200, RUN)], at_ms + 500)
+
+    assert event(5000) is FAIL
 
 
 def test_a_cvc_that_starts_again_is_a_dead_one_for_a_brake_fault():

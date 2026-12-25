@@ -12,6 +12,7 @@ from typing import Any
 import can
 
 _STAMP_TRUST_S = 5.0
+_STEP_WAIT_S = 1.0  # after that no frame from before a step is still waiting
 _CLOCK_SET_S = 0.002  # a larger change of the wall clock between two frames is a step, not a drift
 
 
@@ -22,14 +23,16 @@ class StampAge:
     def __init__(self, wall: Callable[[], float] = time.time, steady: Callable[[], float] = time.monotonic):
         self._wall, self._steady = wall, steady
         self._offset = self._before = wall() - steady()
+        self._set_at = float("-inf")
 
     def __call__(self, stamp: float) -> float:
         now = self._steady()
         offset = self._wall() - now
         if abs(offset - self._offset) > _CLOCK_SET_S:
-            self._before = self._offset
+            self._before, self._set_at = self._offset, now
         self._offset = offset
-        ages = [now + known - stamp for known in (offset, self._before)]
+        clocks = (offset, self._before) if now - self._set_at < _STEP_WAIT_S else (offset,)
+        ages = [now + known - stamp for known in clocks]
         return min((age for age in ages if 0 <= age < _STAMP_TRUST_S), default=0.0)
 
 
