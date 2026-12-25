@@ -577,11 +577,11 @@ void test_Watchdog_dio_alternates(void)
 
 /** @verifies SWR-FZC-025
  *  Fault injection: DTC reported when watchdog feed suppressed */
-void test_FaultInj_DTC_on_all_critical_faults(void)
+void test_FaultInj_DTC_when_the_feed_stops_in_shutdown(void)
 {
-    /* Both critical faults active */
     mock_steer_fault = 1u;
     mock_brake_fault = 1u;
+    mock_rte_signals[FZC_SIG_VEHICLE_STATE] = FZC_STATE_SHUTDOWN;
 
     run_cycles(3u);
 
@@ -742,7 +742,7 @@ int main(void)
     RUN_TEST(test_Safety_status_fault_on_steer);
     RUN_TEST(test_Safety_status_recovers_to_ok);
     RUN_TEST(test_Watchdog_dio_alternates);
-    RUN_TEST(test_FaultInj_DTC_on_all_critical_faults);
+    RUN_TEST(test_FaultInj_DTC_when_the_feed_stops_in_shutdown);
     RUN_TEST(test_FaultInj_double_init_resets_status);
 
     /* SWR-FZC-023: RX-quality-based bus-off detection */

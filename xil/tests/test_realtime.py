@@ -426,11 +426,12 @@ def _seven_programs():
         made.start(manifest.nodes, [Probe("cvc", "current_state")], 1)
         for can_id, data in sensors:
             made.apply(stimulus("bus.inject", id=can_id, data=data.hex(), period_ms=20))
-        # A lidar that says the same 50 times is a stuck one (SSR-FZC-013), so every second value differs
+        # A lidar that says the same 50 times is a stuck one (SSR-FZC-013). With one period for both values a late host
+        # could send them together each time, and the FZC would only ever see the second one.
         now, state, reached = 10_000, None, None
         made.advance(now)
         for can_id, data in sensor_frames(1002):
-            made.apply(stimulus("bus.inject", id=can_id, data=data.hex(), period_ms=20))
+            made.apply(stimulus("bus.inject", id=can_id, data=data.hex(), period_ms=26))
         while now < 20_000_000 and (reached is None or now < reached + 2_000_000):
             now += 10_000
             for frame in frames(made.advance(now), 0x100):
