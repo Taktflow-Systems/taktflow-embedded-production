@@ -562,9 +562,10 @@ shall maintain a per-ECU `stuck_degraded_cnt` counter that increments each main 
 when the ECU's OperatingMode is DEGRADED (2) or LIMP (3). The counter resets when the mode
 transitions back to RUN (1). If `stuck_degraded_cnt` exceeds 250 receptions (5 seconds at 20 ms heartbeat
 period; changed 2026-12-25, SD-02, was 100 at 50 ms, review open), the SC shall set the `content_fault` flag for that ECU, activate the corresponding fault
-LED (per SWR-SC-005 pattern), and invoke relay de-energize via SWR-SC-011. The threshold of 5
-seconds is intentionally longer than the heartbeat-timeout relay trigger (200 ms) so that
-legitimate degraded recovery is not penalized.
+LED (per SWR-SC-005 pattern) and report it in SC_Status (SWR-SC-030). The relay stays closed: DEGRADED and LIMP are
+states in which the vehicle may drive.
+
+**Changed 2026-12-25 (SD-40)**: "invoke relay de-energize via SWR-SC-011" is withdrawn. Review of the new text by the safety owner is open.
 
 ---
 
@@ -585,9 +586,7 @@ bits are simultaneously set. The counter resets when fewer than 2 bits are set. 
 was 20 at 50 ms, review open), the SC shall set the
 `content_fault` flag for that ECU and add `SC_FAULT_CONTENT` to `sc_fault_flags`. The content
 fault shall be reflected in the SC_Status broadcast (SWR-SC-030) but shall NOT by itself trigger
-relay de-energize — the relay is triggered only if the `stuck_degraded_cnt` threshold of
-SWR-SC-027 is also exceeded. This two-tier design allows the operator to observe a
-multi-fault-flag condition before SC escalates to relay action.
+relay de-energize (changed 2026-12-25, SD-40, review open).
 
 ---
 

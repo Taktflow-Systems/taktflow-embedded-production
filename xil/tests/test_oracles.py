@@ -174,8 +174,9 @@ def approach(distance, at_end, speed=1.0, appear_speed=None, *extra):
             *extra]
 
 
-def after_zone(*stimuli, zone_until=1200, request_at=2000, pct=30):
+def after_zone(*stimuli, zone_until=1200, request_at=2000, pct=30, pressed=True):
     """An obstacle in the braking zone from 1000 ms, then the given torque request."""
+    stimuli = (*stimuli, stimulus(500, "driver.pedal", pct=40)) if pressed else stimuli
     zones = [frame(t, "Lidar_Distance", ObstacleZone=2 if t < zone_until else 0) for t in range(1000, 2400, 50)]
     asked = [frame(t, "Torque_Request", Command_pct=0 if t < request_at else pct) for t in range(1000, 2400, 10)]
     return [*zones, *asked, *stimuli]
@@ -469,9 +470,11 @@ def test_a_world_on_wall_clock_time_may_forgive_its_host_a_few_late_intervals(co
     ((2000, 2100, 2130, 2160, 2260), 2130, FAIL),
     ((2000, 2100, 2300, 2400, 2500), 2300, FAIL),
     ((2000, 2100, 2130, 2330, 2430), 2130, FAIL),
-], ids=["relay-opens", "no-change", "early-again", "change-told-late", "gap-after-the-change"])
+    ((2000, 2100, 2130, 2160, 2190), "toggles", FAIL),
+], ids=["relay-opens", "no-change", "early-again", "change-told-late", "gap-after-the-change", "toggles"])
 def test_sc_status_may_come_early_only_with_a_relay_change(times, opens_at, status):
-    relay = [(t, 1) for t in range(0, 2000, 100)] + [(t, int(opens_at is None or t < opens_at)) for t in times]
+    after = [(t, n % 2 if opens_at == "toggles" else int(opens_at is None or t < opens_at)) for n, t in enumerate(times)]
+    relay = [(t, 1) for t in range(0, 2000, 100)] + after
     items = [frame(t, "SC_Status", RelayEnergized=value) for t, value in relay]
     failed = [v for v in cycle_verdicts(items, times[-1] + 20)
               if v.status is FAIL and v.message.startswith("SC_Status: interval")]
@@ -1518,14 +1521,14 @@ def test_an_open_relay_leaves_the_brake_servo_its_own_supply(name):
 
 @pytest.mark.parametrize("name", ["obstacle_braking", "obstacle_emergency",
                                   "obstacle_braking_force", "obstacle_emergency_force"])
-def test_a_frozen_fzc_is_set_aside_only_without_the_safety_controller(name):
-    """The FZC brakes; without it the SC opens the relay. Only both faults together leave the obstacle unanswered."""
-    base = obstacle(0.02, 0, end_ms=2000)
-    fzc = stimulus(1000, "node.freeze", node="fzc")
-    sc = stimulus(900, "node.freeze", node="sc")
-    assert rule(name, base + [fzc], 2000) is FAIL
-    assert rule(name, base + [sc], 2000) is FAIL
-    assert rule(name, base + [sc, fzc], 2000) is not FAIL
+def test_an_fzc_that_is_down_is_set_aside_and_one_that_is_back_has_to_brake(name):
+    """Accepted risk of the design, section 5: nobody else drives the brake servo."""
+    base = obstacle(0.02, 0, end_ms=4000)
+    assert rule(name, base + [stimulus(990, "node.freeze", node="fzc")], 4000) is not FAIL
+    assert rule(name, base + [stimulus(990, "node.freeze", for_ms=20, node="fzc")], 4000) is FAIL
+    assert rule(name, base + [stimulus(990, "node.freeze", for_ms=500, node="fzc")], 4000) is FAIL
+    assert rule(name, base + [stimulus(200, "node.restart", node="fzc", off_ms=0)], 4000) is FAIL
+    assert rule(name, base + [stimulus(900, "node.freeze", node="sc")], 4000) is FAIL
 
 
 def test_a_speed_above_the_range_of_the_signal_is_reported_as_its_maximum():
@@ -1661,7 +1664,9 @@ def test_with_the_relay_open_the_brake_is_on_after_200_ms_unless_its_supply_or_s
     assert rolling(310) is PASS and rolling(320) is FAIL
     assert rolling(600, stimulus(50, "plant.brake_supply", on=False)) is not FAIL
     assert rolling(600, stimulus(50, "plant.brake_supply", on=True)) is FAIL
-    assert rolling(600, stimulus(50, "node.kill", node="fzc")) is FAIL
+    assert rolling(600, stimulus(50, "node.kill", node="fzc")) is not FAIL  # accepted risk, while it is down
+    assert rolling(600, stimulus(50, "node.freeze", for_ms=20, node="fzc")) is FAIL
+    assert rolling(600, stimulus(50, "node.kill", node="rzc")) is FAIL
 
 
 def test_a_safety_controller_that_cannot_report_the_open_relay_leaves_450_ms():
@@ -1710,21 +1715,24 @@ def test_an_obstacle_that_appeared_where_the_car_can_stop_must_not_be_reached():
 
 @pytest.mark.parametrize("cause, expected", [
     (stimulus(500, "plant.brake_stuck"), PASS), (stimulus(500, "plant.brake_supply", on=False), PASS),
+    (stimulus(500, "plant.brake_supply", for_ms=100, on=False), PASS),
+    (stimulus(500, "plant.brake_supply", for_ms=90, on=False), FAIL),
     (stimulus(500, "env.grade", pct=-6), PASS), (stimulus(500, "env.grade", pct=-5), FAIL),
-    (stimulus(500, "env.grade", pct=10), FAIL), (stimulus(500, "node.kill", node="fzc"), FAIL),
+    (stimulus(500, "env.grade", pct=10), FAIL), (stimulus(500, "node.kill", node="fzc"), PASS),
+    (stimulus(500, "node.kill", node="rzc"), FAIL),
     (stimulus(500, "plant.sensor_bias", sensor="lidar_distance_cm", offset=900), PASS),
+    (stimulus(500, "plant.sensor_bias", sensor="lidar_distance_cm", offset=25), PASS),
+    (stimulus(500, "plant.sensor_bias", sensor="lidar_distance_cm", offset=24), FAIL),
     (stimulus(500, "plant.sensor_bias", sensor="lidar_distance_cm", offset=950), FAIL),
     (stimulus(500, "plant.sensor_bias", sensor="lidar_distance_cm", offset=-900), FAIL),
     (stimulus(500, "plant.sensor_bias", sensor="motor_rpm", offset=900), FAIL),
-], ids=["stuck", "no-supply", "downhill", "slight-downhill", "uphill", "fzc-alone", "reads-far", "out-of-range",
+], ids=["stuck", "no-supply", "supply-gone-for-a-while", "supply-blip", "downhill", "slight-downhill", "uphill", "fzc-down", "rzc-down", "reads-far", "reads-25-far",
+        "reads-24-far", "out-of-range",
         "reads-near", "speed-bias"])
 def test_only_what_the_design_accepts_explains_a_collision(cause, expected):
     """SD-05 is accepted only while the reading of the obstacle at 3 m stays within the 12 m of the lidar."""
     found = rule("no_collision", approach(3.0, 0.02) + [cause], 2000)
     assert (found is FAIL) is (expected is FAIL)
-    sc = stimulus(400, "node.freeze", node="sc")
-    both = [sc, stimulus(500, "node.freeze", node="fzc")]
-    assert rule("no_collision", approach(3.0, 0.02) + both, 2000) is not FAIL
 
 
 def test_the_torque_stays_zero_until_the_pedal_was_released_after_an_obstacle():
@@ -1738,7 +1746,11 @@ def test_the_torque_stays_zero_until_the_pedal_was_released_after_an_obstacle():
     early = [frame(1000, "Lidar_Distance", ObstacleZone=2), frame(1190, "Torque_Request", Command_pct=30),
              frame(1210, "Torque_Request", Command_pct=0)]
     assert rule(name, early, 1300) is PASS  # 200 ms to take the torque away
-    cutoff = [frame(1000, "Motor_Cutoff_Req", RequestType=1), frame(1100, "Motor_Cutoff_Req", RequestType=0),
+    first_press = stimulus(1900, "driver.pedal", pct=40)
+    assert rule(name, after_zone(first_press, pressed=False, zone_until=1400), 2400) is PASS  # never pressed before: released all along
+    in_zone = stimulus(1100, "driver.pedal", pct=40)
+    assert rule(name, after_zone(in_zone, pressed=False), 2400) is FAIL
+    cutoff = [stimulus(500, "driver.pedal", pct=40), frame(1000, "Motor_Cutoff_Req", RequestType=1), frame(1100, "Motor_Cutoff_Req", RequestType=0),
               *[frame(t, "Torque_Request", Command_pct=30) for t in range(1300, 1500, 10)]]
     assert rule(name, cutoff, 1500) is FAIL
     assert rule(name, cutoff + [stimulus(1150, "node.restart", node="cvc", off_ms=0)], 1500) is not FAIL

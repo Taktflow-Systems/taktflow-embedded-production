@@ -78,6 +78,11 @@ faults:
       all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], with: {node: rzc}, min_freeze_ms: 200}]
       while_first: true
 
+  # Accepted risk (safety-decisions.md section 5): while the FZC is down nobody drives the brake servo. Not longer: once
+  # it is back it has to brake.
+  brake_unit_down: &fzc_down
+    all: [{stimulus: [node.kill, node.freeze, node.restart], with: {node: fzc}, min_freeze_ms: 30, back_ms: 200}]
+
 # SD-25: safety-goals.md 5.1 is the source of the time limits (design section 4); ftti-complete.md and the DBC check
 # of the pipeline follow it, so no rule has a conflicting value left.
 conflicts: []
@@ -405,7 +410,7 @@ rules:
     requirement: FSR-026
     why: >-
       R1, TSR-052: more than 500 mA for 30 ms (SD-11) with a torque request of 0 or in a safe state opens the kill
-      relay, 5 ms release: 35 ms, which 10 ms plant samples show after 40 ms.
+      relay, 5 ms release: 35 ms after the state or the request, which 10 ms plant samples show up to 10 ms later.
     trigger:
       when:
         all:
@@ -421,7 +426,7 @@ rules:
         by: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.flood, node.kill, node.freeze, node.restart]
         response: *relay_open
         lag_ms: 100
-    limit_ms: 40
+    limit_ms: 45
     unless: *down_shorted
 
   - id: relay_closed_onto_current
@@ -496,7 +501,7 @@ rules:
     response: {signal: truth.brake_pct, ge: 10}
     limit_ms: 200
     unless: [&down_brake {all: [{stimulus: plant.brake_stuck}]},
-             &no_brake_supply {all: [{stimulus: plant.brake_supply, with: {"on": false}}]}, *down_fzc]
+             &no_brake_supply {all: [{stimulus: plant.brake_supply, with: {"on": false}}]}, *fzc_down]
 
   - id: obstacle_emergency
     kind: reaction
@@ -511,7 +516,7 @@ rules:
         - {signal: truth.brake_pct, ge: 10}
         - {signal: truth.drive_torque_nm, abs_le: 0.01}
     limit_ms: 200
-    unless: [*down_brake, *no_brake_supply, *down_fzc]
+    unless: [*down_brake, *no_brake_supply, *fzc_down]
 
   - id: obstacle_braking_force
     kind: reaction
@@ -524,7 +529,7 @@ rules:
     armed_when: *operating
     response: {signal: truth.brake_pct, ge: 49}
     limit_ms: 450
-    unless: [*down_brake, *no_brake_supply, *down_fzc]
+    unless: [*down_brake, *no_brake_supply, *fzc_down]
 
   - id: obstacle_emergency_force
     kind: reaction
@@ -536,7 +541,7 @@ rules:
     armed_when: *operating
     response: {signal: truth.brake_pct, ge: 99}
     limit_ms: 700
-    unless: [*down_brake, *no_brake_supply, *down_fzc]
+    unless: [*down_brake, *no_brake_supply, *fzc_down]
 
   - id: no_collision
     kind: approach
@@ -544,8 +549,9 @@ rules:
     why: >-
       An obstacle that appears at least as far away as the FZC starts to brake at that speed (SD-18), plus 15 cm, must
       not be reached: below 5 cm the speed is at most 0.1 m/s. Excused: a stuck brake, a lost brake supply, a lidar
-      that reads farther but inside its range (accepted risk, SD-05), a dead FZC with the SC down, and a downhill grade
-      of 6 percent or more (the distance of SD-18 assumes flat ground).
+      that reads at least 25 cm farther but inside its range (accepted risk, SD-05; less than that the emergency zone
+      makes up for), the FZC while it is down, and a downhill grade of 6 percent or more (accepted risk: the distance of
+      SD-18 assumes flat ground).
     obstacle: truth.obstacle_m
     speed: truth.speed_mps
     appears: env.obstacle
@@ -554,11 +560,13 @@ rules:
     contact_m: 0.05
     contact_speed: 0.1
     excused_by:
-      - {stimulus: plant.brake_stuck}
-      - {stimulus: plant.brake_supply, with: {"on": false}}
+      # The stop takes up to 1.4 s: 100 ms without brake explain a collision that comes later, too.
+      - {stimulus: plant.brake_stuck, min_for_ms: 100, recovery_ms: 1500}
+      - {stimulus: plant.brake_supply, with: {"on": false}, min_for_ms: 100, recovery_ms: 1500}
       - {stimulus: env.grade, at_most: {pct: -6}}
-    blind: {stimulus: plant.sensor_bias, with: {sensor: lidar_distance_cm}, argument: offset, per_m: 100, range: 1200}
-    unless: *down_fzc
+    blind: {stimulus: plant.sensor_bias, with: {sensor: lidar_distance_cm}, argument: offset, per_m: 100, range: 1200,
+            least: 25}
+    unless: *fzc_down
 
   - id: torque_after_obstacle
     kind: until_released
@@ -706,7 +714,11 @@ rules:
         - {signal: SC_Status.RelayEnergized, eq: 0}
         - &rolling {signal: truth.speed_mps, abs_gt: 0.1}
     require: &braked {signal: truth.brake_pct, ge: 10}
-    excused_by: [*brake_position, *no_supply]
+    excused_by: &no_brake_unit
+      - *brake_position
+      - *no_supply
+      # accepted risk, see brake_unit_down
+      - {stimulus: [node.kill, node.freeze, node.restart], with: {node: fzc}, min_for_ms: 30, recovery_ms: 0}
     settle_ms: 200
 
   - id: brake_with_silent_sc
@@ -717,7 +729,7 @@ rules:
       SC_Status as an open relay; with two cycles of 10 ms each for CVC and FZC and 50 ms for the servo that is 440 ms.
     while: {all: [{signal: truth.relay_closed, eq: 0}, *rolling]}
     require: *braked
-    excused_by: [*brake_position, *no_supply]
+    excused_by: *no_brake_unit
     settle_ms: 450
 
   - id: steering_follows_command

@@ -349,7 +349,7 @@ CM_ SG_ 769 Motor_Current_OvercurrentFlag "1=overcurrent detected (>25A sustaine
 CM_ SG_ 770 Motor_Temperature_WindingTemp1_C "Winding temperature sensor 1. 0.1 degC resolution. NTC thermistor.";
 CM_ SG_ 771 Battery_Status_BatteryVoltage_mV "Battery voltage in millivolts. Voltage divider ADC. 0-20000.";
 CM_ SG_ 771 Battery_Status_Level "Battery status enum. 0=critical_UV, 1=UV_warn, 2=normal, 3=OV_warn, 4=critical_OV.";
-CM_ SG_ 1280 DTC_Broadcast_Number "16-bit UDS DTC number (big-endian). Standard ISO 14229 format.";
+CM_ SG_ 1280 DTC_Broadcast_Number "24-bit UDS DTC number (big-endian). Standard ISO 14229 format.";
 CM_ SG_ 1280 DTC_Broadcast_ECU_Source "Source ECU. 1=CVC, 2=FZC, 3=RZC, 4=SC, 5=BCM, 6=ICU, 7=TCU.";
 
 

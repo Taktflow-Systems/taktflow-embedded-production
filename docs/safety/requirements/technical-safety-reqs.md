@@ -278,7 +278,9 @@ The RZC shall enforce a 10 degrees C hysteresis on recovery: motor re-enable aft
 - **Verification method**: Test (PIL + hardware test)
 - **Status**: draft
 
-The FZC shall read the steering angle feedback sensor (AS5048A) via SPI1 at a fixed rate of 100 Hz (10 ms period). The SPI clock shall be configured at 1 MHz. Each read shall include CRC validation of the sensor response. On SPI communication failure (no response within 500 us, CRC error, or parity error), the transaction shall be retried once. If the retry also fails, a steering sensor communication fault shall be declared.
+The FZC shall read the steering angle feedback sensor (AS5048A) via SPI1 at a fixed rate of 100 Hz (10 ms period). The SPI clock shall be configured at 1 MHz. Each read shall include CRC validation of the sensor response. On SPI communication failure (no response within 500 us, CRC error, or parity error), the last angle shall be held. Three failed readings in a row (30 ms), or two of three over 60 ms, shall declare a steering sensor communication fault.
+
+**Changed 2026-12-25 (SD-10)**: "retried once" to the text above. Review of the new text by the safety owner is open.
 
 **Rationale**: The 10 ms read rate provides sufficient update rate for the 100 ms FTTI of SG-003. CRC validation detects communication corruption at the physical layer.
 
@@ -772,7 +774,7 @@ FZC and RZC keep feeding at bus-off: brake and motor-off are latched there, and 
 
 If any condition fails, the watchdog shall not be toggled, and the TPS3823 shall reset the MCU after the timeout period expires.
 
-**Rationale**: Conditioning the watchdog feed on multiple self-check conditions transforms the watchdog from a simple hang detector into a broader firmware health monitor. A corrupted stack, RAM fault, or CAN failure will prevent the watchdog feed and cause a hardware reset.
+**Rationale**: Conditioning the watchdog feed on multiple self-check conditions transforms the watchdog from a simple hang detector into a broader firmware health monitor. A corrupted stack or a RAM fault will prevent the watchdog feed and cause a hardware reset, on CVC and SC a CAN failure too (SD-32).
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-TSR031 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies four preconditions for watchdog toggle: main loop completion, stack canary integrity, RAM test pattern verification, and CAN controller not bus-off. ASIL D is correct for FSR-017/SG-008. This mirrors the heartbeat conditioning pattern (TSR-026) but adds a RAM integrity check (condition 3), which is appropriate since the watchdog is the last-resort safety mechanism. The four conditions together transform the TPS3823 from a hang detector into a comprehensive firmware health monitor. Traces down to SSR-CVC-013, SSR-FZC-020, SSR-RZC-013, SSR-SC-008 are consistent across all four physical ECUs. The 1.6-second timeout provides substantial margin over the 10-50 ms main loop period.

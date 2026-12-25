@@ -1109,6 +1109,7 @@ class CycleTime(PerMessage):
         self.at_once = {key.split(".")[0]: key for key in keys}
         self.told: dict[str, Any] = {}
         self.changed: set[str] = set()  # messages whose last frame told a change
+        self.early: set[str] = set()  # messages whose last frame came early for that reason
         super().setup(spec, ctx, where)
         self.share, self.slack_us = spec["tolerance_pct"] / 100, spec["slack_ms"] * 1000
         self.startup_us = spec["startup_ms"] * 1000
@@ -1154,8 +1155,9 @@ class CycleTime(PerMessage):
         since, seen = self._counted_from(name, last), last
         if since != last:
             low, last = 0, since  # after a disturbance only the wait for the next frame counts
-        if name in self.changed:
-            low = 0
+        if name in self.changed and name not in self.early:
+            low = 0  # twice in a row is no single change any more
+        (self.early.add if low == 0 and t - last < self._bounds(info)[0] else self.early.discard)(name)
         previous, self.before[name] = self.before.get(name), seen
         # On a late host the frame after a late one comes early: both together still cover two periods.
         if self.allowed and t - last < low and previous is not None and t - previous >= 2 * low:
@@ -1552,7 +1554,7 @@ class Approach(Rule):
 
     Stimulus `appears` gives its distance (argument `distance_m`); it counts when at least the curve of the speed
     of that moment plus margin_m. Failure: obstacle <= contact_m while faster than contact_speed. blind: a sensor
-    offset that only reads farther, and keeps the obstacle within range, explains it (SD-05)."""
+    offset of at least `least` that keeps the obstacle within range explains it (SD-05)."""
 
     REQUIRED = {"obstacle", "speed", "appears", "distance", "margin_m", "contact_m", "contact_speed"}
     OPTIONAL = {"excused_by", "unless", "blind"}
@@ -1567,7 +1569,7 @@ class Approach(Rule):
         self.unless = _AnyOf(spec["unless"], ctx, where) if "unless" in spec else None
         self.blind = None
         if "blind" in spec:
-            row = check_keys(spec["blind"], {"stimulus", "with", "argument", "per_m", "range"}, set(), where)
+            row = check_keys(spec["blind"], {"stimulus", "with", "argument", "per_m", "range", "least"}, set(), where)
             self.blind = row
         self.offsets: list[tuple[int, float]] = []  # end, offset of a sensor that reads farther
         self.values: dict[str, float] = {}
@@ -1591,7 +1593,7 @@ class Approach(Rule):
     def _explained(self, t_us: int) -> bool:
         if self.excuses.covers(t_us) or (self.unless and self.unless.until(t_us) is not None):
             return True
-        return any(end > t_us and 0 < offset <= self.blind["range"] - self.armed * self.blind["per_m"]
+        return any(end > t_us and self.blind["least"] <= offset <= self.blind["range"] - self.armed * self.blind["per_m"]
                    for end, offset in self.offsets)
 
     def feed(self, item, signals):
@@ -1638,6 +1640,7 @@ class UntilReleased(Rule):
         self.values: dict[str, float] = {}
         self.active_since, self.latched_since, self.releases_at = None, None, None  # trigger true; not yet released
         self.entered, self.checked, self.bad, self.seen = 0, 0, None, False
+        self.pressed = False  # a pedal nobody pressed is released
 
     def _stimulus(self, item):
         args = item.data.get("args") or {}
@@ -1648,13 +1651,16 @@ class UntilReleased(Rule):
         pressed = args.get(self.argument, 0) >= self.below
         for_us = int(item.data.get("for_ms") or 0) * 1000
         self.releases_at = item.t_us + for_us if pressed and for_us else None
+        self.pressed = pressed
         if not pressed:
             self.latched_since = None
+        elif self.active_since is not None and self.latched_since is None:
+            self.latched_since = item.t_us
 
     def feed(self, item, signals):
         t = item.t_us
         if self.releases_at is not None and t >= self.releases_at:
-            self.latched_since, self.releases_at = None, None
+            self.latched_since, self.releases_at, self.pressed = None, None, False
         discarded = self.discarded(item, signals)
         if isinstance(item, Event) and item.kind == "stimulus":
             self._stimulus(item)
@@ -1666,9 +1672,10 @@ class UntilReleased(Rule):
             if not self.trigger.eval(self.values):
                 self.active_since = None
             elif self.active_since is None:
-                self.active_since = self.latched_since = t
+                self.active_since = t
+                self.latched_since = t if self.pressed else None
                 self.entered += 1
-        start = self.latched_since if self.latched_since is not None else self.active_since
+        start = self.active_since if self.active_since is not None else self.latched_since
         if not sample(item, signals, self.require.watch, self.values) or start is None or t - start <= self.settle_us:
             return
         held = self.require.eval(self.values)

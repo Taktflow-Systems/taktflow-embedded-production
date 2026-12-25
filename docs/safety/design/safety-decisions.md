@@ -30,7 +30,7 @@ S). This document gives the answer to each question, the reason, and the design 
 | SD-07 | The RZC switches the motor off and the CVC does not know | The CVC reads `Motor_Current.MotorEnable`: torque asked and motor off for 50 ms gives SAFE_STOP | R32, R33 |
 | SD-08 | Lost `Motor_Temperature` | DEGRADED | R34 |
 | SD-09 | Lost `Steering_Status` or `Brake_Status` | The CVC also reads the fault bits of `FZC_Heartbeat` | R35 |
-| SD-10 | One bad steering reading disables the servo | Three readings in a row (30 ms), then the latch | R30 |
+| SD-10 | One bad steering reading disables the servo | Three readings in a row (30 ms) or two of three, then the latch | R30 |
 | SD-11 | Creep guard has no margin | 30 ms instead of 20 ms | R2 |
 | SD-12 | The CVC leaves SAFE_STOP by itself | Never back to INIT; the way out is a power cycle | R31 |
 | SD-13 | RUN to LIMP, LIMP after cooling | Only over DEGRADED; LIMP holds until a restart | R13 |
@@ -57,6 +57,10 @@ S). This document gives the answer to each question, the reason, and the design 
 | SD-34 | Pedal already pressed when RUN begins | No torque until the pedal was in its dead zone once | review of SDP-03 |
 | SD-35 | Stored SAFE_STOP keeps the CVC in INIT after a restart (SWR-CVC-013) | Not built; a fault that is still present blocks the start (SD-14) | review of SDP-03 |
 | SD-36 | Motor back on after an overcurrent "by a CVC reset command" | Only a power cycle; that command does not exist | review of SDP-04 |
+| SD-37 | Motor back on after a stall, a wrong direction or an overtemperature | Only a power cycle | independent review, B5 |
+| SD-38 | A motor speed that is wrong shortens the braking distance | The closing speed of the lidar checks it | independent review, B1 |
+| SD-39 | One bad temperature reading ends the drive | Three in a row (300 ms), then motor off | independent review, B8 |
+| SD-40 | A zone that reports DEGRADED or LIMP for 5 s opens the relay (SWR-SC-027) | Withdrawn, it is only reported | independent review, A1 |
 
 ## 2. Corrections to the first answers
 
@@ -104,11 +108,17 @@ Reading the code for this design changed three answers:
 | Relay | 5 ms | 5 ms |
 | Lost heartbeats tolerated in a row | 1 | 2 |
 
-- A heartbeat may come 20 ms late after two lost ones before the timeout of 60 ms.
+- After two lost heartbeats the third may come up to 20 ms late: the timeout of 60 ms has begun then, the heartbeat cancels
+  its confirmation (SSR-SC-005). "Two lost, one good" for ever does not open the relay. The lost ones show as a flag
+  in `SC_Status`; its state FAULT is kept for faults that stay.
 - Bus load: three messages, 30 more frames a second each, about 130 bits: 12 kbit/s, 2.4 percent of 500 kbit/s.
 - The SC counts receptions for "stuck in DEGRADED" and "two fault bits": 100 becomes 250 and 20 becomes 50, so that the
   times stay 5 s and 1 s.
-- HIL builds keep their long timeouts.
+- HIL builds keep their long timeouts, leave out the reactions of section 3.5 and never open the relay; the build for the
+  demonstration on a PC without target timing has long timeouts too. Results of these two builds say nothing about the
+  decisions here.
+- A zone that stays in DEGRADED or LIMP (SD-40) shows as a content fault in `SC_Status`. SWR-SC-027 wanted the relay to
+  open after 5 s. It was never built, and it contradicts SD-13: LIMP can be driven until the next restart.
 
 ### 3.3 Current check of the Safety Controller (SD-03, SD-04, SD-06, SD-11)
 
@@ -126,6 +136,10 @@ Reading the code for this design changed three answers:
 - **Why 1000 mA**: the noise of the measurement is about 100 mA, a ramp step of the pedal is 0.5 percent a cycle (125 mA),
   and the measured value is up to 40 ms old. 500 mA of delay plus noise leaves a factor of two.
 - **Not covered**: a current sensor that reads low together with a shorted switch. That needs a second sensor.
+- **To be measured before a vehicle drives**: the checks take the current as proportional to the request, and the simulated
+  motor does exactly that. A PWM bridge without a current loop does not: little load gives too little current, a start or
+  a blocked wheel gives more. The 30 ms of the third check also have to cover the time the current needs to fall and the
+  age of the measurement. Measure the table on the motor, or give the RZC a current loop.
 - "Expected value near zero" in SSR-SC-011 is replaced by this table.
 
 ### 3.4 Motor protection of the RZC (SD-04, SD-24, SD-30)
@@ -137,7 +151,10 @@ Reading the code for this design changed three answers:
   the motor may start again. The extra conditions go away, as in the FZC (R30).
 - **Bus-off** (SD-32) was the fourth condition of SWR-RZC-023 and goes away for the same reason: the motor is latched off at
   bus-off, a reset forgets it.
-- **Overcurrent** (SD-36): the motor stays off until a power cycle.
+- **Overcurrent** (SD-36), **stall, wrong direction, overtemperature** (SD-37): the motor stays off until a power cycle.
+  The CVC goes to SAFE_STOP for each of them, and that ends only with a power cycle too (SD-12).
+- **Temperature sensor** (SD-39): a bad reading holds the last derating; a score of +2 for a bad and -1 for a good reading,
+  one every 100 ms, reaches the fault at 6. SG-006 gives 500 ms.
 - **Shoot-through** (SSR-RZC-016): both direction outputs are read back before and after each write. Both on: motor off
   until a power cycle. The STM32 port cannot read its outputs yet.
 
@@ -176,10 +193,12 @@ Reading the code for this design changed three answers:
 
 ### 3.6 Front zone: steering, brake, obstacle (SD-10, SD-18, SD-20 to SD-22)
 
-- **Steering**: a failed SPI reading or a command out of range counts; three cycles in a row disable the servo for good.
-  Meanwhile the last angle is held. The plausibility check keeps its own 50 ms.
+- **Steering**: a failed SPI reading or a command out of range counts: +2 for a bad cycle, -1 for a good one, at 6 the
+  servo is disabled for good. That is three in a row (30 ms) or two of three (60 ms); one of three is tolerated.
+  Meanwhile the last angle is held. The plausibility check keeps its own 50 ms; a cycle without a reading does not stop it.
 - **Brake feedback**: the expected position follows a slow healthy servo, up to 50 ms behind the command and at least 1
-  percent a cycle, for every command and not only in a lidar stop. The start of a stuck servo is found within 200 ms, a
+  percent a cycle, for every command and not only in a lidar stop. A servo at half its speed is healthy in this check. It
+  needs 125 ms more to half brake, which uses up a part of the 20 cm, see section 5. The start of a stuck servo is found within 200 ms, a
   position that moves away without a command within 30 ms.
 - **Obstacle**: the braking zone starts at a distance that depends on the speed *v* in cm/s:
 
@@ -190,6 +209,8 @@ Reading the code for this design changed three answers:
   - 0.72 m/s gives 50 cm, 1.4 m/s 94 cm, 1.77 m/s 127 cm, 3.35 m/s (top speed) 328 cm.
   - The warning zone starts 50 cm earlier, at 100 cm or more. The emergency zone stays 20 cm.
   - The speed is `Motor_Status.MotorSpeed_RPM`; the FZC becomes a receiver. Lost for 300 ms: 400 cm.
+  - A wrong speed (SD-38): the lidar gives a second one, the distance lost in 200 ms. When it is higher than 1.25 times the
+    motor speed plus 20 cm/s it is used instead. It is no fault, a person who walks towards the vehicle looks the same.
   - Mass, brake force, wheel and gear are assumptions of the simulation. They have to be measured on the vehicle.
 - **Watchdog**: SHUTDOWN is taken out of the conditions (SWR-FZC-023), and bus-off too (SD-32): the brake is latched on at
   bus-off, and an FZC after a reset does not brake before it has received a first command. SG-004 is ASIL D.
@@ -253,5 +274,9 @@ Nothing is bought by this document.
 | Current sensor reads low and a switch is shorted | SG-001, D | two faults | second current sensor |
 | The FZC itself fails: nobody drives the brake servo until its watchdog has reset it (1.6 s and its start) | SG-004, D | the SC removes the motor torque within 85 ms | second brake channel |
 | A brake command that jumps faster than every 100 ms hides a stuck servo | SG-004, D | no unit sends such a command | review with XP-51 |
+| Downhill: the braking distance assumes flat ground. From 6 percent on the vehicle may reach an obstacle | SG-007, C | demonstrator, flat closed area, person at the E-stop | slope sensor or a longer distance |
+| A brake servo at half its speed is not reported | SG-004, D | the vehicle still stops before the obstacle, with less distance left | measurement of the servo on the vehicle |
+| Motor current that does not follow the request opens the relay in normal driving: full brake, no steering | SG-002, SG-003 | nothing drives yet, section 3.3 asks for the measurement first | measured table or current loop |
+| The CVC does not check the checksum of `SC_Status`, only its counter | SG-008, C | the CAN checksum covers the way on the bus; a wrong relay bit lasts one message | E2E check of 0x013 in `Com` |
 | No brake without any 12 V supply | SG-004, D | motor torque is gone too | brake that holds without supply |
 | Lost brake command reacts after 110 ms | SG-004, D | note 2 of the functional safety concept | faster timeout with the brake input of XP-51 |

@@ -1257,7 +1257,7 @@ Upon heartbeat timeout detection for a specific ECU, the SC software shall drive
 - **Verified by**: TC-SC-008, TC-SC-009, TC-SC-010
 - **Status**: draft
 
-After detecting a heartbeat timeout (SSR-SC-003), the SC software shall start a confirmation timer of 20 ms. During the confirmation period, the SC shall continue monitoring for the missing heartbeat. If the heartbeat is not received by the end of the confirmation period (total elapsed: 60 ms timeout + 20 ms confirmation = 80 ms; the relay contacts open 5 ms later), the software shall call the kill relay de-energize function (SSR-SC-006). If a valid heartbeat is received during the confirmation period, the software shall cancel the confirmation timer and clear the timeout condition.
+After detecting a heartbeat timeout (SSR-SC-003), the SC software shall start a confirmation timer of 20 ms. During the confirmation period, the SC shall continue monitoring for the missing heartbeat. If the heartbeat is not received by the end of the confirmation period (total elapsed: 60 ms timeout + 20 ms confirmation = 80 ms; the relay contacts open 5 ms later), the software shall call the kill relay de-energize function (SSR-SC-006). If a valid heartbeat is received during the confirmation period, the software shall cancel the confirmation timer and clear the timeout condition; its flag in SC_Status and the LED may stay until three heartbeats in a row were received.
 
 **Changed 2026-12-25 (SD-02)**: confirmation 50 ms to 20 ms, total 200 ms to 80 ms. Review of the new text by the safety owner is open.
 
