@@ -18,6 +18,7 @@
 extern void Swc_Brake_Init(void);
 extern void Swc_Brake_MainFunction(void);
 extern void Can_MainFunction_Read(void);
+extern void Can_MainFunction_Write(void);
 extern void Com_MainFunction_Rx(void);
 extern void Swc_FzcCom_Receive(void);
 extern void Com_MainFunction_Tx(void);
@@ -256,6 +257,7 @@ static const Rte_SignalConfigType fzc_signal_config[FZC_SIG_COUNT] = {
 
 static const Rte_RunnableConfigType fzc_runnable_config[] = {
     /* func,                        periodMs, priority, seId */
+    { Can_MainFunction_Write,                      1u,    13u, 0xFFu },
     { Can_MainFunction_Read,                      10u,    12u, 0xFFu },
     { Com_MainFunction_Rx,                        10u,    11u, 0xFFu },
     { Swc_FzcCom_Receive,                         10u,    10u, 0xFFu },

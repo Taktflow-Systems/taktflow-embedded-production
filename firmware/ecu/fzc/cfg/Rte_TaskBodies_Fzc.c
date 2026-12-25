@@ -35,6 +35,7 @@
  * ================================================================== */
 
 /* Forward declarations for SWC/BSW runnables */
+extern void Can_MainFunction_Write(void);
 extern void Can_MainFunction_Read(void);
 extern void Com_MainFunction_Rx(void);
 extern void Swc_FzcCom_Receive(void);
@@ -48,6 +49,19 @@ extern void Can_MainFunction_BusOff(void);
 extern void Swc_FzcCanMonitor_Check(void);
 extern void Com_MainFunction_Tx(void);
 extern void Swc_Heartbeat_MainFunction(void);
+
+/**
+ * @brief   1 ms period-group task (1 runnable)
+ * @note    Activated by schedule table OS_TABLE_FZC_1MS at every
+ *          counter tick with tick % 1 == 0.
+ */
+void Os_Task_Fzc_1ms(void)
+{
+    Os_TaskMap_RunMappedFunctions(OS_TASK_FZC_1MS);
+
+    Can_MainFunction_Write();
+    (void)TerminateTask();
+}
 
 /**
  * @brief   10 ms period-group task (12 runnables)

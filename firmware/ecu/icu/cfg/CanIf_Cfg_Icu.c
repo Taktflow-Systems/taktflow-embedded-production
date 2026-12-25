@@ -18,8 +18,8 @@
 
 static const CanIf_TxPduConfigType icu_tx_pdu_config[] = {
     /* canId,       upperPduId,                                      dlc, hth */
-    { 0x014u,  ICU_COM_TX_ICU_HEARTBEAT,  4u, 0u },
-    { 0x500u,  ICU_COM_TX_DTC_BROADCAST,  8u, 0u },
+    { 0x014u,  ICU_COM_TX_ICU_HEARTBEAT,  4u, 1u },
+    { 0x500u,  ICU_COM_TX_DTC_BROADCAST,  8u, 2u },
 };
 
 #define ICU_CANIF_TX_PDU_COUNT  (sizeof(icu_tx_pdu_config) / sizeof(icu_tx_pdu_config[0]))

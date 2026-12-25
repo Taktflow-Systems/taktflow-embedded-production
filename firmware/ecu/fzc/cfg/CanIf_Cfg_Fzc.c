@@ -18,15 +18,15 @@
 
 static const CanIf_TxPduConfigType fzc_tx_pdu_config[] = {
     /* canId,       upperPduId,                                      dlc, hth */
-    { 0x011u,  FZC_COM_TX_FZC_HEARTBEAT,  4u, 0u },
-    { 0x200u,  FZC_COM_TX_STEERING_STATUS,  8u, 0u },
-    { 0x201u,  FZC_COM_TX_BRAKE_STATUS,  8u, 0u },
-    { 0x210u,  FZC_COM_TX_BRAKE_FAULT,  4u, 0u },
-    { 0x211u,  FZC_COM_TX_MOTOR_CUTOFF_REQ,  4u, 0u },
-    { 0x220u,  FZC_COM_TX_LIDAR_DISTANCE,  8u, 0u },
-    { 0x500u,  FZC_COM_TX_DTC_BROADCAST,  8u, 0u },
-    { 0x553u,  FZC_COM_TX_XCP_RESP_FZC,  8u, 0u },
-    { 0x7E9u,  FZC_COM_TX_UDS_RESP_FZC,  8u, 0u },
+    { 0x011u,  FZC_COM_TX_FZC_HEARTBEAT,  4u, 1u },
+    { 0x200u,  FZC_COM_TX_STEERING_STATUS,  8u, 1u },
+    { 0x201u,  FZC_COM_TX_BRAKE_STATUS,  8u, 1u },
+    { 0x210u,  FZC_COM_TX_BRAKE_FAULT,  4u, 1u },
+    { 0x211u,  FZC_COM_TX_MOTOR_CUTOFF_REQ,  4u, 1u },
+    { 0x220u,  FZC_COM_TX_LIDAR_DISTANCE,  8u, 1u },
+    { 0x500u,  FZC_COM_TX_DTC_BROADCAST,  8u, 2u },
+    { 0x553u,  FZC_COM_TX_XCP_RESP_FZC,  8u, 2u },
+    { 0x7E9u,  FZC_COM_TX_UDS_RESP_FZC,  8u, 2u },
 };
 
 #define FZC_CANIF_TX_PDU_COUNT  (sizeof(fzc_tx_pdu_config) / sizeof(fzc_tx_pdu_config[0]))
