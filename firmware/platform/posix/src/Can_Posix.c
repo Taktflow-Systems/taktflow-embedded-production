@@ -50,16 +50,24 @@
 #define CAN_POSIX_FCNTL_FN      fcntl
 #define CAN_POSIX_GETENV_FN     getenv
 
-/* One frame; own is set when this socket sent it: the transmit confirmation of SocketCAN */
-static ssize_t can_posix_recvmsg(int fd, struct can_frame* frame, boolean* own)
+/* One frame; own: this socket sent it (the transmit confirmation of SocketCAN); lost: frames the full socket dropped
+ * since it was opened, unchanged when the kernel does not say */
+static ssize_t can_posix_recvmsg(int fd, struct can_frame* frame, boolean* own, uint32* lost)
 {
     struct iovec io = { frame, sizeof(*frame) };
+    _Alignas(struct cmsghdr) char control[CMSG_SPACE(sizeof(uint32))];
     struct msghdr msg;
     memset(&msg, 0, sizeof(msg));
     msg.msg_iov    = &io;
     msg.msg_iovlen = 1;
+    msg.msg_control    = control;
+    msg.msg_controllen = sizeof(control);
     ssize_t got = recvmsg(fd, &msg, MSG_DONTWAIT);
     *own = ((got > 0) && ((msg.msg_flags & MSG_CONFIRM) != 0)) ? TRUE : FALSE;
+    const struct cmsghdr* info = (got > 0) ? CMSG_FIRSTHDR(&msg) : NULL;
+    if ((info != NULL) && (info->cmsg_level == SOL_SOCKET) && (info->cmsg_type == SO_RXQ_OVFL)) {
+        memcpy(lost, CMSG_DATA(info), sizeof(*lost));
+    }
     return got;
 }
 #endif /* CAN_POSIX_SOCKET_FN */
@@ -81,6 +89,8 @@ static boolean can_posix_stopped = FALSE;  /**< Closed by Can_Hw_Stop     */
 #define CAN_POSIX_DRAIN_MAX   4096u  /**< frames read in one search for confirmations */
 
 static uint8             can_posix_tx_open = 0u;  /**< sent, not confirmed */
+static Can_IdType        can_posix_open_ids[CAN_POSIX_TX_PLACES];  /**< their identifiers, oldest first */
+static uint32            can_posix_lost = 0u;     /**< frames the socket has dropped so far */
 static Can_IdType        can_posix_done[CAN_POSIX_DONE_SIZE];
 static uint8             can_posix_done_first = 0u;
 static uint8             can_posix_done_count = 0u;
@@ -90,24 +100,45 @@ static uint16            can_posix_rx_count = 0u;
 
 static boolean can_posix_is_own_tx(Can_IdType id);
 
+static void can_posix_confirm(Can_IdType id)
+{
+    uint8 i = 0u;
+
+    if (can_posix_done_count < CAN_POSIX_DONE_SIZE) {
+        can_posix_done[(can_posix_done_first + can_posix_done_count) % CAN_POSIX_DONE_SIZE] = id;
+        can_posix_done_count++;
+    }
+    while ((i < can_posix_tx_open) && (can_posix_open_ids[i] != id)) {
+        i++;
+    }
+    if (i < can_posix_tx_open) {
+        can_posix_tx_open--;
+        for (; i < can_posix_tx_open; i++) {
+            can_posix_open_ids[i] = can_posix_open_ids[i + 1u];
+        }
+    }
+}
+
 /* Read one frame of the socket; FALSE when there is none */
 static boolean can_posix_poll(void)
 {
     struct can_frame frame;
     boolean own = FALSE;
+    uint32 lost = can_posix_lost;
 
     memset(&frame, 0, sizeof(frame));
-    if (CAN_POSIX_RECV_FN(can_posix_fd, &frame, &own) <= 0) {
+    if (CAN_POSIX_RECV_FN(can_posix_fd, &frame, &own, &lost) <= 0) {
         return FALSE;
     }
+    if (lost != can_posix_lost) {
+        /* A confirmation may be among the lost frames: waiting for it would keep its identifier silent for good */
+        can_posix_lost = lost;
+        while (can_posix_tx_open > 0u) {
+            can_posix_confirm(can_posix_open_ids[0]);
+        }
+    }
     if (own == TRUE) {
-        if (can_posix_done_count < CAN_POSIX_DONE_SIZE) {
-            can_posix_done[(can_posix_done_first + can_posix_done_count) % CAN_POSIX_DONE_SIZE] = (Can_IdType)frame.can_id;
-            can_posix_done_count++;
-        }
-        if (can_posix_tx_open > 0u) {
-            can_posix_tx_open--;
-        }
+        can_posix_confirm((Can_IdType)frame.can_id);
     } else if (can_posix_is_own_tx((Can_IdType)frame.can_id) == FALSE) {
         if (can_posix_rx_count < CAN_POSIX_RX_SIZE) {  /* else lost, as in a full socket */
             can_posix_rx[(can_posix_rx_first + can_posix_rx_count) % CAN_POSIX_RX_SIZE] = frame;
@@ -182,6 +213,9 @@ Std_ReturnType Can_Hw_Init(uint32 baudrate)
         return E_NOT_OK;
     }
 
+    /* Optional: the number of frames a full socket lost, see can_posix_poll */
+    (void)CAN_POSIX_SETSOCKOPT_FN(fd, SOL_SOCKET, SO_RXQ_OVFL, &recv_own, (uint32)sizeof(recv_own));
+
     /* Set non-blocking mode */
     CAN_POSIX_FCNTL_FN(fd, 4, MSG_DONTWAIT); /* F_SETFL = 4 */
 
@@ -194,8 +228,9 @@ Std_ReturnType Can_Hw_Init(uint32 baudrate)
         struct can_frame drain;
         boolean own;
         ssize_t drain_n;
+        can_posix_lost = 0u;
         do {
-            drain_n = CAN_POSIX_RECV_FN(fd, &drain, &own);
+            drain_n = CAN_POSIX_RECV_FN(fd, &drain, &own, &can_posix_lost);
         } while (drain_n > 0);
     }
 
@@ -286,6 +321,7 @@ Std_ReturnType Can_Hw_Transmit(Can_IdType id, const uint8* data, uint8 dlc)
         return E_NOT_OK;
     }
 
+    can_posix_open_ids[can_posix_tx_open] = id;
     can_posix_tx_open++;
     return E_OK;
 }
