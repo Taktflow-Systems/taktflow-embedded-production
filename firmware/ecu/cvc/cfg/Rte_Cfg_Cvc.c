@@ -257,12 +257,12 @@ static const Rte_RunnableConfigType cvc_runnable_config[] = {
     { Can_MainFunction_Write,                      1u,     9u, 0xFFu },
     { Com_MainFunction_Rx,                        10u,     8u, 0xFFu },
     { Swc_EStop_MainFunction,                     10u,     7u, 0x02u },
-    { Swc_Pedal_MainFunction,                     10u,     6u, 0x00u },
-    { Swc_CanMonitor_MainFunction,                10u,     5u, 0xFFu },
-    { Swc_VehicleState_MainFunction,              10u,     4u, 0x01u },
-    { Swc_Dashboard_MainFunction,                 10u,     3u, 0x04u },
-    { Com_MainFunction_Tx,                        10u,     2u, 0xFFu },
-    { Can_MainFunction_BusOff,                    10u,     1u, 0xFFu },
+    { Can_MainFunction_BusOff,                    10u,     6u, 0xFFu },
+    { Swc_Pedal_MainFunction,                     10u,     5u, 0x00u },
+    { Swc_CanMonitor_MainFunction,                10u,     4u, 0xFFu },
+    { Swc_VehicleState_MainFunction,              10u,     3u, 0x01u },
+    { Swc_Dashboard_MainFunction,                 10u,     2u, 0x04u },
+    { Com_MainFunction_Tx,                        10u,     1u, 0xFFu },
     { Swc_Heartbeat_MainFunction,                 50u,     0u, 0x03u },
 };
 

@@ -414,6 +414,11 @@ static const Com_SignalConfigType fzc_rx_signal_config[] = {
 
 #define FZC_COM_RX_SIGNAL_COUNT  (sizeof(fzc_rx_signal_config) / sizeof(fzc_rx_signal_config[0]))
 
+/* RX values while the PDU fails E2E; every signal not listed takes 0 */
+static const Com_RxSafeValueType fzc_rx_safe_values[] = {
+    { FZC_SIG_ESTOP_BROADCAST_ACTIVE, 1u },
+};
+
 /* Legacy combined table — used by Com_SendSignal / Com_ReceiveSignal.
  * TX signals first (indexed by FZC_COM_SIG_* TX defines), then RX signals.
  * TODO: migrate SWC code to Rte_Write/Rte_Read and remove this table. */
@@ -691,6 +696,8 @@ const Com_ConfigType fzc_com_config = {
     .rxSignalCount   = FZC_COM_RX_SIGNAL_COUNT,
     .txPduConfig     = fzc_tx_pdu_config,
     .txPduCount      = (uint8)FZC_COM_TX_PDU_COUNT,
+    .rxSafeValues    = fzc_rx_safe_values,
+    .rxSafeValueCount = (uint8)(sizeof(fzc_rx_safe_values) / sizeof(fzc_rx_safe_values[0])),
     .rxPduConfig     = fzc_rx_pdu_config,
     .rxPduCount      = (uint8)FZC_COM_RX_PDU_COUNT,
     .mainFunctionPeriodMs = 10u,

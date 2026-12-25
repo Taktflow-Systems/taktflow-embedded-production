@@ -39,12 +39,12 @@ extern void Can_MainFunction_Read(void);
 extern void Can_MainFunction_Write(void);
 extern void Com_MainFunction_Rx(void);
 extern void Swc_EStop_MainFunction(void);
+extern void Can_MainFunction_BusOff(void);
 extern void Swc_Pedal_MainFunction(void);
 extern void Swc_CanMonitor_MainFunction(void);
 extern void Swc_VehicleState_MainFunction(void);
 extern void Swc_Dashboard_MainFunction(void);
 extern void Com_MainFunction_Tx(void);
-extern void Can_MainFunction_BusOff(void);
 extern void Swc_Heartbeat_MainFunction(void);
 
 /**
@@ -73,6 +73,7 @@ void Os_Task_Cvc_10ms(void)
     Com_MainFunction_Rx();
     Swc_EStop_MainFunction();
     (void)WdgM_CheckpointReached(0x02u);
+    Can_MainFunction_BusOff();
     Swc_Pedal_MainFunction();
     (void)WdgM_CheckpointReached(0x00u);
     Swc_CanMonitor_MainFunction();
@@ -81,7 +82,6 @@ void Os_Task_Cvc_10ms(void)
     Swc_Dashboard_MainFunction();
     (void)WdgM_CheckpointReached(0x04u);
     Com_MainFunction_Tx();
-    Can_MainFunction_BusOff();
     (void)TerminateTask();
 }
 
