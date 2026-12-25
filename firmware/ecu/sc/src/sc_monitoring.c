@@ -98,7 +98,7 @@ static void mon_build_payload(uint8* frame, uint8 alive_counter)
      * Content fault is visible through fault_flags per-ECU bits. */
     fault_reason = (killed == TRUE) ? (SC_Relay_GetKillReason() & 0x0Fu) : 0u;
 
-    relay_state = (killed == FALSE) ? 1u : 0u;  /* 1=energized, 0=de-energized */
+    relay_state = (SC_Relay_IsEnergized() == TRUE) ? 1u : 0u;  /* 1=energized, 0=de-energized */
 
     /* Pack frame — AUTOSAR E2E Profile P01 format */
     frame[0] = (uint8)((alive_counter & 0x0Fu) << 4u)

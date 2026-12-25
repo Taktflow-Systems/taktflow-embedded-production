@@ -52,6 +52,13 @@ boolean SC_Heartbeat_IsTimedOut(uint8 ecuIndex);
 boolean SC_Heartbeat_IsAnyConfirmed(void);
 
 /**
+ * @brief  Check that every monitored ECU sends a valid heartbeat now
+ * @return TRUE if each was received within the timeout and has no content fault
+ * @note   Cyclic context only; also counts during the start-up grace.
+ */
+boolean SC_Heartbeat_IsAllAlive(void);
+
+/**
  * @brief  Check if FZC brake fault flag is set
  * @return TRUE if FZC has reported a brake-related fault
  */

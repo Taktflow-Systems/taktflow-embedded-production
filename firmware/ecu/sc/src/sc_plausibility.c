@@ -222,6 +222,11 @@ void SC_Plausibility_Check(void)
     }
 }
 
+void SC_Plausibility_EndStartupGrace(void)
+{
+    plaus_startup_grace = 0u;
+}
+
 boolean SC_Plausibility_IsFaulted(void)
 {
     return plaus_faulted;

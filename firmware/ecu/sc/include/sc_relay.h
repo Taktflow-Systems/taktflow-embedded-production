@@ -29,6 +29,26 @@ void SC_Relay_Init(void);
 void SC_Relay_Energize(void);
 
 /**
+ * @brief  Close the relay once all heartbeats are valid and the motor current is below the creep limit
+ * @return None
+ * @note   Call every cycle after SC_Relay_CheckTriggers; does nothing when closed or latched.
+ */
+void SC_Relay_TryEnergize(void);
+
+/**
+ * @brief  Latch the relay open because this start is not a power-on (SSR-SC-006, -007)
+ * @return None
+ * @note   Init context; only a power cycle gets out.
+ */
+void SC_Relay_LatchAfterReset(void);
+
+/**
+ * @brief  Check whether the relay is commanded closed
+ * @return TRUE if energised and not latched open
+ */
+boolean SC_Relay_IsEnergized(void);
+
+/**
  * @brief  De-energize relay — set GIO_A0 LOW and latch (permanent)
  */
 void SC_Relay_DeEnergize(void);

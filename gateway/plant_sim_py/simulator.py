@@ -386,6 +386,7 @@ class PlantSimulator:
             "FZC_Virtual_Sensors_SteerAngle_Raw": angle_raw,
             "FZC_Virtual_Sensors_BrakePos_ADC": brake_adc,
             "FZC_Virtual_Sensors_BrakeCurrent_mA": min(65535, self.brake.servo_current_ma),
+            "FZC_Virtual_Sensors_LidarDistance_cm": 0 if self.lidar.fault else self.lidar.distance_cm,
         })
         self.bus.send(can.Message(
             arbitration_id=self.encoder.get_id("FZC_Virtual_Sensors"),

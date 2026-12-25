@@ -1168,6 +1168,13 @@ swc_signal_mapping:
             interface: SRI_FZC_Virtual_Sensors_BrakeCurrent_mA
             sharing_group: sm3-cvc-provided-FZC_Virtual_Sensors-FZC_Virtual_Sensors_BrakeCurrent_mA
             write_owner: false
+          - name: PP_FZC_Virtual_Sensors_LidarDistance_cm
+            direction: provided
+            message: FZC_Virtual_Sensors
+            signal: FZC_Virtual_Sensors_LidarDistance_cm
+            interface: SRI_FZC_Virtual_Sensors_LidarDistance_cm
+            sharing_group: sm3-cvc-provided-FZC_Virtual_Sensors-FZC_Virtual_Sensors_LidarDistance_cm
+            write_owner: false
           - name: PP_FZC_Virtual_Sensors_BrakePos_ADC
             direction: provided
             message: FZC_Virtual_Sensors
@@ -2280,6 +2287,13 @@ swc_signal_mapping:
             signal: FZC_Virtual_Sensors_BrakeCurrent_mA
             interface: SRI_FZC_Virtual_Sensors_BrakeCurrent_mA
             sharing_group: sm3-cvc-provided-FZC_Virtual_Sensors-FZC_Virtual_Sensors_BrakeCurrent_mA
+            write_owner: true
+          - name: PP_FZC_Virtual_Sensors_LidarDistance_cm
+            direction: provided
+            message: FZC_Virtual_Sensors
+            signal: FZC_Virtual_Sensors_LidarDistance_cm
+            interface: SRI_FZC_Virtual_Sensors_LidarDistance_cm
+            sharing_group: sm3-cvc-provided-FZC_Virtual_Sensors-FZC_Virtual_Sensors_LidarDistance_cm
             write_owner: true
           - name: PP_FZC_Virtual_Sensors_BrakePos_ADC
             direction: provided
@@ -3969,6 +3983,12 @@ swc_signal_mapping:
             signal: FZC_Virtual_Sensors_BrakeCurrent_mA
             interface: SRI_FZC_Virtual_Sensors_BrakeCurrent_mA
             sharing_group: sm3-fzc-required-FZC_Virtual_Sensors-FZC_Virtual_Sensors_BrakeCurrent_mA
+          - name: RP_FZC_Virtual_Sensors_LidarDistance_cm
+            direction: required
+            message: FZC_Virtual_Sensors
+            signal: FZC_Virtual_Sensors_LidarDistance_cm
+            interface: SRI_FZC_Virtual_Sensors_LidarDistance_cm
+            sharing_group: sm3-fzc-required-FZC_Virtual_Sensors-FZC_Virtual_Sensors_LidarDistance_cm
           - name: RP_FZC_Virtual_Sensors_BrakePos_ADC
             direction: required
             message: FZC_Virtual_Sensors
@@ -4451,6 +4471,12 @@ swc_signal_mapping:
             signal: FZC_Virtual_Sensors_BrakeCurrent_mA
             interface: SRI_FZC_Virtual_Sensors_BrakeCurrent_mA
             sharing_group: sm3-fzc-required-FZC_Virtual_Sensors-FZC_Virtual_Sensors_BrakeCurrent_mA
+          - name: RP_FZC_Virtual_Sensors_LidarDistance_cm
+            direction: required
+            message: FZC_Virtual_Sensors
+            signal: FZC_Virtual_Sensors_LidarDistance_cm
+            interface: SRI_FZC_Virtual_Sensors_LidarDistance_cm
+            sharing_group: sm3-fzc-required-FZC_Virtual_Sensors-FZC_Virtual_Sensors_LidarDistance_cm
           - name: RP_FZC_Virtual_Sensors_BrakePos_ADC
             direction: required
             message: FZC_Virtual_Sensors
@@ -5078,6 +5104,12 @@ swc_signal_mapping:
             signal: FZC_Virtual_Sensors_BrakeCurrent_mA
             interface: SRI_FZC_Virtual_Sensors_BrakeCurrent_mA
             sharing_group: sm3-fzc-required-FZC_Virtual_Sensors-FZC_Virtual_Sensors_BrakeCurrent_mA
+          - name: RP_FZC_Virtual_Sensors_LidarDistance_cm
+            direction: required
+            message: FZC_Virtual_Sensors
+            signal: FZC_Virtual_Sensors_LidarDistance_cm
+            interface: SRI_FZC_Virtual_Sensors_LidarDistance_cm
+            sharing_group: sm3-fzc-required-FZC_Virtual_Sensors-FZC_Virtual_Sensors_LidarDistance_cm
           - name: RP_FZC_Virtual_Sensors_BrakePos_ADC
             direction: required
             message: FZC_Virtual_Sensors

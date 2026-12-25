@@ -272,6 +272,7 @@
 #define SC_STATUS_REASON_BUS_SILENCE 0x08u  /* = SC_KILL_REASON_BUS_SILENCE */
 #define SC_STATUS_REASON_E2E_FAIL    0x09u  /* = SC_KILL_REASON_E2E_FAIL */
 #define SC_STATUS_REASON_CREEP_GUARD 0x0Au  /* = SC_KILL_REASON_CREEP_GUARD */
+#define SC_STATUS_REASON_RESET       0x0Bu  /* = SC_KILL_REASON_RESET */
 
 /* ==================================================================
  * TX Mailbox for SC_Status (SWR-SC-029) — firmware-only TX mailbox
@@ -315,6 +316,7 @@
 #define SC_KILL_REASON_BUS_SILENCE  8u
 #define SC_KILL_REASON_E2E_FAIL    9u
 #define SC_KILL_REASON_CREEP_GUARD 10u  /* SSR-SC-018: standstill torque cross-plausibility */
+#define SC_KILL_REASON_RESET       11u  /* SSR-SC-006/-007: reset without power cycle, latch kept */
 
 /* ==================================================================
  * Fault Source Enum (for relay status broadcast)

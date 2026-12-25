@@ -546,6 +546,32 @@ void dcan1_transmit(uint8 mbIndex, const uint8* data, uint8 dlc)
  * @brief  Lockstep CPU BIST — always passes in SIL
  * @return TRUE
  */
+/* The simulation states a reset that is no power cycle; nothing said means power-on */
+static boolean sc_posix_is_power_on_text(const char* text)
+{
+    return ((text[0] == '\0') || (strncmp(text, "power-on", 8u) == 0)) ? TRUE : FALSE;
+}
+
+boolean hw_reset_is_power_on(void)
+{
+    const char* cause = getenv("SC_RESET_CAUSE");
+    const char* path  = getenv("SC_RESET_CAUSE_FILE");
+    char line[32] = { 0 };
+    FILE* file;
+
+    if (cause != NULL) {
+        return sc_posix_is_power_on_text(cause);
+    }
+    file = (path != NULL) ? fopen(path, "r") : NULL;
+    if (file != NULL) {
+        if (fgets(line, (int)sizeof(line), file) == NULL) {
+            line[0] = '\0';
+        }
+        (void)fclose(file);
+    }
+    return sc_posix_is_power_on_text(line);
+}
+
 boolean hw_lockstep_bist(void)
 {
     return TRUE;

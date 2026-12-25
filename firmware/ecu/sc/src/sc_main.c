@@ -209,11 +209,18 @@ int main(void)
         /* Never returns — watchdog will reset */
     }
 
-    /* ---- 4. Startup passed — energize relay ---- */
+    /* ---- 4. Startup passed ---- */
+#ifdef PLATFORM_HIL
+    /* HIL: the relay also powers the CAN transceivers, heartbeats need it closed first */
     SC_Relay_Energize();
+#else
+    if (hw_reset_is_power_on() == FALSE) {
+        SC_Relay_LatchAfterReset();
+    }
+#endif
     (void)SC_State_Transition(SC_STATE_MONITORING);
 
-    sc_sci_puts("SC_Relay: energized (MONITORING)\r\n");
+    sc_sci_puts("SC: MONITORING\r\n");
 
     /* ---- 5. Start RTI timer and enter main loop ---- */
     rtiStartCounter();
@@ -247,6 +254,7 @@ int main(void)
 
         /* ---- Step 4: Relay Trigger Evaluation ---- */
         SC_Relay_CheckTriggers();
+        SC_Relay_TryEnergize();
 
         /* ---- Step 4a: State machine update (GAP-SC-006) ---- */
         if (SC_Relay_IsKilled() == TRUE) {

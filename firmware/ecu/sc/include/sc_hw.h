@@ -71,6 +71,13 @@ void sc_hw_debug_periodic(void);
 
 /* ---- Self-test hardware stubs ---- */
 
+/**
+ * @brief  Check the cause of the last reset
+ * @return TRUE only after a power-on reset; a watchdog, external or software reset gives FALSE
+ * @note   Init context, call once: the cause is cleared so that the next reset can be told apart.
+ */
+boolean hw_reset_is_power_on(void);
+
 boolean hw_lockstep_bist(void);
 boolean hw_ram_pbist(void);
 boolean hw_flash_crc_check(void);

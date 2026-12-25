@@ -629,6 +629,27 @@ void test_Temp_zero_degC(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies TSR-009 -- a temperature sensor fault gives 0 % derating, not the last value */
+void test_Sensor_range_fault_gives_zero_derating(void)
+{
+    set_mock_temp(250);
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT32(100u, mock_rte_signals[RZC_SIG_DERATING_PCT]);
+    set_mock_temp(1510);
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_DERATING_PCT]);
+}
+
+/** @verifies TSR-009 -- a failed sensor read gives 0 % derating */
+void test_Sensor_read_failure_gives_zero_derating(void)
+{
+    set_mock_temp(250);
+    run_cycles(1u);
+    mock_iohwab_return = E_NOT_OK;
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_DERATING_PCT]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -636,6 +657,8 @@ int main(void)
     /* SWR-RZC-009: Temperature Measurement */
     RUN_TEST(test_Init_succeeds);
     RUN_TEST(test_Temp_read_writes_RTE);
+    RUN_TEST(test_Sensor_range_fault_gives_zero_derating);
+    RUN_TEST(test_Sensor_read_failure_gives_zero_derating);
     RUN_TEST(test_Temp_range_check_rejects_low);
     RUN_TEST(test_Temp_range_check_rejects_high);
 

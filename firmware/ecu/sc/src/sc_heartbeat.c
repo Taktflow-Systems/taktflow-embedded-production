@@ -35,6 +35,9 @@ static uint8 hb_recovery_count[SC_ECU_COUNT];
 /** Startup grace counter — skip monitoring until ECUs have time to boot */
 static uint16 hb_startup_grace;
 
+/* Cycles since the last valid heartbeat; kept during the grace, for the relay start interlock */
+static uint16 hb_age[SC_ECU_COUNT];
+
 /* --- Content validation state (SWR-SC-027, SWR-SC-028) ------------------ */
 
 /** Consecutive heartbeats received while ECU is in DEGRADED or LIMP mode */
@@ -82,6 +85,7 @@ void SC_Heartbeat_Init(void)
         hb_confirm_counter[i] = 0u;
         hb_confirmed[i]       = FALSE;
         hb_recovery_count[i]  = 0u;
+        hb_age[i]             = 0xFFFFu;
     }
     hb_startup_grace = SC_HB_STARTUP_GRACE_TICKS;
 }
@@ -93,6 +97,7 @@ void SC_Heartbeat_NotifyRx(uint8 ecuIndex)
     }
 
     hb_counter[ecuIndex] = 0u;
+    hb_age[ecuIndex]     = 0u;
 
     /* Confirmed is latched — no recovery possible after relay kill */
     if (hb_confirmed[ecuIndex] == TRUE) {
@@ -116,6 +121,12 @@ void SC_Heartbeat_NotifyRx(uint8 ecuIndex)
 void SC_Heartbeat_Monitor(void)
 {
     uint8 i;
+
+    for (i = 0u; i < SC_ECU_COUNT; i++) {
+        if (hb_age[i] < 0xFFFFu) {
+            hb_age[i]++;
+        }
+    }
 
     /* Startup grace period — let ECUs boot before monitoring */
     if (hb_startup_grace > 0u) {
@@ -174,6 +185,24 @@ boolean SC_Heartbeat_IsTimedOut(uint8 ecuIndex)
         return FALSE;
     }
     return hb_timed_out[ecuIndex];
+}
+
+boolean SC_Heartbeat_IsAllAlive(void)
+{
+    uint8 i;
+
+    for (i = 0u; i < SC_ECU_COUNT; i++) {
+#ifdef PLATFORM_HIL
+        if (i == SC_ECU_FZC) {
+            continue;
+        }
+#endif
+        if ((hb_age[i] >= SC_HB_TIMEOUT_TICKS) || (hb_timed_out[i] == TRUE) ||
+            (hb_content_fault[i] == TRUE)) {
+            return FALSE;
+        }
+    }
+    return TRUE;
 }
 
 boolean SC_Heartbeat_IsAnyConfirmed(void)

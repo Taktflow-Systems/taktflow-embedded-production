@@ -871,6 +871,19 @@ boolean esm_is_flag_set(uint8 group, uint8 channel)
  * @return TRUE (stub — real STC implementation deferred)
  * @note   TODO:HARDWARE — implement STC self-test
  */
+#define SC_SYSESR_ADDR    0xFFFFFFE4u   /* system exception status register */
+#define SC_SYSESR_PORST   0x00008000u   /* power-on reset flag */
+#define SC_SYSESR_ALL     0x0000FFFFu   /* write 1 to clear */
+
+boolean hw_reset_is_power_on(void)
+{
+    volatile uint32* sysesr = (volatile uint32*)SC_SYSESR_ADDR;
+    uint32 cause = *sysesr;
+
+    *sysesr = SC_SYSESR_ALL;
+    return ((cause & SC_SYSESR_PORST) != 0u) ? TRUE : FALSE;
+}
+
 boolean hw_lockstep_bist(void)
 {
     /* TODO:HARDWARE — STC (Self-Test Controller) runs lockstep

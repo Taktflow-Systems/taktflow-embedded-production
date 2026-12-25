@@ -71,6 +71,39 @@ void SC_Relay_Energize(void)
     gioSetBit(SC_GIO_PORT_A, SC_PIN_RELAY, 1u);
 }
 
+void SC_Relay_TryEnergize(void)
+{
+    uint8 data[SC_CAN_DLC] = { 0u };
+    uint8 dlc;
+    uint16 current_ma;
+
+    if ((relay_killed == TRUE) || (relay_commanded == TRUE) ||
+        (SC_SelfTest_IsHealthy() == FALSE) || (SC_Heartbeat_IsAllAlive() == FALSE) ||
+        (SC_CAN_GetMessage(SC_MB_IDX_MOTOR_CURRENT, data, &dlc) == FALSE)) {
+        return;
+    }
+    current_ma = (uint16)(((uint16)data[3] << 8u) | (uint16)data[2]);
+    if (current_ma > SC_CREEP_CURRENT_THRESH) {
+        return;
+    }
+    SC_Relay_Energize();
+    SC_Plausibility_EndStartupGrace();
+}
+
+void SC_Relay_LatchAfterReset(void)
+{
+    relay_killed    = TRUE;
+    relay_commanded = FALSE;
+    kill_reason     = SC_KILL_REASON_RESET;
+    gioSetBit(SC_GIO_PORT_A, SC_PIN_RELAY, 0u);
+    gioSetBit(SC_PORT_LED_SYS, SC_PIN_LED_SYS, 1u);
+}
+
+boolean SC_Relay_IsEnergized(void)
+{
+    return ((relay_commanded == TRUE) && (relay_killed == FALSE)) ? TRUE : FALSE;
+}
+
 void SC_Relay_DeEnergize(void)
 {
 #ifdef PLATFORM_HIL

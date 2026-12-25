@@ -164,9 +164,38 @@ void test_uds_response_mailbox_sends_the_response_id(void)
     TEST_ASSERT_EQUAL_HEX8(0x7Eu, frame.data[1]);
 }
 
+void test_reset_cause_is_power_on_unless_the_simulation_says_otherwise(void)
+{
+    (void)unsetenv("SC_RESET_CAUSE");
+    (void)unsetenv("SC_RESET_CAUSE_FILE");
+    TEST_ASSERT_TRUE(hw_reset_is_power_on());
+    (void)setenv("SC_RESET_CAUSE", "power-on", 1);
+    TEST_ASSERT_TRUE(hw_reset_is_power_on());
+    (void)setenv("SC_RESET_CAUSE", "watchdog", 1);
+    TEST_ASSERT_FALSE(hw_reset_is_power_on());
+    (void)unsetenv("SC_RESET_CAUSE");
+}
+
+void test_reset_cause_can_come_from_a_file(void)
+{
+    char path[] = "/tmp/sc_reset_cause_XXXXXX";
+    int fd = mkstemp(path);
+
+    TEST_ASSERT_TRUE(fd >= 0);
+    (void)setenv("SC_RESET_CAUSE_FILE", path, 1);
+    TEST_ASSERT_TRUE(hw_reset_is_power_on());     /* empty file: nothing said */
+    TEST_ASSERT_EQUAL_INT(9, (int)write(fd, "watchdog\n", 9u));
+    TEST_ASSERT_FALSE(hw_reset_is_power_on());
+    (void)close(fd);
+    (void)unlink(path);
+    (void)unsetenv("SC_RESET_CAUSE_FILE");
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_reset_cause_is_power_on_unless_the_simulation_says_otherwise);
+    RUN_TEST(test_reset_cause_can_come_from_a_file);
     RUN_TEST(test_rti_init_starts_the_time_service);
     RUN_TEST(test_tick_is_due_after_one_virtual_period);
     RUN_TEST(test_no_tick_due_sleeps_for_the_rest_of_the_period);

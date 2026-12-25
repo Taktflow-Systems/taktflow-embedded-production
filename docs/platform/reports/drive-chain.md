@@ -91,12 +91,49 @@ added after this report (`brake_with_open_relay`, `current_within_request`) fail
 | R12 | TSR-009: at 60 to 79 degC the CVC stayed in RUN while the RZC derated to 75 %. `Motor_Temperature.DeratingPercent` reached the CVC and nothing read it. | Fixed: 75 % gives DEGRADED, 50 % LIMP (from RUN over DEGRADED, FSR-019 rule 1), 0 % SAFE_STOP (`test_Swc_VehicleState_asild`, rule `derating_degrades_state`). |
 | R13 | TSR-009 and FSR-019 disagree after cooling: the temperature table would give DEGRADED or RUN again, FSR-019 has no way back from LIMP. | LIMP is held. Safety owner. |
 | R14 | SSR-RZC-007 and TSR-009 ask for the state change at the CVC within 10 ms; `Motor_Temperature` is sent every 100 ms and the RZC monitors at 100 ms. | Open. Safety owner. |
-| R15 | TSR-009 gives 0 % on a temperature sensor fault; `Swc_TempMonitor` returns before it writes the derating, so the last value stays on the bus. | Open, RZC. |
-| R16 | XP-02: the old plant sent `Lidar_Distance` and a brake `DTC_Broadcast` in the name of the FZC. | Fixed: it sends the two virtual sensor frames only. The FZC sends 0x220 itself, but from a value `Swc_Lidar.c` invents in the POSIX build (500 cm, +-2). SG-007 cannot be judged until the lidar has a virtual sensor path: two bytes of `FZC_Virtual_Sensors` (6 and 7 are free) in the DBC, `Swc_FzcSensorFeeder` hands the distance to `Uart_Posix.c`, which builds TFMini-S frames, the invented value is removed, then codec, plant `env.obstacle`, a rule and a scenario in `xil/profiles/zonal_vehicle`. No brake fault DTC exists in the FZC. |
+| R15 | TSR-009 gives 0 % on a temperature sensor fault; `Swc_TempMonitor` returned before it wrote the derating, so the last value stayed on the bus. | Fixed: both fault paths write 0 % (`test_Swc_TempMonitor_asila`). The CVC then goes to SAFE_STOP. |
+| R16 | XP-02: the old plant sent `Lidar_Distance` and a brake `DTC_Broadcast` in the name of the FZC. The FZC sent 0x220 from a value the POSIX build invented (500 cm, +-2). | Fixed in firmware: `FZC_Virtual_Sensors_LidarDistance_cm` (bytes 6 and 7, 0 = no sensor frame yet), `Swc_FzcSensorFeeder` hands it to `Uart_Posix.c`, which builds TFMini-S frames; the invented value is removed (`test_fzc_lidar_standin_qm`). The stand-in adds no noise: the world must, or 50 equal readings are a stuck sensor. No brake fault DTC exists in the FZC. |
 | S12 | Arming the CAN monitor without any frame takes 1 s on the RZC, 2 s on the CVC and 5 s on the FZC; peers send after 500 ms, so an RZC that boots about 0.5 s before all peers latches the motor off until power cycle. No requirement gives these times. | Open. Safety owner: set one start-up time and record it. |
 | R17 | A motor derating under load opens the relay: from 70 degC at 40 % pedal the RZC lowers the current to 75 %, the CVC still asks for 40 %, and the SC plausibility check trips about 50 ms after the change, before the CVC can react (SHUTDOWN instead of DEGRADED). Same with the set round4b. | Open. Safety owner: the SC has to know the derating, or the CVC has to lower its request first. |
+| R18 | A restarted Safety Controller closed the relay at once and its plausibility and creep guards were blind for the start-up grace; with a shorted bridge 26 A flowed again (finding 3cc7e817). SSR-SC-006, -007, -018. | Fixed, see below (`test_sc_start_interlock_asild`, `test_sc_hw_posix_qm`); the finding passes. |
+| R19 | A node whose low priority frames lose arbitration fills its transmit path (64 frames in the simulation), then its heartbeat is refused too (findings c440ea52, 2ef6743c, 12fbd9a9). | Open, not fixed; all three still fail. See below. |
 
 With the set round5 (platform copy of the commit 9ec14dd2 plus this pedal gateway and rule file, world `sil.yaml`):
 `start-and-idle` and `drive-and-coast` pass; `estop-while-driving` and `motor-overcurrent` fail
 `brake_with_open_relay`; `fzc-heartbeat-loss` fails `fzc_heartbeat_loss` (129.5 ms, O2) and
 `brake_with_open_relay`. FaultMask stays 0 during INIT. At standstill a rise to 70 and 85 degC gives DEGRADED and LIMP.
+
+## R18: relay start interlock
+
+- The relay closes only after the self-test passed, each of the three heartbeats was valid within its timeout and
+  the reported motor current is at or below the creep threshold. `SC_Status` says "energised" only then.
+- Plausibility and creep checks are armed at that moment, not after the start-up grace. With a shorted bridge the
+  relay still closes once after a power-on (no current can be seen while it is open) and the creep guard opens it.
+- A start that is not a power-on (TMS570 `SYSESR` without `PORST`) latches the relay open, reason 11 in
+  `SC_Status`. POSIX: `SC_RESET_CAUSE` or a file named by `SC_RESET_CAUSE_FILE`; nothing said means power-on.
+  The simulation sets neither today, so `node.restart` still counts as a power cycle.
+- HIL keeps the immediate close: there the relay also powers the CAN transceivers.
+- With the set round6 the CVC starts as before (`start-and-idle`, `drive-and-coast` pass). No other ECU reads
+  the relay state.
+- Safety owner: SSR-SC-006 and SSR-SC-016 ask only for the self-test before the close, so the heartbeat and
+  current conditions and reason 11 should be written into them. The heartbeat monitor still waits for its own
+  grace. On a board, check that `PORST` is set at power-on with the TPS3823 wired, and that nothing reads
+  `SYSESR` first. Not run on a board.
+
+## R19: transmit path
+
+The driver cannot fix this alone on POSIX. The bus sends a node's pending frames in identifier order, so the
+heartbeat would win, but all 64 places are taken by older low priority frames and the driver gets no
+confirmation that a frame left (the simulation refuses `CAN_RAW_RECV_OWN_MSGS`). Proposed: (1) the simulation
+delivers own frames with `MSG_CONFIRM`, as SocketCAN does; (2) `Can` keeps one pending frame per identifier,
+newest data wins, and confirms through the driver; (3) FDCAN uses queue mode (priority by identifier) instead of
+FIFO mode, with one of its three buffers kept for safety messages. Also: `Can_MainFunction_Write` is not
+scheduled on FZC and RZC, so their software queue is never drained.
+
+## R17: two options for the safety owner (no code)
+
+| Option | Change | For SG-001 (no unintended torque) |
+|---|---|---|
+| A: the SC knows the derating | The SC reads `Motor_Temperature.DeratingPercent` and compares the current with request times derating. | No false kill. The SC then trusts a value of the RZC, the unit it supervises: a wrong low value hides nothing (expected current falls), a wrong high value gives a kill. Needs a new SC input with E2E and timeout, and changes SSR-SC-010/011. A less independent check. |
+| B: the CVC lowers its request first | The RZC announces the derating, the CVC lowers the torque request, the RZC derates after the request fell (or after a fixed time). | The SC stays unchanged and independent. The motor is protected later (tens of ms; thermally small). Needs a time limit in the RZC so that a silent CVC cannot block the derating, and the order must hold under lost frames, else the false kill returns (safe, but loss of drive). |
+

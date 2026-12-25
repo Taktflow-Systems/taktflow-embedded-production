@@ -40,6 +40,13 @@ void SC_Plausibility_Check(void);
 boolean SC_Plausibility_IsFaulted(void);
 
 /**
+ * @brief  Arm the plausibility and creep checks now, without waiting for the rest of the grace
+ * @return None
+ * @note   Called once when the relay closes: from then on current can flow.
+ */
+void SC_Plausibility_EndStartupGrace(void);
+
+/**
  * @brief  10ms cyclic standstill torque cross-plausibility check (SSR-SC-018)
  *
  * If torque_pct == 0 (Vehicle_State 0x100 byte 4) and motor current > 500mA
