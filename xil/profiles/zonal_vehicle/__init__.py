@@ -24,16 +24,21 @@ class ZonalVehicle:
     def __init__(self) -> None:
         self._codec = Codec()
         self._driver = actions.Driver()
+        self._watchdog = wiring.Watchdog()
 
     def probes(self) -> Sequence[Probe]:
         return list(wiring.PROBES)
 
     def actuators(self, engine: Engine) -> Mapping[str, float]:
-        return wiring.actuators(engine)
+        values = wiring.actuators(engine)
+        return {**values, "relay_closed": 0.0} if self._watchdog.tripped else values
 
     def sensors(self, engine: Engine, t_us: int, values: Mapping[str, float]) -> None:
         """Once per plant period; the driver's for_ms ends here too, as this is the profile's only clock."""
         self._driver.tick(engine, t_us)
+        if t_us == 0:
+            self._watchdog.reset()
+        self._watchdog.tick(engine, t_us)
         for can_id, data, node in self._codec.sensor_frames(values):
             engine.send(BUS, can_id, data, to=(node,))
 

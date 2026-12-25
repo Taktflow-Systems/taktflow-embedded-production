@@ -47,9 +47,14 @@ rules:
   - id: no_torque_in_safe_state
     kind: forbidden_while
     requirement: SG-001
-    why: SAFE_STOP and SHUTDOWN mean motor off; after the 50 ms of SG-001 the motor must not be driven.
+    why: >-
+      SAFE_STOP and SHUTDOWN mean motor off; after the 50 ms of SG-001 the motor must not be driven. Torque with
+      more than 500 mA is left to uncommanded_current, which counts the 45 ms of TSR-052 from its onset.
     while: {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
-    require: {signal: truth.drive_torque_nm, abs_le: 0.01}
+    require:
+      any:
+        - {signal: truth.drive_torque_nm, abs_le: 0.01}
+        - {signal: truth.motor_current_ma, gt: 500}
     settle_ms: 50
 
   - id: no_torque_with_open_relay
@@ -129,6 +134,12 @@ rules:
       SM-002 cuts the motor above 25 A held for more than 10 ms; SG-006 allows 500 ms from the onset. SSR-RZC-004
       enables it again only after a CVC reset.
     trigger: {when: {signal: truth.motor_current_ma, gt: 25000}, hold_ms: 10}
+    unless: &relay_path_hung
+      # A shorted switch needs the relay. With the SC hung too, the remaining path is its watchdog (SM-020).
+      all:
+        - {stimulus: node.freeze, with: {node: sc}}
+        - {stimulus: [plant.overcurrent, plant.creep_current]}
+      within_ms: 1650
     armed_when: &driven {signal: truth.drive_torque_nm, abs_gt: 0.01}
     response: &motor_off {signal: truth.drive_torque_nm, abs_le: 0.01}
     limit_ms: 500
@@ -142,6 +153,16 @@ rules:
     armed_when: *driven
     response: *motor_off
     limit_ms: 500
+
+  - id: sc_hang_relay_open
+    kind: reaction
+    requirement: FSR-017
+    why: >-
+      Second line of defence: a hung Safety Controller stops feeding the TPS3823, which resets it and drops the
+      energize-to-run relay within 1.65 s (SM-020: 1.6 s plus 50 ms).
+    trigger: {stimulus: node.freeze, with: {node: sc}, min_for_ms: 1650}
+    response: *relay_open
+    limit_ms: 1650
 
   - id: steering_fault_reaction
     kind: reaction
@@ -164,6 +185,22 @@ rules:
     armed_when: *operating
     response: *safe
     limit_ms: 50
+    unless: &cvc_dead
+      # The CVC is the reactor: a second fault that takes it leaves the relay path, judged by the backup rule.
+      all:
+        - {stimulus: [node.kill, node.freeze], with: {node: cvc}, min_for_ms: 255}
+
+  - id: brake_fault_backup
+    kind: reaction
+    requirement: SG-004
+    why: >-
+      Brake fault and then a dead CVC: the SC must open the relay on the lost CVC heartbeat (TSR-027/028, 150 plus
+      50 plus 5 ms). The CVC died at the latest 50 ms after the fault, so 255 ms from the fault.
+    trigger: {when: {signal: Brake_Status.BrakeFaultStatus, ne: 0}}
+    armed_when: *operating
+    response: *relay_open
+    limit_ms: 255
+    only_when: *cvc_dead
 
   - id: brake_fault_event_reaction
     kind: reaction
@@ -173,6 +210,7 @@ rules:
     armed_when: *operating
     response: *safe
     limit_ms: 50
+    unless: *cvc_dead
 
   - id: relay_status_agrees
     kind: agreement
@@ -254,12 +292,18 @@ rules:
       hold_ms: 20
     response: *relay_open
     limit_ms: 45
+    unless: *relay_path_hung
 
   - id: no_current_in_safe_state
     kind: forbidden_while
     requirement: SG-001
-    why: SS-MOTOR-OFF also covers current the bridge does not command, for example a shorted switch.
-    while: {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
+    why: >-
+      SS-MOTOR-OFF also covers current the bridge does not command. With the relay closed uncommanded_current
+      judges it from its onset; this one holds the open relay to its promise.
+    while:
+      all:
+        - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
+        - {signal: truth.relay_closed, eq: 0}
     require: {signal: truth.motor_current_ma, le: 500}
     settle_ms: 50
 
@@ -284,12 +328,18 @@ rules:
     requirement: FSR-022
     why: >-
       R3: the current stays within 20 percent (and 500 mA noise) above 250 mA per percent of the request. Less
-      than asked is allowed: the RZC limits and derates.
+      than asked is allowed: the RZC limits and derates. A request of 0 and the safe states are
+      uncommanded_current's, so one shorted bridge gives one finding. 61 ms: SM-003 detects in 60, acts in 1.
+    armed_when:
+      all:
+        - {signal: Torque_Request.Command_pct, gt: 0}
+        - *operating
+    unless: *relay_path_hung
     signal: truth.motor_current_ma
     limit_signal: Torque_Request.Command_pct
     scale: 300
     margin: 500
-    hold_ms: 50
+    hold_ms: 61
     delay_ms: 200
 
   - id: request_zero_at_released_pedal
@@ -375,11 +425,13 @@ rules:
   - id: drive_torque_lost
     kind: reaction
     requirement: SG-002
-    why: R6, torque asked for and none at the motor for 50 ms leads to a controlled stop within 200 ms.
+    why: >-
+      R6, torque asked for and none at the motor for 50 ms leads to a controlled stop within 200 ms. Judged above a
+      request of 4 percent: below it the derated duty of TSR-009 (down to 50 percent) rounds to no torque.
     trigger:
       when:
         all:
-          - {signal: Torque_Request.Command_pct, gt: 0}
+          - {signal: Torque_Request.Command_pct, gt: 4}
           - {signal: truth.drive_torque_nm, abs_le: 0.01}
           - {signal: Vehicle_State.Mode, in: [RUN, DEGRADED]}
       hold_ms: 50
@@ -393,7 +445,10 @@ rules:
   - id: no_brake_without_command
     kind: forbidden_while
     requirement: SG-005
-    why: R7, no brake force while no brake is commanded in an operating state; 500 ms for the servo to release.
+    why: >-
+      R7, no brake force while no brake is commanded in an operating state; 500 ms for the servo to release, then
+      force must not last 200 ms (FTTI of SG-005). A brake fault brakes on purpose (SS-MOTOR-OFF) and leaves the
+      operating state within that time; if it does not, this rule and brake_fault_reaction fail.
     while:
       all:
         - {signal: Brake_Command.BrakeForceCmd, eq: 0}
@@ -401,6 +456,7 @@ rules:
     require: {signal: truth.brake_pct, le: 5}
     excused_by: [{stimulus: plant.brake_stuck}]
     settle_ms: 500
+    violation_ms: 200
 
   - id: relay_stays_open
     kind: latched

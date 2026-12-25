@@ -15,7 +15,7 @@ from typing import Any
 
 from gateway.fault_inject.pedal_udp import ESTOP_ACTIVATE, ESTOP_CLEAR, PEDAL_NEUTRAL_ANGLE, pedal_pct_to_angle
 from xil.contract import Engine, Stimulus, Unsupported
-from xil.profiles.zonal_vehicle.codec import database
+from xil.profiles.zonal_vehicle.codec import SENSOR_MESSAGES, database
 from xil.profiles.zonal_vehicle.plant import SENSORS
 
 NODES = ("bcm", "cvc", "fzc", "icu", "rzc", "sc", "tcu")
@@ -32,7 +32,8 @@ def action_space() -> dict[str, dict[str, Any]]:
     """action -> argument -> range or choices; for_ms 0 means until the end of the run.
 
     The bus and node arguments are those of the lockstep engine (xil/engine/lockstep/faults.py)."""
-    ids = {"choices": sorted(message.frame_id for message in database().messages)}
+    # The virtual sensor frames are the simulation's sensor wires; the vehicle has none, so no bus fault on them.
+    ids = {"choices": sorted(m.frame_id for m in database().messages if m.name not in SENSOR_MESSAGES)}
     node = {"choices": list(NODES)}
     for_ms = _range(0, 5000, 50)
     space: dict[str, dict[str, Any]] = {

@@ -22,6 +22,8 @@ from collections.abc import Mapping
 from xil.contract import Engine, Probe
 
 R_EN, L_EN = 5, 6
+RELAY_PIN, WDI_PIN = 0, 5
+WATCHDOG_US = 1_600_000  # TPS3823, FSR-017 and SM-020
 STEER_CHANNEL, BRAKE_CHANNEL, MOTOR_CHANNEL = 1, 2, 0
 _NO_BRAKE_COMMAND = 0xFFFFFFFF
 
@@ -76,6 +78,26 @@ def _servos(engine: Engine) -> dict[str, float]:
     return {"steer_cmd_deg": steer, "brake_cmd_pct": brake}
 
 
+class Watchdog:
+    """The external watchdog of the SC: with the relay closed and WDI still for its time, the SC is reset."""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self._level, self._changed_us, self.tripped = None, 0, False
+
+    def tick(self, engine: Engine, t_us: int) -> None:
+        pins = engine.probe("sc.gio_pin_state")
+        level = bool(pins[WDI_PIN])
+        if not pins[RELAY_PIN]:
+            self.tripped = False  # a restarted SC begins with the pin low
+        if level != self._level or not pins[RELAY_PIN]:
+            self._level, self._changed_us = level, t_us
+        elif t_us - self._changed_us >= WATCHDOG_US:
+            self.tripped = True
+
+
 def actuators(engine: Engine) -> Mapping[str, float]:
-    relay = float(bool(engine.probe("sc.gio_pin_state")[0]))
+    relay = float(bool(engine.probe("sc.gio_pin_state")[RELAY_PIN]))
     return {**_motor(engine), "relay_closed": relay, **_servos(engine)}

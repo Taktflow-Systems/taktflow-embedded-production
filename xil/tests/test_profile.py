@@ -268,3 +268,30 @@ def test_an_fzc_that_is_not_running_sends_no_servo_command():
                                                                fzc__Steering_PrevAngle10=0,
                                                                fzc__Steering_PwmDisableLevel=0,
                                                                fzc__Brake_FaultLatched=0))
+
+
+def test_the_virtual_sensor_wires_get_no_bus_faults():
+    space = ZonalVehicle().action_space()
+    for action in ("bus.drop", "bus.delay", "bus.corrupt", "bus.replay", "bus.inject", "bus.flood"):
+        assert not {0x600, 0x601} & set(space[action]["id"]["choices"]), action
+        assert 0x011 in space[action]["id"]["choices"]
+
+
+def relay_after(wdi_every_ms, end_ms, closed=1.0):
+    """relay_closed as the plant sees it, with WDI toggling every wdi_every_ms (0: never)."""
+    profile, engine = ZonalVehicle(), FakeEngine()
+    pins = [0.0] * 16
+    pins[0] = closed
+    values = VehiclePlant().step(0, {})
+    for t_ms in range(0, end_ms + 1, 10):
+        if wdi_every_ms and t_ms % wdi_every_ms == 0:
+            pins[5] = 1.0 - pins[5]
+        engine.values["sc.gio_pin_state"] = list(pins)
+        profile.sensors(engine, t_ms * 1000, values)
+    return profile.actuators(engine)["relay_closed"]
+
+
+def test_the_sc_watchdog_drops_the_relay_only_when_wdi_stands_still():
+    assert relay_after(10, 3000) == 1.0
+    assert relay_after(0, 1500) == 1.0
+    assert relay_after(0, 1700) == 0.0

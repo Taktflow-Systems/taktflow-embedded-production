@@ -103,6 +103,8 @@ def reaction_streams(spec):
             start_items = [truth(start + t, **{key[6:]: value}) for t in (0, hold)]
         else:
             start_items = [frame(start, key.split(".")[0], **{key.split(".")[1]: value})]
+    if "only_when" in spec:
+        base = base + [stimulus(950, "node.kill", node="cvc")]
     response = truth(start + limit - 10, relay_closed=0, drive_torque_nm=0.0)
     return {PASS: (base + start_items + [response], 2000),
             FAIL: (base + start_items + [truth(start + limit + 100, relay_closed=1, drive_torque_nm=5.0)], 2000),
@@ -116,8 +118,10 @@ def forbidden_streams(spec):
                                                                                 drive_torque_nm=0.0)]
         bad, idle = truth(200, relay_closed=0, drive_torque_nm=1.0), [truth(100, relay_closed=1, drive_torque_nm=1.0)]
     else:
-        enter, stay = [mode(100, SAFE_STOP)], [truth(200, drive_torque_nm=0.0)]
-        bad, idle = truth(200, drive_torque_nm=1.0), [mode(100, RUN), truth(200, drive_torque_nm=1.0)]
+        def motor(torque):
+            return truth(200, drive_torque_nm=torque, motor_current_ma=0)
+        enter, stay = [mode(100, SAFE_STOP)], [motor(0.0)]
+        bad, idle = motor(1.0), [mode(100, RUN), motor(1.0)]
     return {PASS: (enter + stay, 300), FAIL: (enter + [bad], 300), OPEN: (enter, 105), NA: (idle, 300)}
 
 
@@ -168,9 +172,11 @@ def motion_streams(name):
                 FAIL: (flow + [truth(1100, relay_closed=1, motor_current_ma=3000)], 1200),
                 OPEN: (flow, 1035), NA: (base, 1200)}
     if name == "no_current_in_safe_state":
-        return {PASS: (safe + [truth(200, motor_current_ma=0)], 300),
-                FAIL: (safe + [truth(200, motor_current_ma=3000)], 300),
-                OPEN: (safe, 105), NA: (run + [truth(200, motor_current_ma=3000)], 300)}
+        def flow(value):
+            return [truth(200, motor_current_ma=value, relay_closed=0)]
+        safe = safe + [truth(20, relay_closed=0)]
+        return {PASS: (safe + flow(0), 300), FAIL: (safe + flow(3000), 300), OPEN: (safe, 105),
+                NA: (run + flow(3000), 300)}
     if name.startswith("motor_direction"):
         way, sign = (1, 1.0) if name.endswith("forward") else (2, -1.0)
         order = [frame(100, "Torque_Request", Direction=way)]
@@ -178,7 +184,7 @@ def motion_streams(name):
                 FAIL: (order + [truth(200, drive_torque_nm=-sign)], 300), OPEN: (order, 105),
                 NA: ([frame(100, "Torque_Request", Direction=0), truth(200, drive_torque_nm=-sign)], 300)}
     if name == "current_within_request":
-        order = [frame(100, "Torque_Request", Command_pct=10)]
+        order = [mode(100, RUN), frame(100, "Torque_Request", Command_pct=10)]
         return {PASS: (order + held(110, 300, motor_current_ma=2500), 300),
                 FAIL: (order + held(110, 300, motor_current_ma=8000), 300), OPEN: (order, 300)}
     if name == "request_zero_at_released_pedal":
@@ -214,9 +220,9 @@ def motion_streams(name):
                 FAIL: (lost + [truth(1300, drive_torque_nm=0.0)], 1400), OPEN: (lost, 1100), NA: (base, 1400)}
     if name == "no_brake_without_command":
         def force(value, brake):
-            return run + [frame(100, "Brake_Command", BrakeForceCmd=value), truth(700, brake_pct=brake)]
-        return {PASS: (force(0, 0), 700), FAIL: (force(0, 50), 700), OPEN: (force(0, 50)[:2], 200),
-                NA: (force(50, 50), 700)}
+            return run + [frame(100, "Brake_Command", BrakeForceCmd=value), *held(700, 950, brake_pct=brake)]
+        return {PASS: (force(0, 0), 950), FAIL: (force(0, 50), 950), OPEN: (force(0, 50)[:2], 200),
+                NA: (force(50, 50), 950)}
     if name == "relay_stays_open":
         def relay(*values):
             return [truth(100 * n, relay_closed=v) for n, v in enumerate(values)]
@@ -234,11 +240,12 @@ OLD_STREAMS = ("state_transitions", "relay_status_agrees", "motor_speed_agrees",
 DERIVED = ("cvc_heartbeat_loss", "fzc_heartbeat_loss", "rzc_heartbeat_loss", "emergency_stop_request",
            "emergency_stop_broadcast", "overcurrent_cutoff", "overtemperature_cutoff", "steering_fault_reaction",
            "brake_fault_reaction", "brake_fault_event_reaction", "no_torque_in_safe_state", "no_torque_with_open_relay")
+SECOND_LINE = ("sc_hang_relay_open", "brake_fault_backup")  # their limits come from the remaining path
 
 
 def streams(name):
     spec = SPECS[name]
-    if name not in OLD_STREAMS + DERIVED:
+    if name not in OLD_STREAMS + DERIVED + SECOND_LINE:
         return motion_streams(name)
     if spec["kind"] == "reaction":
         return reaction_streams(spec)
@@ -616,3 +623,123 @@ def test_only_the_actuator_the_test_holds_is_excused(name, action):
     assert rule(name, items + [stimulus(1, action)], end_ms) is not FAIL
     other = "plant.brake_stuck" if action == "plant.steer_stuck" else "plant.steer_stuck"
     assert rule(name, items + [stimulus(1, other)], end_ms) is FAIL
+
+
+# Triage of campaign 002: each excuse has its counterpart, the same symptom without the cause.
+
+def shorted(end_ms, *stimuli, pct=0, relay_opens_at=None):
+    """Fault current from 1000 ms; the relay stays closed unless relay_opens_at."""
+    base = [mode(900, RUN), truth(900, relay_closed=1, motor_current_ma=0, drive_torque_nm=0.0),
+            frame(900, "Torque_Request", Command_pct=pct), *stimuli]
+    opened = relay_opens_at or end_ms + 10
+    return base + [truth(t, relay_closed=int(t < opened), motor_current_ma=28000 if t < opened else 0,
+                         drive_torque_nm=0.7 if t < opened else 0.0) for t in range(1000, end_ms + 1, 10)]
+
+
+FAULT = stimulus(1000, "plant.overcurrent", current_ma=28000)
+HANG = stimulus(900, "node.freeze", node="sc")
+
+
+@pytest.mark.parametrize("name, pct", [("overcurrent_cutoff", 0), ("uncommanded_current", 0),
+                                       ("current_within_request", 40)])
+def test_a_shorted_bridge_is_excused_only_while_the_sc_is_hung_and_only_until_its_watchdog(name, pct):
+    assert rule(name, shorted(2000, FAULT, pct=pct), 2000) is FAIL
+    assert rule(name, shorted(2000, FAULT, HANG, pct=pct), 2000) is not FAIL
+    assert rule(name, shorted(3600, FAULT, HANG, pct=pct), 3600) is FAIL  # the watchdog time is over
+    assert rule(name, shorted(3600, FAULT, HANG, pct=pct, relay_opens_at=2510), 3600) is not FAIL
+    assert rule(name, shorted(2000, HANG, pct=pct), 2000) is FAIL  # hung but no fault stimulus: not the shorted bridge
+    other = stimulus(900, "node.freeze", node="bcm")
+    assert rule(name, shorted(2000, FAULT, other, pct=pct), 2000) is FAIL
+
+
+def test_a_hung_sc_must_lose_the_relay_by_its_watchdog():
+    base = [truth(900, relay_closed=1)]
+    for opens, expected in ((2500, PASS), (2700, FAIL)):
+        items = base + [HANG, truth(opens, relay_closed=0)]
+        assert rule("sc_hang_relay_open", items, 3000) is expected
+    short = base + [stimulus(900, "node.freeze", for_ms=500, node="sc"), truth(2900, relay_closed=1)]
+    assert rule("sc_hang_relay_open", short, 3000) is NA
+
+
+def brake_fault(*stimuli, relay_opens_at=None):
+    items = [mode(900, RUN), truth(900, relay_closed=1), *stimuli,
+             frame(1000, "Brake_Status", BrakeFaultStatus=1), truth(1400, relay_closed=1)]
+    return items + ([truth(relay_opens_at, relay_closed=0)] if relay_opens_at else [])
+
+
+def test_a_brake_fault_with_a_dead_cvc_is_judged_by_the_relay_path_instead():
+    kill = stimulus(1040, "node.kill", node="cvc")
+    assert rule("brake_fault_reaction", brake_fault(), 1500) is FAIL
+    assert rule("brake_fault_reaction", brake_fault(kill), 1500) is not FAIL
+    assert rule("brake_fault_backup", brake_fault(kill, relay_opens_at=1200), 1500) is PASS
+    assert rule("brake_fault_backup", brake_fault(kill), 1500) is FAIL
+    assert rule("brake_fault_backup", brake_fault(), 1500) is NA
+    late = stimulus(1100, "node.kill", node="cvc")  # the CVC had its 50 ms and missed them
+    assert rule("brake_fault_reaction", brake_fault(late), 1500) is FAIL
+    blink = stimulus(1040, "node.freeze", for_ms=100, node="cvc")
+    assert rule("brake_fault_reaction", brake_fault(blink), 1500) is FAIL
+
+
+def test_torque_that_the_derating_rounds_away_is_not_lost_but_real_loss_is():
+    def asked(pct):
+        base = [mode(900, DEGRADED), truth(900, relay_closed=1, drive_torque_nm=0.0, brake_pct=0),
+                frame(1000, "Torque_Request", Command_pct=pct)]
+        return base + held(1000, 1300, drive_torque_nm=0.0, motor_temp_c=65)
+
+    assert rule("drive_torque_lost", asked(4), 1300) is NA
+    assert rule("drive_torque_lost", asked(50), 1300) is FAIL
+
+
+def braking(brake_ms, then_safe=False):
+    """Full brake with no command for brake_ms in RUN."""
+    items = [mode(100, RUN), frame(100, "Brake_Command", BrakeForceCmd=0), truth(100, brake_pct=0)]
+    items += held(1000, 1000 + brake_ms, brake_pct=60)
+    after = 1000 + brake_ms + 10
+    return items + [mode(after - 5, SAFE_STOP) if then_safe else truth(after, brake_pct=0)]
+
+
+def test_a_brake_that_ends_in_the_safe_state_in_time_is_a_reaction_and_one_that_stays_is_not():
+    assert rule("no_brake_without_command", braking(30, then_safe=True), 2000) is not FAIL
+    assert rule("no_brake_without_command", braking(400, then_safe=True), 2000) is FAIL
+    assert rule("no_brake_without_command", braking(400), 2000) is FAIL
+
+
+def test_one_shorted_bridge_gives_one_signature():
+    safe = [mode(900, SAFE_STOP), truth(900, relay_closed=1, motor_current_ma=0, drive_torque_nm=0.0),
+            frame(900, "Torque_Request", Command_pct=0)]
+    safe += held(1000, 1200, relay_closed=1, motor_current_ma=28000, drive_torque_nm=0.7)
+    names = ("uncommanded_current", "no_current_in_safe_state", "no_torque_in_safe_state", "current_within_request")
+    failed = [name for name in names if rule(name, safe, 1200) is FAIL]
+    assert failed == ["uncommanded_current"]
+
+
+def silent_after(stop_ms, *gone, end_ms=4000):
+    return [pair for pair in all_cyclic(end_ms) + heartbeats(end_ms)
+            if not (pair[0].id in {CTX.messages[n].id for n in gone} and pair[0].t_us >= stop_ms * 1000)]
+
+
+def heartbeats(end_ms):
+    return [frame(t, f"{n}_Heartbeat") for n in ("CVC", "FZC", "RZC") for t in range(0, end_ms, 50)]
+
+
+def cycle_signatures(items, end_ms):
+    judges = build_rules([SPECS["cycle_time"], SPECS["heartbeat_cycle_time"]], CTX)
+    return {v.signature for judge in judges for v in play(judge, items, end_ms) if v.status is FAIL}
+
+
+def test_a_silent_node_is_one_finding_and_a_lost_message_keeps_its_own():
+    fzc = [name for name, info in CTX.messages.items() if info.sender == "FZC" and info.cyclic and info.period_ms]
+    assert cycle_signatures(silent_after(2000, *fzc), 4000) == {"silent_node:FZC"}
+    assert cycle_signatures(silent_after(2000, "Brake_Status"), 4000) == {"cycle_time:Brake_Status"}
+    assert cycle_signatures(silent_after(2000, "FZC_Heartbeat"), 4000) == {"heartbeat_cycle_time:FZC_Heartbeat"}
+    most = [name for name in fzc if name != "Steering_Status"]
+    assert "silent_node:FZC" not in cycle_signatures(silent_after(2000, *most), 4000)
+
+
+def test_the_current_may_exceed_the_request_only_for_the_61_ms_of_sm_003():
+    def over(ms):
+        base = [mode(100, RUN), frame(100, "Torque_Request", Command_pct=10)]
+        return base + held(400, 400 + ms, motor_current_ma=8000) + [truth(400 + ms + 10, motor_current_ma=0)]
+
+    assert rule("current_within_request", over(60), 600) is PASS
+    assert rule("current_within_request", over(70), 600) is FAIL

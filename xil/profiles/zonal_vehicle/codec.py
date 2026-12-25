@@ -32,6 +32,9 @@ def database() -> Any:
     return cantools.database.load_file(str(DBC))
 
 
+SENSOR_MESSAGES = frozenset(_SENSOR_FRAMES)
+
+
 class Codec:
     def __init__(self) -> None:
         self._messages = {message.frame_id: (message, {signal.name: f"{message.name}.{_short(message, signal)}"
