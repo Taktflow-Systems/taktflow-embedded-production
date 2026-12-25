@@ -8,6 +8,8 @@
 #define XP_GRANT 1u  /* kernel to program: it is now time_us, here is what arrived */
 #define XP_WAIT 2u   /* program to kernel: wake me at time_us, here is what I sent */
 #define XP_REFUSE 3u /* program to kernel: it made a call the engine does not serve */
+#define XP_FORK 4u   /* engine to program: make a copy; with it the copy's connection (and edge map), then its folder */
+#define XP_FORKED 5u /* copy to engine: it is ready; time_us holds its process id */
 
 #define XP_FRAMES 1024
 #define XP_TX_FRAMES 256
@@ -16,11 +18,13 @@
 #define XP_POKES 32
 #define XP_PROBE_BYTES 1024
 #define XP_TEXT 256
+#define XP_DIR 512
+#define XP_EDGES 65536 /* bytes of the edge map of one node */
 
 struct xp_head {
     uint32_t type, nframes;
     uint64_t time_us; /* on the clock of the node */
-    uint32_t extra;   /* GRANT: datagrams; WAIT: probe bytes; REFUSE: text bytes */
+    uint32_t extra;   /* GRANT: datagrams; WAIT: probe bytes; REFUSE, FORK: text bytes */
     uint32_t npoke;
 };
 

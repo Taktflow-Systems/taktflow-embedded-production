@@ -39,34 +39,22 @@ class Program:
         self.path = _program(spec, folder, ecus)
         self.env = {str(k): str(v) for k, v in dict(spec.options.get("env") or {}).items()}
         self.udp = tuple(int(port) for port in spec.options.get("udp") or ())
-        self.process: subprocess.Popen | None = None
 
-    def spawn(self, folder: Path, shim_env: Mapping[str, str]) -> int:
-        """Start the process; returns the kernel's end of its connection, which the caller owns."""
+    def spawn(self, folder: Path, log_path: Path, shim_env: Mapping[str, str],
+              edges: int | None = None) -> tuple[int, subprocess.Popen]:
+        """Start the process; returns the kernel's end of its connection, which the caller owns, and the process."""
         mine, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         folder.mkdir(exist_ok=True)
         env = {"PATH": os.defpath, **self.env, **shim_env, "XIL_DIR": str(folder), "XIL_FD": str(theirs.fileno()),
                "XIL_PARENT": str(os.getpid())}
-        with theirs, open(folder.parent / f"{self.name}.log", "ab") as log:
-            self.process = subprocess.Popen([str(self.path)], env=env, cwd=folder, stdin=subprocess.DEVNULL,
-                                            stdout=log, stderr=log, pass_fds=[theirs.fileno()],
-                                            start_new_session=True)
-        return mine.detach()
-
-    def stop(self) -> None:
-        if self.process is not None:
-            self.process.kill()
-            self.process.wait()
-            self.process = None
-
-    def ended(self) -> int:
-        """Exit code of a program that closed its connection."""
-        process, self.process = self.process, None
-        try:
-            return process.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            return process.wait()
+        kept = [theirs.fileno()]
+        if edges is not None:
+            env["XIL_EDGE_FD"] = str(edges)
+            kept.append(edges)
+        with theirs, open(log_path, "ab") as log:
+            process = subprocess.Popen([str(self.path)], env=env, cwd=folder, stdin=subprocess.DEVNULL, stdout=log,
+                                       stderr=log, pass_fds=kept, start_new_session=True)
+        return mine.detach(), process
 
 
 def _program(spec: NodeSpec, folder: Path, ecus: Path) -> Path:

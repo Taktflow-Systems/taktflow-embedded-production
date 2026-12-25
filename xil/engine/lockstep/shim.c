@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -21,6 +22,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "fork.h"
 #include "protocol.h"
 
 #define FD_BASE 1000
@@ -51,7 +53,10 @@ static struct shim {
     int up, fd, polls;
     uint64_t now;
     uintptr_t base;
-    const char *dir, *ifaces;
+    const char *ifaces;
+    char dir[XP_DIR]; /* the node's private folder; empty: none */
+    uint8_t *edges;   /* XP_EDGES hit counts, shared with the engine; NULL: none */
+    uint32_t previous; /* the block run before, for the edge index */
     struct slot slots[SLOTS];
     uint32_t ntx, nprobe;
     struct xp_frame tx[XP_TX_FRAMES];
@@ -72,6 +77,26 @@ static int find_base(struct dl_phdr_info *info, size_t size, void *out)
     (void)size;
     *(uintptr_t *)out = info->dlpi_addr;
     return 1; /* the first entry is the program itself */
+}
+
+static void map_edges(int fd, void *at)
+{
+    void *map = mmap(at, XP_EDGES, PROT_READ | PROT_WRITE, at ? MAP_SHARED | MAP_FIXED : MAP_SHARED, fd, 0);
+    if (map == MAP_FAILED) die("the edge map cannot be mapped");
+    S.edges = map;
+    REAL(close)(fd);
+}
+
+/* Called by every basic block of a program built with edges (edge.c): an edge is the last block and this one. */
+void xil_edge(uintptr_t pc);
+void xil_edge(uintptr_t pc)
+{
+    uint32_t here, at;
+    if (!S.edges) return;
+    here = (uint32_t)((pc - S.base) * 2654435761u) >> 16;
+    at = (here ^ S.previous) % XP_EDGES;
+    if (S.edges[at] != 255) S.edges[at]++;
+    S.previous = here >> 1;
 }
 
 static void read_probes(const char *list)
@@ -97,10 +122,11 @@ __attribute__((constructor)) static void boot(void)
     if (getppid() != (pid_t)atol(parent)) die("the engine is gone");
     S.fd = atoi(fd);
     S.now = strtoull(now, NULL, 10);
-    S.dir = getenv("XIL_DIR");
+    if (getenv("XIL_DIR")) snprintf(S.dir, sizeof S.dir, "%s", getenv("XIL_DIR"));
     S.ifaces = getenv("XIL_IFACES");
     dl_iterate_phdr(find_base, &S.base);
     read_probes(getenv("XIL_PROBES"));
+    if (getenv("XIL_EDGE_FD")) map_edges(atoi(getenv("XIL_EDGE_FD")), NULL);
     S.up = 1;
 }
 
@@ -155,13 +181,62 @@ static void queue_dgram(const struct xp_dgram *d)
     }
 }
 
+/* The next message; returns the number of descriptors that came with it. */
+static int next_message(struct xp_head *head, int fds[2])
+{
+    char control[CMSG_SPACE(2 * sizeof(int))];
+    struct iovec io = { S.buf, sizeof S.buf };
+    struct msghdr msg = { .msg_iov = &io, .msg_iovlen = 1, .msg_control = control, .msg_controllen = sizeof control };
+    ssize_t got = REAL(recvmsg)(S.fd, &msg, 0);
+    struct cmsghdr *c;
+    int n;
+    if (got < (ssize_t)sizeof *head) _exit(0);
+    memcpy(head, S.buf, sizeof *head);
+    c = CMSG_FIRSTHDR(&msg);
+    if (!c || c->cmsg_type != SCM_RIGHTS) return 0;
+    n = (int)((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
+    memcpy(fds, CMSG_DATA(c), (size_t)n * sizeof(int));
+    return n;
+}
+
+/* This process becomes the new world: its own connection, folder, open files and edge map. */
+static void become_copy(const int fds[2], int nfds, const char *dir)
+{
+    struct xp_head ready = { XP_FORKED, 0, (uint64_t)getpid(), 0, 0 };
+    prctl(PR_SET_PDEATHSIG, 9);
+    if (getppid() != (pid_t)atol(getenv("XIL_PARENT"))) die("the engine is gone");
+    if (dup2(fds[0], S.fd) < 0) die("the copy has no connection");
+    REAL(close)(fds[0]);
+    if (nfds > 1) map_edges(fds[1], S.edges);
+    if (xil_move_files(S.dir, dir)) die("the open files of the private folder cannot be copied");
+    snprintf(S.dir, sizeof S.dir, "%s", dir);
+    put(&ready, sizeof ready);
+}
+
+/* The program stands between two steps here, so the copy starts from exactly the state of its source. */
+static void branch(const struct xp_head *head, const int fds[2], int nfds)
+{
+    char dir[XP_DIR];
+    pid_t pid;
+    snprintf(dir, sizeof dir, "%.*s", (int)head->extra, (const char *)S.buf + sizeof *head);
+    pid = xil_sibling();
+    if (pid == 0) {
+        become_copy(fds, nfds, dir);
+        return;
+    }
+    for (int i = 0; i < nfds; i++) REAL(close)(fds[i]); /* a failed fork shows the engine a closed connection */
+}
+
 static void take_grant(void)
 {
     struct xp_head head;
     const unsigned char *p = S.buf + sizeof head;
-    ssize_t got = REAL(recv)(S.fd, S.buf, sizeof S.buf, 0);
-    if (got < (ssize_t)sizeof head) _exit(0);
-    memcpy(&head, S.buf, sizeof head);
+    int fds[2] = { -1, -1 };
+    for (;;) {
+        int nfds = next_message(&head, fds);
+        if (head.type != XP_FORK) break;
+        branch(&head, fds, nfds);
+    }
     S.now = head.time_us;
     for (uint32_t i = 0; i < head.nframes; i++, p += sizeof(struct xp_frame)) queue_frame((const struct xp_frame *)p);
     for (uint32_t i = 0; i < head.extra; i++, p += sizeof(struct xp_dgram)) queue_dgram((const struct xp_dgram *)p);
@@ -530,7 +605,7 @@ static const char *own(const char *path, char *buf, size_t size)
 {
     boot();
     S.polls = 0;
-    if (!S.dir || !path || strncmp(path, "/tmp/", 5)) return path;
+    if (!S.dir[0] || !path || strncmp(path, "/tmp/", 5)) return path;
     snprintf(buf, size, "%s/%s", S.dir, path + 5);
     return buf;
 }

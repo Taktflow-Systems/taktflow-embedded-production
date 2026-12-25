@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from xil.contract import Event, Frame, NodeSpec, Probe, Stimulus
-from xil.engine.lockstep import faults, native
+from xil.engine.lockstep import branch, edges, faults, native
 from xil.engine.lockstep.programs import ECUS_DEFAULT, Program, claim_cpu, fixed_addresses, pinned, program_hash
 from xil.engine.lockstep.symbols import find, layout
 
@@ -27,30 +27,32 @@ class LockstepError(RuntimeError):
     """The engine cannot go on: a call it does not serve, or a program that does not answer. Names the node."""
 
 
-def _release(programs: list[Program], kernel, world, folder: Path, lock: int | None) -> None:
-    for program in programs:
-        program.stop()
-    kernel.xk_free(world)
+def _release(states: dict[int, branch.State], folder: Path, lock: int | None) -> None:
+    for state in states.values():
+        state.destroy()
+    states.clear()
     shutil.rmtree(folder, ignore_errors=True)
     if lock is not None:
         os.close(lock)
 
 
 class LockstepEngine:
-    """Options: ecus (folder for "{ecus}"), cpu (default: a free one), stall_s (host time a program may not answer)."""
+    """Options: ecus (folder for "{ecus}"), cpu (default: a free one), stall_s (host time a program may not answer),
+    keep (most worlds that may be kept at once)."""
 
-    capabilities = frozenset({"clock.virtual", *faults.ACTIONS})
+    capabilities = frozenset({"clock.virtual", "branch", *faults.ACTIONS})
 
     def __init__(self, folder: str | Path | None = None, bitrate: int = 500_000, *, ecus: str | Path | None = None,
-                 cpu: int | None = None, stall_s: float = 10.0):
+                 cpu: int | None = None, stall_s: float = 10.0, keep: int = 64):
         self.folder = Path(folder or ".")
         self.bitrate = int(bitrate)
         self.ecus = Path(ecus or os.environ.get("XIL_ECUS") or ECUS_DEFAULT)
         self.stall_s = stall_s
         self.cpu = cpu
         self._wanted_cpu = cpu
+        self.keep = int(keep)
         self.programs: list[Program] = []
-        self.world = None
+        self._states: dict[int, branch.State] = {}  # the running world under 0, kept worlds under their number
         self.folder_of_run: Path | None = None
         self._finalizer: weakref.finalize | None = None
 
@@ -73,12 +75,16 @@ class LockstepEngine:
         self.kernel, self._shim = native.libraries()
         self.cpu, lock = claim_cpu(self._wanted_cpu)
         self.programs = programs
-        self.folder_of_run = Path(tempfile.mkdtemp(prefix="xil-lockstep-"))
-        self.world = self.kernel.xk_new(self.bitrate, len(nodes), len(self._buses))
-        self._finalizer = weakref.finalize(self, _release, programs, self.kernel, self.world, self.folder_of_run, lock)
+        self.folder_of_run = Path(tempfile.mkdtemp(prefix="xil-lockstep-")).resolve()
+        world = self.kernel.xk_new(self.bitrate, len(nodes), len(self._buses))
+        live = branch.State(self.kernel, world, self.folder_of_run / "0", [None] * len(nodes), [None] * len(nodes))
+        live.folder.mkdir()
+        self._states = {0: live}
+        self._finalizer = weakref.finalize(self, _release, self._states, self.folder_of_run, lock)
         self._records = (native.Record * _RECORDS)()
-        self._news: list[Event] = []
-        self.now_us = 0
+        self._taken = self._made = 0
+        self._carry = [edges.carried(str(p.path), p.path.stat().st_mtime_ns) for p in programs]
+        self.capabilities = type(self).capabilities | ({"edges"} if any(self._carry) else frozenset())
         try:
             with pinned(self.cpu):
                 for index in range(len(programs)):
@@ -90,8 +96,18 @@ class LockstepEngine:
     def close(self) -> None:
         if self._finalizer is not None:
             self._finalizer()
-        self._finalizer = self.world = None
+        self._finalizer = None
+        self._states = {}
         self.programs = []
+
+    @property
+    def world(self) -> int | None:
+        """The kernel's running world."""
+        return self._states[0].world if self._states else None
+
+    @property
+    def now_us(self) -> int:
+        return self._states[0].now_us
 
     @property
     def program_hashes(self) -> dict[str, str]:
@@ -100,7 +116,8 @@ class LockstepEngine:
 
     @property
     def pids(self) -> dict[str, int]:
-        return {p.name: p.process.pid for p in self.programs if p.process is not None}
+        processes = self._states[0].processes if self._states else []
+        return {p.name: process.pid for p, process in zip(self.programs, processes) if process is not None}
 
     def _wiring(self, spec: NodeSpec) -> tuple[str, int]:
         """XIL_IFACES for the shim and the bus mask for the kernel."""
@@ -127,16 +144,20 @@ class LockstepEngine:
         self._probe_bytes = sizes
 
     def _boot(self, index: int) -> None:
+        live, name = self._states[0], self._names[index]
         ifaces, mask = self._wires[index]
-        env = {"XIL_NOW": str(self.kernel.xk_local(self.world, index)), "XIL_IFACES": ifaces,
+        env = {"XIL_NOW": str(self.kernel.xk_local(live.world, index)), "XIL_IFACES": ifaces,
                "XIL_PROBES": ",".join(self._wanted[index]), "LD_PRELOAD": str(self._shim)}
+        if self._carry[index] and live.edges[index] is None:
+            live.edges[index] = branch.edge_map(edges.SIZE)
+        log = self.folder_of_run / f"{name}.log"
         with fixed_addresses():
-            fd = self.programs[index].spawn(self.folder_of_run / self._names[index], env)
-        self.kernel.xk_attach(self.world, index, fd, mask, int(self.stall_s * 1000))
+            fd, live.processes[index] = self.programs[index].spawn(live.folder / name, log, env, live.edges[index])
+        self.kernel.xk_attach(live.world, index, fd, mask, int(self.stall_s * 1000))
         count = ct.c_uint32()
-        status = self.kernel.xk_boot(self.world, index, self._records, ct.byref(count))
+        status = self.kernel.xk_boot(live.world, index, self._records, ct.byref(count))
         self._check(status, index)
-        self._news += self._items(count.value)
+        live.news += self._items(count.value)
 
     def _check(self, status: int, index: int) -> None:
         if status not in (native.REFUSED, native.STALLED):
@@ -151,34 +172,78 @@ class LockstepEngine:
 
     def advance(self, until_us: int) -> list[Frame | Event]:
         self._running()
-        items: list[Frame | Event] = list(self._news)
-        self._news = []
+        live = self._states[0]
+        items: list[Frame | Event] = list(live.news)
+        live.news = []
         count, who = ct.c_uint32(), ct.c_int()
         with pinned(self.cpu):
             while True:
-                status = self.kernel.xk_run(self.world, max(until_us, self.now_us), self._records, _RECORDS,
+                status = self.kernel.xk_run(live.world, max(until_us, live.now_us), self._records, _RECORDS,
                                             ct.byref(count), ct.byref(who))
-                self.now_us = self.kernel.xk_now(self.world)
+                live.now_us = self.kernel.xk_now(live.world)
                 items += self._items(count.value)
                 self._check(status, who.value)
                 if status == native.DONE:
                     return items
                 if status == native.RESTART:
-                    self.programs[who.value].stop()
+                    live.stop(who.value)
                     self._boot(who.value)
-                    items += self._news
-                    self._news = []
+                    items += live.news
+                    live.news = []
 
     def _items(self, count: int) -> list[Frame | Event]:
         items: list[Frame | Event] = []
         for record in self._records[:count]:
             if record.kind == native.EXIT:
-                code = self.programs[record.src].ended()
+                code = self._states[0].ended(record.src)
                 items.append(Event(record.t_us, "node", self._names[record.src], {"state": "exited", "code": code}))
                 continue
             source = "test" if record.src == native.TEST_SIDE else self._names[record.src]
             items.append(Frame(record.t_us, self._buses[record.bus], record.id, bytes(record.data[:record.len]), source))
         return items
+
+    # ---- branching and code edges ----
+
+    def snapshot(self) -> int:
+        """Keep the world as it is now; returns the number that restore and discard take."""
+        self._running()
+        if len(self._states) > self.keep:
+            raise LockstepError(f"{self.keep} worlds are kept, the most option 'keep' allows: discard one first")
+        kept = self._copy(self._states[0])
+        self._taken += 1
+        self._states[self._taken] = kept
+        return self._taken
+
+    def restore(self, snapshot: int) -> None:
+        """Continue from a kept world, which stays kept; the running world is dropped."""
+        self._running()
+        made = self._copy(self._kept(snapshot))
+        self._states[0].destroy()
+        self._states[0] = made
+
+    def discard(self, snapshot: int) -> None:
+        self._running()
+        self._kept(snapshot)
+        self._states.pop(snapshot).destroy()
+
+    def edges(self) -> dict[str, bytes]:
+        """Hit counts (up to 255) of each code edge since the start, per node whose program carries edges."""
+        self._running()
+        return {name: os.pread(handle, edges.SIZE, 0)
+                for name, handle in zip(self._names, self._states[0].edges) if handle is not None}
+
+    def _kept(self, snapshot: int) -> branch.State:
+        if snapshot < 1 or snapshot not in self._states:
+            raise ValueError(f"there is no kept world {snapshot}")
+        return self._states[snapshot]
+
+    def _copy(self, source: branch.State) -> branch.State:
+        self._made += 1
+        with pinned(self.cpu):
+            try:
+                return branch.copy(source, self.folder_of_run / str(self._made), self._names, self.stall_s)
+            except (RuntimeError, OSError) as exc:
+                raise LockstepError(f"the world cannot be copied: {exc}") from exc
 
     # ---- what the test side does ----
 
@@ -232,9 +297,9 @@ class LockstepEngine:
 
     def switch_off(self, index: int, restart_at: int) -> None:
         """End the node's program; restart_at native.NEVER leaves it off."""
-        self.programs[index].stop()
+        self._states[0].stop(index)
         self.kernel.xk_off(self.world, index, restart_at)
 
     def _running(self) -> None:
-        if self.world is None:
+        if not self._states:
             raise LockstepError("the engine is not started")

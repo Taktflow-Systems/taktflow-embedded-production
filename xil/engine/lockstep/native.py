@@ -13,7 +13,7 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-SOURCES = ("shim.c", "refuse.c", "kernel.c", "protocol.h", "Makefile")
+SOURCES = ("shim.c", "refuse.c", "fork.c", "fork.h", "kernel.c", "protocol.h", "Makefile")
 LIBRARIES = ("shim.so", "kernel.so")
 
 DONE, MORE, RESTART, REFUSED, STALLED = 0, 1, 2, -1, -2
@@ -35,6 +35,9 @@ _BYTES, _RECORDS = ct.c_char_p, ct.POINTER(Record)
 _FUNCTIONS = {
     "xk_new": (_PTR, (_U32, _U32, _U32)),
     "xk_free": (None, (_PTR,)),
+    "xk_copy": (_PTR, (_PTR,)),
+    "xk_fd": (_INT, (_PTR, _INT)),
+    "xk_join": (_INT, (_PTR, _INT, _INT, _U32)),
     "xk_error": (_BYTES, (_PTR,)),
     "xk_now": (_U64, (_PTR,)),
     "xk_local": (_U64, (_PTR, _INT)),

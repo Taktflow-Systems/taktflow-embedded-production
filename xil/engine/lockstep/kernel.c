@@ -114,6 +114,31 @@ void xk_free(struct xk *k)
     free(k);
 }
 
+/* A second world in the same state; its nodes have no connection until xk_join gives each the one of its copy. */
+struct xk *xk_copy(const struct xk *k)
+{
+    struct xk *copy = malloc(sizeof *copy);
+    if (!copy) return NULL;
+    memcpy(copy, k, sizeof *copy);
+    for (uint32_t i = 0; i < copy->nnodes; i++) copy->nodes[i].fd = -1;
+    return copy;
+}
+
+/* The connection to the program of a node; -1 when the node has no program. */
+int xk_fd(const struct xk *k, int i) { return k->nodes[i].fd; }
+
+static int limit_answer(int fd, uint32_t stall_ms)
+{
+    struct timeval limit = { stall_ms / 1000, (stall_ms % 1000) * 1000 };
+    return setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+}
+
+int xk_join(struct xk *k, int i, int fd, uint32_t stall_ms)
+{
+    k->nodes[i].fd = fd;
+    return limit_answer(fd, stall_ms);
+}
+
 const char *xk_error(struct xk *k) { return k->error; }
 
 uint64_t xk_now(struct xk *k) { return k->now; }
@@ -191,7 +216,6 @@ static int receive(struct xk *k, int i)
 int xk_attach(struct xk *k, int i, int fd, uint32_t buses, uint32_t stall_ms)
 {
     struct node *n = &k->nodes[i];
-    struct timeval limit = { stall_ms / 1000, (stall_ms % 1000) * 1000 };
     node_off(k, i);
     n->fd = fd;
     n->buses = buses;
@@ -201,7 +225,7 @@ int xk_attach(struct xk *k, int i, int fd, uint32_t buses, uint32_t stall_ms)
     n->frozen_until = 0;
     n->nprobes = 0;
     memset(n->probes, 0, sizeof n->probes);
-    return setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    return limit_answer(fd, stall_ms);
 }
 
 static int ended(struct xk *k, int i, struct xk_record *out)
