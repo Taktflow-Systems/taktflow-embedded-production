@@ -428,6 +428,17 @@ void test_Derating_75_is_degraded(void)
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
 }
 
+/** @verifies FSR-019, SD-13 — critical battery and 50 % derating in one cycle: DEGRADED is told before LIMP */
+void test_Two_limp_causes_in_one_cycle_give_one_step(void)
+{
+    get_to_run();
+    mock_rte_signals[CVC_SIG_BATTERY_STATUS] = 0u;
+    run_derating(50u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    run_derating(50u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
+}
+
 /** @verifies TSR-009, FSR-019 — 50 % (80..99 degC) is LIMP, one step at a time, with no way back */
 void test_Derating_50_is_limp(void)
 {
@@ -713,6 +724,24 @@ void test_FAULT_CLEARED_blocked_by_brake_fault(void)
     Swc_VehicleState_MainFunction();
 
     /* Should NOT bounce to RUN with brake_fault pending */
+    TEST_ASSERT_TRUE(Swc_VehicleState_GetState() != CVC_STATE_RUN);
+}
+
+/** @verifies SWR-CVC-011 — FAULT_CLEARED blocked when steering_fault active */
+void test_FAULT_CLEARED_blocked_by_steering_fault(void)
+{
+    /* Get to DEGRADED via pedal fault, then set steering_fault active */
+    get_to_run();
+    Swc_VehicleState_OnEvent(CVC_EVT_PEDAL_FAULT_SINGLE);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+
+    /* pedal_fault = 0, steering_fault = 1 (not yet confirmed) → must NOT clear */
+    mock_rte_signals[CVC_SIG_PEDAL_FAULT] = 0u;
+    mock_rte_signals[CVC_SIG_STEERING_FAULT] = 1u;
+    mock_com_rx_values[CVC_COM_SIG_BRAKE_STATUS_BRAKE_FAULT_STATUS] = 1u;  /* 0x201 status shadow */
+    Swc_VehicleState_MainFunction();
+
+    /* Should NOT bounce to RUN with steering_fault pending */
     TEST_ASSERT_TRUE(Swc_VehicleState_GetState() != CVC_STATE_RUN);
 }
 
@@ -1948,6 +1977,7 @@ int main(void)
     RUN_TEST(test_DEGRADED_to_RUN_on_fault_cleared);
     RUN_TEST(test_FAULT_CLEARED_blocked_by_motor_cutoff);
     RUN_TEST(test_FAULT_CLEARED_blocked_by_brake_fault);
+    RUN_TEST(test_FAULT_CLEARED_blocked_by_steering_fault);
     RUN_TEST(test_FAULT_CLEARED_when_all_faults_zero);
     RUN_TEST(test_DEGRADED_to_SAFE_STOP_on_estop);
     RUN_TEST(test_DEGRADED_to_SAFE_STOP_on_CAN_timeout);
@@ -2040,6 +2070,7 @@ int main(void)
 
     /* TSR-009: motor derating */
     RUN_TEST(test_Derating_75_is_degraded);
+    RUN_TEST(test_Two_limp_causes_in_one_cycle_give_one_step);
     RUN_TEST(test_Derating_50_is_limp);
     RUN_TEST(test_Derating_0_is_safe_stop);
     RUN_TEST(test_Derating_ignored_when_message_timed_out);

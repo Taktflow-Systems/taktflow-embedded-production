@@ -72,8 +72,9 @@
 /** Consecutive valid commands with sequential alive counters that end a timeout */
 #define STEER_RECOVERY_CMDS         5u
 
-/** SD-10: failed readings or commands out of range in a row that are the fault */
-#define STEER_BAD_CYCLES            3u
+/** SD-10: score of failed readings and commands out of range, +2 bad, -1 good: 3 in a row or over 1/3 fault */
+#define STEER_BAD_WEIGHT            2u
+#define STEER_BAD_CONFIRM           6u
 
 /* Dem counts from -3 after healthy reports and confirms at +3 */
 #define STEER_TIMEOUT_DTC_REPORTS   6u
@@ -97,8 +98,8 @@ static sint16   Steering_PrevCommandAngle;
 /** Current fault code */
 static uint8    Steering_Fault;
 
-/** Cycles in a row with a failed reading or a command out of range */
-static uint8    Steering_BadCycles;
+/** SD-10: leaky score of bad cycles */
+static uint8    Steering_BadScore;
 
 /** Plausibility debounce counter */
 static uint8    Steering_PlausDebounce;
@@ -277,7 +278,7 @@ void Swc_Steering_Init(const Swc_Steering_ConfigType* ConfigPtr)
     Steering_PrevCommandAngle   = 0;
     Steering_Fault              = FZC_STEER_NO_FAULT;
     Steering_PlausDebounce      = 0u;
-    Steering_BadCycles          = 0u;
+    Steering_BadScore           = 0u;
     Steering_CmdTimeoutCounter  = 0u;
     Steering_RecoveryCount      = 0u;
     Steering_CmdAlive           = 0u;
@@ -416,8 +417,8 @@ void Swc_Steering_MainFunction(void)
 
     /* ----------------------------------------------------------
      * Step 4: Failed reading or command out of range (-45..+45).
-     * SD-10: the third bad cycle in a row is the fault, until then
-     * the output is held.
+     * SD-10: the fault is at a score of 6, until then the output is
+     * held in every bad cycle.
      * ---------------------------------------------------------- */
     bad_cycle = FZC_STEER_NO_FAULT;
     hold      = FALSE;
@@ -431,12 +432,13 @@ void Swc_Steering_MainFunction(void)
     }
 
     if (bad_cycle == FZC_STEER_NO_FAULT) {
-        Steering_BadCycles = 0u;
-    } else {
-        if (Steering_BadCycles < STEER_BAD_CYCLES) {
-            Steering_BadCycles++;
+        if (Steering_BadScore > 0u) {
+            Steering_BadScore--;
         }
-        if (Steering_BadCycles >= STEER_BAD_CYCLES) {
+    } else {
+        Steering_BadScore = (Steering_BadScore < (STEER_BAD_CONFIRM - STEER_BAD_WEIGHT))
+                                ? (uint8)(Steering_BadScore + STEER_BAD_WEIGHT) : STEER_BAD_CONFIRM;
+        if (Steering_BadScore >= STEER_BAD_CONFIRM) {
             new_fault = bad_cycle;
         } else {
             hold = TRUE;
@@ -471,6 +473,12 @@ void Swc_Steering_MainFunction(void)
         } else {
             Steering_PlausDebounce = 0u;
         }
+    } else if ((ret != E_OK) && (Steering_PlausDebounce > 0u) &&
+               (Steering_PlausDebounce < Steering_CfgPtr->plausDebounce)) {
+        /* SD-10: a lost reading must not stretch a running deviation; the trip still needs a reading */
+        Steering_PlausDebounce++;
+    } else {
+        /* No evidence */
     }
 
     /* ----------------------------------------------------------

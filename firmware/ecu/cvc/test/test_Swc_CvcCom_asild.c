@@ -374,7 +374,8 @@ void test_ScSilent_after_35_cycles(void)
     TEST_ASSERT_EQUAL_UINT8(0u, Swc_CvcCom_IsScSilent());
     sc_cycles(7u, 1u);
     TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_SC_RELAY_KILL]);
-    sc_cycles(8u, 50u);
+    sc_cycles(8u, 1u);      /* heard again: the report stays (latch) */
+    sc_cycles(9u, 1u);
     TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_SC_RELAY_KILL]);
     TEST_ASSERT_EQUAL_UINT8(1u, Swc_CvcCom_IsScSilent());
 }

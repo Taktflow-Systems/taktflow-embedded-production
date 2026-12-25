@@ -142,7 +142,7 @@ void test_Temperature_sensor_fault_is_broadcast(void)
     Swc_TempMonitor_Init();
     temp(5u);
     temp_result = E_NOT_OK;
-    temp(1u);
+    temp(3u);   /* SD-39: the fault needs three bad readings */
     temp_result = E_OK;
     temp(20u);
     TEST_ASSERT_TRUE(bus_has(0x00E302u));

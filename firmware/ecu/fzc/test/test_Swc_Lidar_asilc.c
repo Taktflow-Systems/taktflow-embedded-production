@@ -1199,6 +1199,115 @@ void test_SD18_stop_ends_when_obstacle_is_gone(void)
     TEST_ASSERT_EQUAL_UINT32(FZC_LIDAR_ZONE_WARNING, mock_rte_signals[FZC_SIG_LIDAR_ZONE]);
 }
 
+/* ==================================================================
+ * SD-38: the closing speed of the lidar is a second speed source
+ * ================================================================== */
+
+static uint16 Lidar_BrakeCm;
+
+/** Closes from 600 cm at 3.35 cm per cycle, returns the reading at which braking begins */
+static uint16 closing_brake_at(uint16 rpm)
+{
+    uint16 i;
+    mock_speed_rpm = rpm;
+    for (i = 0u; i < 100u; i++) {
+        uint16 dist = (uint16)(600u - ((((uint32)i * 335u) + 50u) / 100u));
+        run_lidar_cycles(dist, 500u, 1u);
+        if (mock_rte_signals[FZC_SIG_LIDAR_ZONE] >= FZC_LIDAR_ZONE_BRAKING) {
+            return dist;
+        }
+    }
+    return 0u;
+}
+
+/** @verifies SSR-FZC-012 -- SD-38: a motor speed that reads a quarter does not delay the braking */
+void test_SD38_quarter_motor_speed_brakes_for_the_closing_speed(void)
+{
+    uint16 at = closing_brake_at(1000u);
+    TEST_ASSERT_TRUE((at >= 318u) && (at <= 328u));
+    TEST_ASSERT_EQUAL_UINT16(328u, Lidar_BrakeCm);
+}
+
+/** @verifies SSR-FZC-012 -- SD-38: nor does a motor speed of 0, and the vehicle does not count as standing */
+void test_SD38_zero_motor_speed_brakes_and_holds(void)
+{
+    uint16 at = closing_brake_at(0u);
+    TEST_ASSERT_TRUE((at >= 318u) && (at <= 328u));
+    TEST_ASSERT_EQUAL_UINT16(328u, Lidar_BrakeCm);
+}
+
+/** @verifies SSR-FZC-012 -- SD-38: the closing speed counts from 200 ms of readings on */
+void test_SD38_closing_speed_needs_20_entries(void)
+{
+    uint16 i;
+    for (i = 0u; i < 20u; i++) {
+        run_lidar_cycles((uint16)(600u - (i * 3u)), 500u, 1u);
+        TEST_ASSERT_EQUAL_UINT16(50u, Lidar_BrakeCm);
+    }
+    for (; i < 24u; i++) {
+        run_lidar_cycles((uint16)(600u - (i * 3u)), 500u, 1u);
+    }
+    /* 300 cm/s */
+    TEST_ASSERT_EQUAL_UINT16(275u, Lidar_BrakeCm);
+}
+
+/** @verifies SSR-FZC-012 -- SD-38: a missing frame does not stretch the 200 ms, the speed stays 150 cm/s */
+void test_SD38_missing_frames_keep_the_time_base(void)
+{
+    uint16 i;
+    for (i = 0u; i < 60u; i++) {
+        run_lidar_cycles((uint16)(600u - (i * 3u)), 500u, 1u);
+        run_empty_cycles(1u);
+    }
+    TEST_ASSERT_EQUAL_UINT16(103u, Lidar_BrakeCm);
+}
+
+/** @verifies SSR-FZC-012 -- SD-38: a lidar fault starts the measurement anew */
+void test_SD38_fault_resets_the_closing_speed(void)
+{
+    uint16 i;
+    for (i = 0u; i < 30u; i++) {
+        run_lidar_cycles((uint16)(600u - (i * 3u)), 500u, 1u);
+    }
+    TEST_ASSERT_EQUAL_UINT16(275u, Lidar_BrakeCm);
+    run_lidar_cycles(510u, 10u, 1u);
+    for (i = 31u; i < 50u; i++) {
+        run_lidar_cycles((uint16)(600u - (i * 3u)), 500u, 1u);
+        TEST_ASSERT_EQUAL_UINT16(50u, Lidar_BrakeCm);
+    }
+}
+
+/** @verifies SSR-FZC-012 -- SD-38: an obstacle that appears at 300 cm is not a speed */
+void test_SD38_appearing_obstacle_does_not_brake(void)
+{
+    uint16 i;
+    mock_speed_rpm = 860u;
+    run_moving_frames(1000u, 30u);
+    for (i = 0u; i < 100u; i++) {
+        run_lidar_cycles((uint16)(300u - (((uint32)i * 72u) / 100u)), 500u, 1u);
+        TEST_ASSERT_EQUAL_UINT16(50u, Lidar_BrakeCm);
+        TEST_ASSERT_TRUE(mock_rte_signals[FZC_SIG_LIDAR_ZONE] < FZC_LIDAR_ZONE_BRAKING);
+    }
+}
+
+/** @verifies SSR-FZC-012 -- SD-38: 2 cm of noise does not move the braking distance */
+void test_SD38_noise_does_not_move_the_zones(void)
+{
+    static const sint16 noise[] = { -2, -2, -2, 2, 2, 2, 0, 1, -1, 2, -2 };
+    static const uint16 rpm[]   = { 0u, 860u };
+    uint8 k;
+    uint16 i;
+    for (k = 0u; k < 2u; k++) {
+        Swc_Lidar_Init(&test_config);
+        mock_speed_rpm = rpm[k];
+        for (i = 0u; i < 300u; i++) {
+            uint16 base = (uint16)(300u - ((k == 0u) ? 0u : (uint16)(((uint32)i * 72u) / 100u)));
+            run_lidar_cycles((uint16)((sint16)base + noise[i % 11u]), 500u, 1u);
+            TEST_ASSERT_EQUAL_UINT16(50u, Lidar_BrakeCm);
+        }
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1282,6 +1391,13 @@ int main(void)
     RUN_TEST(test_SD18_start_up_wall_releases_once_standing);
     RUN_TEST(test_SD18_stop_holds_while_slowing_down);
     RUN_TEST(test_SD18_stop_ends_when_obstacle_is_gone);
+    RUN_TEST(test_SD38_quarter_motor_speed_brakes_for_the_closing_speed);
+    RUN_TEST(test_SD38_zero_motor_speed_brakes_and_holds);
+    RUN_TEST(test_SD38_closing_speed_needs_20_entries);
+    RUN_TEST(test_SD38_missing_frames_keep_the_time_base);
+    RUN_TEST(test_SD38_fault_resets_the_closing_speed);
+    RUN_TEST(test_SD38_appearing_obstacle_does_not_brake);
+    RUN_TEST(test_SD38_noise_does_not_move_the_zones);
     return UNITY_END();
 }
 

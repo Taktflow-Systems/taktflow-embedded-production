@@ -615,6 +615,9 @@ void Swc_VehicleState_MainFunction(void)
     uint8  lidar_lost      = FALSE;
     uint8  temp_lost       = FALSE;
     uint8  zone_bits;
+#ifndef PLATFORM_HIL
+    const uint8 cycle_start = current_state;   /* LIMP needs a cycle that told DEGRADED (FSR-019) */
+#endif
 
     if (initialized != TRUE)
     {
@@ -872,7 +875,9 @@ void Swc_VehicleState_MainFunction(void)
         if ((battery_status == 0u) || (battery_status == 4u))
         {
             Vsm_ReportFault(CVC_DTC_BATT_UNDERVOLT);
-            Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);
+            if ((cycle_start != CVC_STATE_RUN) || (current_state != CVC_STATE_DEGRADED)) {
+                Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);
+            }
         }
         else if ((battery_status == 1u) || (battery_status == 3u))
         {
@@ -893,9 +898,9 @@ void Swc_VehicleState_MainFunction(void)
         {
             Swc_VehicleState_OnEvent(CVC_EVT_THERMAL_STOP);
         }
-        else if (derating == 50u)
+        else if ((derating == 50u) && ((cycle_start != CVC_STATE_RUN) || (current_state != CVC_STATE_DEGRADED)))
         {
-            /* From RUN this gives DEGRADED first, then LIMP: one step at a time (FSR-019) */
+            /* From RUN this gives DEGRADED first, then LIMP: one step per cycle, also with two causes (FSR-019) */
             Swc_VehicleState_OnEvent(CVC_EVT_THERMAL_LIMP);
         }
         else if (derating == 75u)

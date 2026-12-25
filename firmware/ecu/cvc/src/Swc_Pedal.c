@@ -508,7 +508,8 @@ void Swc_Pedal_MainFunction(void)
     }
 
     /* SD-19: must not drive on, or off at start, by itself. A lidar fault arrives as the emergency zone */
-    if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u) || (vehicle_state == CVC_STATE_INIT)) {
+    if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u) || (vehicle_state == CVC_STATE_INIT) ||
+        (new_fault != CVC_PEDAL_NO_FAULT)) {
         Pedal_ReleaseNeeded = TRUE;
     }
     /* A reading on a rail is no released pedal, even before it counts as a fault */

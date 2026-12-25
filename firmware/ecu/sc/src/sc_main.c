@@ -260,10 +260,8 @@ int main(void)
         /* ---- Step 4a: State machine update (GAP-SC-006) ---- */
         if (SC_Relay_IsKilled() == TRUE) {
             (void)SC_State_Transition(SC_STATE_KILL);
-        } else if ((SC_Heartbeat_IsTimedOut(SC_ECU_CVC) == TRUE) ||
-                   (SC_Heartbeat_IsTimedOut(SC_ECU_FZC) == TRUE) ||
-                   (SC_Heartbeat_IsTimedOut(SC_ECU_RZC) == TRUE) ||
-                   (SC_Plausibility_IsFaulted() == TRUE)          ||
+        /* FAULT has no way back: a heartbeat timeout that is not confirmed is tolerated (SD-02), only flagged */
+        } else if ((SC_Plausibility_IsFaulted() == TRUE)          ||
                    (SC_Heartbeat_IsContentFault(SC_ECU_CVC) == TRUE) ||
                    (SC_Heartbeat_IsContentFault(SC_ECU_FZC) == TRUE) ||
                    (SC_Heartbeat_IsContentFault(SC_ECU_RZC) == TRUE)) {

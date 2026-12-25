@@ -60,6 +60,16 @@ typedef char Lidar_AssertThresholdOrder[((FZC_LIDAR_EMERGENCY_CM < FZC_LIDAR_BRA
 /* Dem counts from -3 after healthy reports and confirms at +3 */
 #define LIDAR_DTC_REPORTS           6u
 
+/** SD-38: the closing speed is the way of the last 20 good readings, one per 10 ms: 200 ms */
+#define LIDAR_CLOSING_LEN          20u
+#define LIDAR_CLOSING_CM_S_PER_CM  (1000u / (LIDAR_CLOSING_LEN * LIDAR_CYCLE_MS))
+
+/** SD-38: a larger step between two readings is another obstacle, faster than the vehicle can be */
+#define LIDAR_CLOSING_JUMP_CM       8u
+
+/** SD-38: the closing speed wins above 1.25 x motor speed + this, so that noise does not count */
+#define LIDAR_CLOSING_MARGIN_CM_S  20u
+
 /** Sensor status on 0x220: fault, and fault for degradeCycles (SSR-FZC-014 degradation request) */
 #define LIDAR_STATUS_FAULT          1u
 #define LIDAR_STATUS_DEGRADE        2u
@@ -105,6 +115,12 @@ static uint16  Lidar_SpeedRpm;
 static uint8   Lidar_SpeedKnown;
 static uint8   Lidar_SpeedFailCount;
 static uint16  Lidar_BrakeCm;
+
+/* SD-38: ring of the filtered distances, the second speed source */
+static uint16  Lidar_Ring[LIDAR_CLOSING_LEN];
+static uint8   Lidar_RingNext;
+static uint8   Lidar_RingCount;
+static uint16  Lidar_ClosingCmS;
 
 /* Frame buffer */
 static uint8   Lidar_FrameBuf[FZC_LIDAR_FRAME_SIZE];
@@ -198,16 +214,59 @@ static Std_ReturnType Lidar_ParseFrame(uint16* dist_out, uint16* strength_out)
  * Private Helpers: speed dependent braking distance (SD-18)
  * ================================================================== */
 
-/** d = max(50, 20 + v/4 + v*v/500) cm, at most 400, v in cm/s */
-static uint16 Lidar_BrakeDistance(uint16 rpm)
+static uint32 Lidar_MotorCmS(uint16 rpm)
 {
-    uint32 v = ((uint32)rpm * FZC_VEHICLE_CM_S_PER_10000_RPM) / 10000u;
+    return ((uint32)rpm * FZC_VEHICLE_CM_S_PER_10000_RPM) / 10000u;
+}
+
+/** d = max(50, 20 + v/4 + v*v/500) cm, at most 400, v in cm/s */
+static uint16 Lidar_BrakeDistanceAt(uint32 v)
+{
     uint32 d = 20u + (((v * (v + 125u)) + 250u) / 500u);
 
     if (d < Lidar_CfgPtr->brakeDistCm) {
         d = Lidar_CfgPtr->brakeDistCm;
     }
     return (d > FZC_LIDAR_BRAKE_MAX_CM) ? (uint16)FZC_LIDAR_BRAKE_MAX_CM : (uint16)d;
+}
+
+static uint16 Lidar_BrakeDistance(uint16 rpm)
+{
+    return Lidar_BrakeDistanceAt(Lidar_MotorCmS(rpm));
+}
+
+static void Lidar_ResetClosing(void)
+{
+    Lidar_RingNext   = 0u;
+    Lidar_RingCount  = 0u;
+    Lidar_ClosingCmS = 0u;
+}
+
+/** SD-38: one filtered distance per good reading; the speed counts once 200 ms lie between */
+static void Lidar_UpdateClosing(uint16 distance)
+{
+    if (Lidar_RingCount > 0u) {
+        uint16 last = Lidar_Ring[(Lidar_RingNext + LIDAR_CLOSING_LEN - 1u) % LIDAR_CLOSING_LEN];
+        uint16 step = (distance > last) ? (uint16)(distance - last) : (uint16)(last - distance);
+
+        if (step > LIDAR_CLOSING_JUMP_CM) {
+            Lidar_ResetClosing();
+        }
+    }
+
+    Lidar_ClosingCmS = 0u;
+    if (Lidar_RingCount >= LIDAR_CLOSING_LEN) {
+        uint16 oldest = Lidar_Ring[Lidar_RingNext];
+
+        if (oldest > distance) {
+            Lidar_ClosingCmS = (uint16)((oldest - distance) * LIDAR_CLOSING_CM_S_PER_CM);
+        }
+    } else {
+        Lidar_RingCount++;
+    }
+
+    Lidar_Ring[Lidar_RingNext] = distance;
+    Lidar_RingNext = (uint8)((Lidar_RingNext + 1u) % LIDAR_CLOSING_LEN);
 }
 
 static uint16 Lidar_WarnDistance(uint16 brakeCm)
@@ -248,8 +307,16 @@ static void Lidar_UpdateThreshold(void)
     uint8  standing = FALSE;
 
     if (Lidar_SpeedKnown == TRUE) {
+        uint32 motor = Lidar_MotorCmS(Lidar_SpeedRpm);
+
         distance = Lidar_BrakeDistance(Lidar_SpeedRpm);
         standing = (Lidar_SpeedRpm < FZC_VEHICLE_STANDSTILL_RPM) ? TRUE : FALSE;
+
+        /* SD-38: the motor speed may read low and no unit checks it. No fault: a moving obstacle looks the same */
+        if (Lidar_ClosingCmS > (((motor * 5u) / 4u) + LIDAR_CLOSING_MARGIN_CM_S)) {
+            distance = Lidar_BrakeDistanceAt(Lidar_ClosingCmS);
+            standing = FALSE;
+        }
     }
     if ((Lidar_Zone >= FZC_LIDAR_ZONE_BRAKING) && (standing == FALSE) && (Lidar_BrakeCm > distance)) {
         distance = Lidar_BrakeCm;
@@ -317,11 +384,11 @@ static void Lidar_UpdateZone(uint16 distance)
     uint8  seen;
     uint8  held;
 
-    Lidar_UpdateThreshold();
-
     if (Lidar_HaveZone == FALSE) {
         /* First reading after start: the vehicle stands, take it as it is */
         Lidar_FillHistory(distance);
+        Lidar_UpdateClosing(distance);
+        Lidar_UpdateThreshold();
         Lidar_Zone     = Lidar_ClassifyZone(distance);
         Lidar_HaveZone = TRUE;
         return;
@@ -336,6 +403,8 @@ static void Lidar_UpdateZone(uint16 distance)
     Lidar_History[Lidar_HistoryNext] = distance;
     Lidar_HistoryNext = (uint8)((Lidar_HistoryNext + 1u) % LIDAR_FILTER_LEN);
     median = Lidar_Median();
+    Lidar_UpdateClosing(median);
+    Lidar_UpdateThreshold();
 
     seen = Lidar_ClassifyZone(median);
     held = Lidar_ClassifyZone((median > LIDAR_HYSTERESIS_CM) ? (uint16)(median - LIDAR_HYSTERESIS_CM) : 0u);
@@ -400,6 +469,7 @@ void Swc_Lidar_Init(const Swc_Lidar_ConfigType* ConfigPtr)
     Lidar_SpeedFailCount         = 0u;
     Lidar_BrakeCm                = ConfigPtr->brakeDistCm;
     Lidar_FillHistory(0u);
+    Lidar_ResetClosing();
 
     Lidar_Initialized          = TRUE;
 }
@@ -500,6 +570,7 @@ void Swc_Lidar_MainFunction(void)
         /* Fault safe default: 0cm; the zone follows once the fault is confirmed */
         Lidar_Distance = 0u;
         Lidar_Signal   = 0u;
+        Lidar_ResetClosing();
 
         Lidar_FaultScore = (Lidar_FaultScore < (LIDAR_FAULT_CONFIRM - LIDAR_FAULT_WEIGHT))
                                ? (uint8)(Lidar_FaultScore + LIDAR_FAULT_WEIGHT) : LIDAR_FAULT_CONFIRM;
@@ -540,7 +611,10 @@ void Swc_Lidar_MainFunction(void)
             Dem_ReportErrorStatus(FZC_DTC_LIDAR_SIGNAL_LOW, DEM_EVENT_STATUS_PASSED);
         }
     } else {
-        /* No frame, no fault (yet) — keep previous values */
+        /* No frame, no fault (yet) — keep previous values, and the 200 ms of the closing speed (SD-38) */
+        if (Lidar_RingCount > 0u) {
+            Lidar_UpdateClosing(Lidar_Ring[(Lidar_RingNext + LIDAR_CLOSING_LEN - 1u) % LIDAR_CLOSING_LEN]);
+        }
     }
 
     /* Track persistent faults for degradation; a call without a frame or fault is no evidence */

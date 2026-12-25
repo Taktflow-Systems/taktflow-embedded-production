@@ -482,6 +482,21 @@ void test_Rail_glitch_is_no_release(void)
     TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
 }
 
+/** @verifies SD-19 - after a pedal fault a pedal that is still pressed gives no torque until it was released */
+void test_Torque_needs_release_after_pedal_fault(void)
+{
+    mock_vehicle_state = CVC_STATE_RUN;
+    run_cycles(100u, 100u, 5u);
+    run_cycles(8192u, 8192u, 100u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+    run_cycles(8192u, 0x3FFFu, 10u);                      /* sensor 2 on its rail */
+    run_cycles(8192u, 8192u, CVC_PEDAL_LATCH_CLEAR_CYCLES + 100u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    run_cycles(100u, 100u, 5u);
+    run_cycles(8192u, 8192u, 100u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+}
+
 /** @verifies SD-19 - a pedal at rest at the change to RUN needs no further release */
 void test_Pedal_released_at_start_drives(void)
 {
@@ -1222,6 +1237,7 @@ int main(void)
     RUN_TEST(test_Torque_needs_release_after_start);
     RUN_TEST(test_Release_in_INIT_and_new_press);
     RUN_TEST(test_Rail_glitch_is_no_release);
+    RUN_TEST(test_Torque_needs_release_after_pedal_fault);
     RUN_TEST(test_Pedal_released_at_start_drives);
     RUN_TEST(test_RTE_write_pedal_position_each_cycle);
     RUN_TEST(test_RTE_write_pedal_fault_each_cycle);

@@ -231,6 +231,40 @@ void test_Plaus_fault_at_debounce(void)
     TEST_ASSERT_TRUE(SC_Plausibility_IsFaulted());
 }
 
+/** @verifies SWR-SC-008 -- a cycle without a value starts both debounces again: nothing was compared (SD-06) */
+void test_Plaus_missing_value_restarts_debounce(void)
+{
+    uint8 i;
+    uint8 mailbox;
+
+    for (mailbox = 0u; mailbox < 2u; mailbox++) {
+        uint8 lost = (mailbox == 0u) ? (uint8)SC_MB_IDX_MOTOR_CURRENT : (uint8)SC_MB_IDX_VEHICLE_STATE;
+
+        set_torque_current(10u, 20000u);
+        for (i = 0u; i < (SC_PLAUS_DEBOUNCE_TICKS - 1u); i++) {
+            SC_Plausibility_Check();
+        }
+        mock_can_valid[lost] = FALSE;
+        SC_Plausibility_Check();
+        set_torque_current(10u, 20000u);
+        for (i = 0u; i < (SC_PLAUS_DEBOUNCE_TICKS - 1u); i++) {
+            SC_Plausibility_Check();
+        }
+        TEST_ASSERT_FALSE(SC_Plausibility_IsFaulted());
+        set_torque_current(10u, 2500u);
+        SC_Plausibility_Check();
+    }
+    set_torque_current(100u, 0u);
+    for (i = 0u; i < (SC_PLAUS_UNDER_DEBOUNCE_TICKS - 1u); i++) {
+        SC_Plausibility_Check();
+    }
+    mock_can_valid[SC_MB_IDX_MOTOR_CURRENT] = FALSE;
+    SC_Plausibility_Check();
+    set_torque_current(100u, 0u);
+    SC_Plausibility_Check();
+    TEST_ASSERT_FALSE(SC_Plausibility_IsFaulted());
+}
+
 /** @verifies SWR-SC-008 -- Return to plausible resets debounce */
 void test_Plaus_debounce_resets(void)
 {
@@ -509,6 +543,7 @@ int main(void)
     /* SWR-SC-008: Plausibility fault with debounce */
     RUN_TEST(test_Plaus_mismatch_under_debounce);
     RUN_TEST(test_Plaus_fault_at_debounce);
+    RUN_TEST(test_Plaus_missing_value_restarts_debounce);
     RUN_TEST(test_Plaus_debounce_resets);
 
     /* SWR-SC-009: Fault latching and LED */
