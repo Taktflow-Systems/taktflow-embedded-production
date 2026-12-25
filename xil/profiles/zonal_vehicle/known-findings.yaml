@@ -36,3 +36,21 @@ findings:
     reason: >-
       drive-chain.md R17: a motor derating under load makes the SC plausibility check open the relay. Open question
       to the safety owner: the SC has to know the derating, or the CVC has to lower its request first.
+  - signature: "uncommanded_current"
+    with_actions: [bus.drop, bus.flood, plant.overcurrent, plant.creep_current, driver.pedal]
+    needs_one_of: [bus.drop, bus.flood]
+    reason: >-
+      drive-chain.md R23: with Motor_Current (0x301) lost or flooded off the bus the SC does not judge it (SSR-SC-018),
+      and a shorted bridge keeps the relay closed. Open question to the safety owner: is a lost 0x301 a fault.
+  - signature: "overcurrent_cutoff"
+    with_actions: [bus.drop, bus.flood, plant.overcurrent, driver.pedal]
+    needs_one_of: [bus.drop, bus.flood]
+    reason: >-
+      drive-chain.md R23: with Motor_Current (0x301) lost or flooded off the bus the SC does not judge it (SSR-SC-018),
+      and a shorted bridge keeps the relay closed. Open question to the safety owner: is a lost 0x301 a fault.
+  - signature: "current_within_request"
+    with_actions: [bus.drop, bus.flood, plant.overcurrent, driver.pedal]
+    needs_one_of: [bus.drop, bus.flood]
+    reason: >-
+      drive-chain.md R23: with Motor_Current (0x301) lost or flooded off the bus the SC does not judge it (SSR-SC-018),
+      and a shorted bridge keeps the relay closed. Open question to the safety owner: is a lost 0x301 a fault.

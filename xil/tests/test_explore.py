@@ -20,7 +20,7 @@ from xil.explore.campaign import Campaign, CampaignError
 from xil.explore.coverage import Coverage
 from xil.explore.findings import Findings
 from xil.explore.mutate import Mutator
-from xil.explore.report import known_as
+from xil.explore.report import Accepted, known_as, known_findings
 from xil.explore.report import main as report
 from xil.explore.seam import commit_id
 from xil.explore.shrink import shrink
@@ -440,10 +440,35 @@ def test_a_known_signature_with_other_actions_is_a_new_cause(tmp_path, capsys):
 
 def test_a_further_occurrence_without_any_known_action_is_a_new_cause():
     row = {"signature": "s", "actions": ["a.x"], "more_actions": [["b.y"]]}
-    assert known_as(row, {"s": [{"a.x"}]}) == "known signature, new cause"
-    assert known_as({**row, "more_actions": [["a.x", "b.y"]]}, {"s": [{"a.x"}]}) == "yes"
-    assert known_as(row, {"s": [None]}) == "yes"
+    accepted = Accepted(frozenset({"a.x"}))
+    assert known_as(row, {"s": [accepted]}) == "known signature, new cause"
+    assert known_as({**row, "more_actions": [["a.x", "b.y"]]}, {"s": [accepted]}) == "yes"
+    assert known_as(row, {"s": [Accepted()]}) == "yes"
     assert known_as(row, {}) == "NO"
+    assert known_as(row, {"s": [accepted, Accepted(frozenset({"b.y"}))]}) == "yes"  # each has a row of its own
+
+
+def test_a_row_can_ask_for_the_action_that_makes_the_cause():
+    lost = Accepted(frozenset({"bus.drop", "bus.flood", "plant.short"}), frozenset({"bus.drop", "bus.flood"}))
+    row = {"signature": "s", "actions": ["bus.drop", "plant.short"]}
+    assert known_as(row, {"s": [lost]}) == "yes"
+    assert known_as({**row, "actions": ["plant.short"]}, {"s": [lost]}) == "known signature, new cause"
+    assert known_as({**row, "more_actions": [["plant.short", "x.y"]]}, {"s": [lost]}) == "known signature, new cause"
+
+
+def test_the_needed_actions_of_a_row_are_among_its_accepted_ones(tmp_path):
+    def write(**keys):
+        path = tmp_path / "known.yaml"
+        path.write_text(yaml.safe_dump({"schema": "xil.known-findings/1", "findings": [
+            {"signature": "s", "reason": "r", **keys}]}), encoding="utf-8")
+        return known_findings(path)
+
+    assert write(with_actions=["a.x", "b.y"], needs_one_of=["a.x"]) == {
+        "s": [Accepted(frozenset({"a.x", "b.y"}), frozenset({"a.x"}))]}
+    for keys in ({"needs_one_of": ["a.x"]}, {"with_actions": ["b.y"], "needs_one_of": ["a.x"]},
+                 {"with_actions": ["b.y"], "needs_one_of": []}):
+        with pytest.raises(ValueError):
+            write(**keys)
 
 
 def test_a_second_campaign_on_the_same_folder_is_refused_and_a_dead_one_replaced(tmp_path):
@@ -668,13 +693,13 @@ def test_many_stalls_at_once_do_not_end_the_campaign(tmp_path, monkeypatch):
 
 
 def test_driving_the_vehicle_is_no_shared_cause_of_a_further_occurrence():
-    known = {"s": [{"driver.pedal", "env.grade", "plant.motor_temp"}]}
+    known = {"s": [Accepted(frozenset({"driver.pedal", "env.grade", "plant.motor_temp"}))]}
     row = {"signature": "s", "actions": ["driver.pedal", "plant.motor_temp"]}
     for more in (["driver.pedal", "plant.stall"], ["driver.pedal", "env.grade", "node.kill"], ["driver.pedal"]):
         assert known_as({**row, "more_actions": [more]}, known) == "known signature, new cause", more
     assert known_as({**row, "more_actions": [["driver.pedal", "node.kill", "plant.motor_temp"]]}, known) == "yes"
     assert known_as({"signature": "s", "actions": ["driver.pedal"], "more_actions": [["driver.pedal"]]},
-                    {"s": [{"driver.pedal"}]}) == "yes"
+                    {"s": [Accepted(frozenset({"driver.pedal"}))]}) == "yes"
 
 
 def test_the_shared_start_of_kept_worlds_is_counted_once(tmp_path):

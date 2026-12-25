@@ -9,35 +9,57 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 SCHEMA = "xil.known-findings/1"
 
 
-Known = dict[str, list["set[str] | None"]]
+class Accepted(NamedTuple):
+    """One row: the actions it accepts, None for any, and those of which each occurrence must have at least one."""
+
+    actions: frozenset[str] | None = None
+    needs: frozenset[str] = frozenset()
+
+
+Known = dict[str, list[Accepted]]
 NEW_CAUSE = "known signature, new cause"
 # How the vehicle is driven is in nearly every scenario: sharing it does not make two causes the same.
 DRIVING = frozenset({"driver.pedal", "env.grade"})
 
 
 def known_findings(path: Path) -> Known:
-    """Signature to the actions each row accepts, None for any. Strict: signature, reason, maybe with_actions."""
+    """Signature to its rows. Strict: signature, reason, maybe with_actions and needs_one_of."""
     import yaml
 
     raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or raw.get("schema") != SCHEMA or set(raw) - {"schema", "findings"}:
         raise ValueError(f"{path}: expected the keys schema ({SCHEMA}) and findings")
     rows = raw.get("findings") or []
-    required, allowed = {"signature", "reason"}, {"signature", "reason", "with_actions"}
+    required, allowed = {"signature", "reason"}, {"signature", "reason", "with_actions", "needs_one_of"}
     if not all(isinstance(row, dict) and required <= set(row) <= allowed for row in rows):
-        raise ValueError(f"{path}: every finding needs the keys signature and reason, and may have with_actions")
+        raise ValueError(f"{path}: every finding needs the keys signature and reason, and may have "
+                         "with_actions and needs_one_of")
     out: Known = {}
     for row in rows:
         actions = row.get("with_actions")
         if "with_actions" in row and not (isinstance(actions, list) and all(isinstance(a, str) for a in actions)):
             raise ValueError(f"{path}: with_actions must be a list of action names")
-        out.setdefault(str(row["signature"]), []).append(None if actions is None else set(actions))
+        needs = row.get("needs_one_of", [])
+        if "needs_one_of" in row and not (isinstance(needs, list) and needs and actions and set(needs) <= set(actions)):
+            raise ValueError(f"{path}: needs_one_of must name some of the with_actions")
+        out.setdefault(str(row["signature"]), []).append(
+            Accepted(None if actions is None else frozenset(actions), frozenset(needs)))
     return out
+
+
+def _explains(row: Accepted, actions: set[str], shrunk: bool) -> bool:
+    """The shrunk scenario is the cause. A further, unshrunk one that shares no causing action must be another."""
+    if row.actions is None or not (shrunk or actions):
+        return True
+    if row.needs and not actions & row.needs:
+        return False
+    causes = row.actions - DRIVING
+    return actions <= row.actions if shrunk or not causes else bool(actions & causes)
 
 
 def known_as(row: dict[str, Any], known: Known) -> str:
@@ -45,16 +67,9 @@ def known_as(row: dict[str, Any], known: Known) -> str:
     accepted = known.get(row["signature"])
     if accepted is None:
         return "NO"
-    for actions in accepted:
-        if actions is None:
-            return "yes"
-        # The shrunk scenario is the cause. A further, unshrunk one sharing no causing action must be another.
-        others = [set(more) for more in row.get("more_actions", [])]
-        causes = actions - DRIVING
-        if set(row.get("actions", [])) <= actions and all(
-                not more or (more & causes if causes else more <= actions) for more in others):
-            return "yes"
-    return NEW_CAUSE
+    seen = [(set(row.get("actions", [])), True), *((set(more), False) for more in row.get("more_actions", []))]
+    known_all = all(any(_explains(one, actions, shrunk) for one in accepted) for actions, shrunk in seen)
+    return "yes" if known_all else NEW_CAUSE
 
 
 def summary(status: dict[str, Any], known: Known) -> str:
