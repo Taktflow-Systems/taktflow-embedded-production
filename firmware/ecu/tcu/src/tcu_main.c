@@ -153,7 +153,7 @@ int main(void)
         Com_MainFunction_Rx();
 
         /* RTE scheduler dispatches all configured runnables */
-        Rte_MainFunction();
+        Main_TickRunMs(Rte_MainFunction, TCU_RTE_PERIOD_MS);
 
         /* Periodic SWC functions */
         Swc_DtcStore_10ms();

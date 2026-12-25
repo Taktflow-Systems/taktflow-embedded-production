@@ -254,7 +254,7 @@ int main(void)
         Bcm_ComBridge_10ms();
 
         /* RTE scheduler dispatches all configured runnables */
-        Rte_MainFunction();
+        Main_TickRunMs(Rte_MainFunction, BCM_RTE_PERIOD_MS);
 
         /* Bridge again after RTE: push SWC outputs to Com */
         Bcm_ComBridge_10ms();

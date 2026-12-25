@@ -226,7 +226,7 @@ ALL_ECUS = ("bcm", "cvc", "fzc", "rzc", "icu", "tcu")
 #: test_sidecar_os_sections_loaded below).
 SIDECAR_BSW_SLOTS = {
     "cvc": [10, 100, 5000], "fzc": [10, 100, 5000], "rzc": [10, 100, 5000],
-    "bcm": [1, 10], "icu": [1, 10], "tcu": [1, 10],
+    "bcm": [1, 50], "icu": [1, 10], "tcu": [1, 50],
 }
 
 
@@ -570,8 +570,8 @@ class TestSidecarOsSection:
     def test_sidecar_os_sections_loaded(self, load_model):
         model = load_model
         assert model.ecus["icu"].os.bsw_slot_periods == [1, 10]
-        assert model.ecus["tcu"].os.bsw_slot_periods == [1, 10]
-        assert model.ecus["bcm"].os.bsw_slot_periods == [1, 10]
+        assert model.ecus["tcu"].os.bsw_slot_periods == [1, 50]
+        assert model.ecus["bcm"].os.bsw_slot_periods == [1, 50]
         assert model.ecus["cvc"].os.bsw_slot_periods == [10, 100, 5000]
 
     def test_absent_os_section_uses_defaults(self, load_model):

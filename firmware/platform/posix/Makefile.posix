@@ -198,7 +198,10 @@ $(OUTPUT): $(APP_OBJS) | $(BUILD)
 
 $(BUILD)/%.o: %.c | $(BUILD)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(COV_CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(COV_CFLAGS) -MMD -MP -c $< -o $@
+
+# Header dependencies of the objects, so that a changed header rebuilds them
+-include $(APP_OBJS:.o=.d)
 
 $(BUILD):
 	mkdir -p $(BUILD)
@@ -214,7 +217,10 @@ test: $(OUTPUT) $(TEST_BINS)
 	echo "=== Results: $$passed/$$total passed, $$failed failed ==="; \
 	if [ $$failed -ne 0 ]; then exit 1; fi
 
-$(BUILD)/test/$(TARGET)/%: $(ECU)/$(TARGET)/test/%.c $(UNITY_SRC) | $(BUILD)
+# Tests include the sources they test, so any changed source or header of the ECU or the BSW rebuilds them
+TEST_DEPS = $(wildcard $(ECU)/$(TARGET)/src/*.c $(ECU)/$(TARGET)/include/*.h $(ECU)/$(TARGET)/cfg/*.[ch] 	firmware/bsw/include/*.h firmware/bsw/*/include/*.h firmware/bsw/*/*/include/*.h firmware/bsw/*/*/src/*.c)
+
+$(BUILD)/test/$(TARGET)/%: $(ECU)/$(TARGET)/test/%.c $(UNITY_SRC) $(TEST_DEPS) | $(BUILD)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(COV_CFLAGS) -DUNIT_TEST -I$(UNITY) \
 		-I$(ECU)/$(TARGET)/src -I$(ECU)/$(TARGET)/cfg \

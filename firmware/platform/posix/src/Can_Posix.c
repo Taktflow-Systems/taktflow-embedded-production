@@ -55,6 +55,7 @@
 
 static int     can_posix_fd      = -1;     /**< SocketCAN file descriptor */
 static boolean can_posix_bus_off = FALSE;  /**< Bus-off flag              */
+static boolean can_posix_stopped = FALSE;  /**< Closed by Can_Hw_Stop     */
 
 /* ---- Default CAN interface ---- */
 
@@ -149,7 +150,14 @@ Std_ReturnType Can_Hw_Init(uint32 baudrate)
  */
 void Can_Hw_Start(void)
 {
-    /* SocketCAN is active immediately after bind — nothing to do */
+    /* Active after bind; after Can_Hw_Stop (bus-off recovery) the socket is opened again */
+    if (can_posix_stopped == TRUE) {
+        if (Can_Hw_Init(0u) == E_OK) {
+            can_posix_stopped = FALSE;
+        } else {
+            can_posix_bus_off = TRUE;
+        }
+    }
 }
 
 /**
@@ -160,6 +168,7 @@ void Can_Hw_Stop(void)
     if (can_posix_fd >= 0) {
         CAN_POSIX_CLOSE_FN(can_posix_fd);
         can_posix_fd = -1;
+        can_posix_stopped = TRUE;
     }
 }
 
@@ -204,7 +213,10 @@ Std_ReturnType Can_Hw_Transmit(Can_IdType id, const uint8* data, uint8 dlc)
         can_posix_fd, &frame, sizeof(frame), 0, NULL_PTR, 0u);
 
     if (nbytes < 0) {
-        can_posix_bus_off = TRUE;
+        /* A full send queue (lost arbitration) is busy: the caller retries */
+        if ((errno != ENOBUFS) && (errno != EAGAIN) && (errno != EWOULDBLOCK) && (errno != EINTR)) {
+            can_posix_bus_off = TRUE;
+        }
         return E_NOT_OK;
     }
 

@@ -28,4 +28,17 @@ static inline uint32 Main_TickAdvance(uint32 last, uint32 now, uint32 period)
     return last + period;
 }
 
+/**
+ * @brief  Call a 1 ms tick function once for every millisecond of a slower loop
+ * @param  tick      tick function, e.g. Rte_MainFunction
+ * @param  elapsed   loop period in ms
+ */
+static inline void Main_TickRunMs(void (*tick)(void), uint32 elapsed)
+{
+    uint32 i;
+    for (i = 0u; i < elapsed; i++) {
+        tick();
+    }
+}
+
 #endif /* MAIN_TICK_H */

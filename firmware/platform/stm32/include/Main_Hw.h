@@ -82,9 +82,6 @@ Std_ReturnType Main_Hw_UartLidarTest(void);
 
 /* ---- RZC-specific self-test functions ---- */
 
-/** @brief CAN TX diagnostic (RZC only) */
-void Main_Hw_CanTxDiagTest(void);
-
 /** @brief BTS7960 motor driver GPIO test (RZC only) */
 Std_ReturnType Main_Hw_Bts7960GpioTest(void);
 

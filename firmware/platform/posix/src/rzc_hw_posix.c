@@ -165,10 +165,3 @@ void Main_Hw_DebugPrintStatus(uint32 tick_us)
     (void)tick_us;
 }
 
-/**
- * @brief  CAN TX diagnostic test — no-op on POSIX
- */
-void Main_Hw_CanTxDiagTest(void)
-{
-    /* POSIX: CAN TX always succeeds via vcan */
-}

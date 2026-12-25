@@ -144,6 +144,7 @@ void SchM_TimingInit(void) {  }
 void Spi_Hw_PollUdp(void) {  }
 void Spi_Init(const Spi_ConfigType *a0) { (void)a0; }
 Std_ReturnType Ssd1306_Init(void) { return (Std_ReturnType)0; }
+void Swc_CanMonitor_MainFunction(void) { }
 void Swc_CvcCom_BridgeRxToRte(void) {  }
 void Swc_CvcCom_Init(void) {  }
 void Swc_CvcCom_TransmitSchedule(uint32 a0) { (void)a0; }

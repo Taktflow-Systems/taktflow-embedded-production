@@ -53,6 +53,8 @@
 
 /** Cycles of those that pass before Com reports TIMED_OUT (30 ms deadline of Torque_Request) */
 #define MOTOR_CMD_COM_DEADLINE_CYCLES  3u
+/* No command ever: 1 s for the peers to boot, as the CAN silence arming of Swc_RzcSafety */
+#define MOTOR_CMD_NEVER_CYCLES       100u
 #define MOTOR_ALIVE_STALL_LIMIT        2u  /* 10 ms jitter between sender and this task */
 
 /* ==================================================================
@@ -106,6 +108,8 @@ static uint32  Motor_CmdAlive;
 
 /** A command was received since start-up: only then can it be lost */
 static uint8   Motor_CmdSeen;
+static uint8   Motor_CmdEverReceived;  /* in any vehicle state */
+static uint8   Motor_CmdNeverCycles;
 
 /* ==================================================================
  * Private Helper: Absolute value of sint16
@@ -211,6 +215,8 @@ void Swc_Motor_Init(void)
     Motor_PrevTorqueCmd      = 0;
     Motor_CmdAlive           = 0u;
     Motor_CmdSeen            = FALSE;
+    Motor_CmdEverReceived    = FALSE;
+    Motor_CmdNeverCycles     = 0u;
 
     /* Ensure motor outputs are in safe state on init */
     Motor_DisableOutputs();
@@ -243,6 +249,7 @@ void Swc_Motor_MainFunction(void)
     uint8  enable_motor;
     uint8  new_cmd_received;
     uint32 cmd_alive;
+    uint32 battery_status;
     uint32 safety_faults;
     Com_SignalQualityType cmd_quality;
 
@@ -293,12 +300,30 @@ void Swc_Motor_MainFunction(void)
         return;
     }
 
+    /* SWR-RZC-016: a CVC that never sends leaves the torque at 0 and gets a trouble code */
+    if (Com_GetRxPduQuality(RZC_COM_RX_TORQUE_REQUEST) == COM_SIGNAL_QUALITY_FRESH) {
+        Motor_CmdEverReceived = TRUE;
+    }
+    if (Motor_CmdEverReceived == FALSE) {
+        if (Motor_CmdNeverCycles < MOTOR_CMD_NEVER_CYCLES) {
+            Motor_CmdNeverCycles++;
+        } else {
+            Dem_ReportErrorStatus(RZC_DTC_CMD_TIMEOUT, DEM_EVENT_STATUS_FAILED);
+        }
+    }
+
+    /* SWR-RZC-018: critical under or overvoltage disables the motor */
+    battery_status = RZC_BATT_STATUS_NORMAL;
+    (void)Rte_Read(RZC_SIG_BATTERY_STATUS, &battery_status);
+
     /* ----------------------------------------------------------
      * Step 2: If ESTOP or INIT or SHUTDOWN -> immediate disable
      * ---------------------------------------------------------- */
     if ((estop_active != 0u) ||
         (vehicle_state == RZC_STATE_INIT) ||
-        (vehicle_state == RZC_STATE_SHUTDOWN)) {
+        (vehicle_state == RZC_STATE_SHUTDOWN) ||
+        (battery_status == RZC_BATT_STATUS_DISABLE_LOW) ||
+        (battery_status == RZC_BATT_STATUS_DISABLE_HIGH)) {
         Motor_DisableOutputs();
         Motor_Direction = RZC_DIR_STOP;
         Motor_DutyPct   = 0u;
@@ -382,9 +407,7 @@ void Swc_Motor_MainFunction(void)
             Motor_CmdTimedOut = TRUE;
             Motor_RecoveryCount = 0u;
 
-            /* Report DTC */
             Motor_Fault = RZC_MOTOR_CMD_TIMEOUT;
-            Dem_ReportErrorStatus(RZC_DTC_CMD_TIMEOUT, DEM_EVENT_STATUS_FAILED);
         }
     } else {
         /* In timeout state: count valid changed commands for recovery */
@@ -402,8 +425,9 @@ void Swc_Motor_MainFunction(void)
         }
     }
 
-    /* If timed out, force torque to 0 */
+    /* If timed out, force torque to 0; report each cycle so that Dem confirms */
     if (Motor_CmdTimedOut == TRUE) {
+        Dem_ReportErrorStatus(RZC_DTC_CMD_TIMEOUT, DEM_EVENT_STATUS_FAILED);
         derated_torque = 0;
     }
 

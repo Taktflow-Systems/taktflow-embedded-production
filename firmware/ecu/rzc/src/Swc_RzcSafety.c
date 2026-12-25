@@ -140,7 +140,7 @@ void Swc_RzcSafety_MainFunction(void)
     uint32 overtemp;
     uint32 direction_fault;
     uint32 stall_fault;
-    uint32 battery_fault;
+    uint32 battery_fault;  /* RZC_BATT_STATUS_* */
     uint32 self_test_result;
     uint32 estop_active;
     uint32 vehicle_state;
@@ -160,7 +160,7 @@ void Swc_RzcSafety_MainFunction(void)
     overtemp        = 0u;
     direction_fault = 0u;
     stall_fault     = 0u;
-    battery_fault   = 0u;
+    battery_fault   = RZC_BATT_STATUS_NORMAL;
     self_test_result = RZC_SELF_TEST_PASS;
     estop_active    = 0u;
     vehicle_state   = RZC_STATE_INIT;
@@ -195,7 +195,8 @@ void Swc_RzcSafety_MainFunction(void)
         fault_mask |= RZC_FAULT_STALL;
     }
 
-    if (battery_fault != 0u) {
+    /* SWR-RZC-018: the value is a status, every level but NORMAL is reported */
+    if (battery_fault != RZC_BATT_STATUS_NORMAL) {
         fault_mask |= RZC_FAULT_BATTERY;
     }
 

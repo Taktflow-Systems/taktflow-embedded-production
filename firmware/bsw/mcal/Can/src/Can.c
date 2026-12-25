@@ -96,6 +96,7 @@ Std_ReturnType Can_SetControllerMode(uint8 Controller, Can_StateType Mode)
         if (can_state == CAN_CS_STOPPED) {
             Can_Hw_Start();
             can_state = CAN_CS_STARTED;
+            can_bus_off_active = FALSE;  /* a further bus-off is reported again */
             SchM_Exit_Can_CAN_EXCLUSIVE_AREA_0();
             return E_OK;
         }

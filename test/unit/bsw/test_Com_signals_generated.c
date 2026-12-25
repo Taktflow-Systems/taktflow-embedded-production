@@ -19,8 +19,18 @@ extern uint8 com_rx_pdu_buf[][8];
 /* Forward declarations for Com init with CVC config */
 extern const Com_ConfigType cvc_com_config;
 
+/* Signal packing only: the injected frames carry no E2E header, which Com now rejects */
+static Com_RxPduConfigType rx_pdus[COM_MAX_PDUS];
+static Com_ConfigType      pack_config;
+
 void setUp(void) {
-    Com_Init(&cvc_com_config);
+    pack_config = cvc_com_config;
+    for (int i = 0; i < cvc_com_config.rxPduCount; i++) {
+        rx_pdus[i] = cvc_com_config.rxPduConfig[i];
+        rx_pdus[i].E2eProtected = FALSE;
+    }
+    pack_config.rxPduConfig = rx_pdus;
+    Com_Init(&pack_config);
     /* Clear all PDU buffers */
     for (int i = 0; i < COM_MAX_PDUS; i++) {
         for (int j = 0; j < 8; j++) {

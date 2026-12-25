@@ -41,6 +41,17 @@ void test_Timer_wrap(void)
     TEST_ASSERT_EQUAL_UINT32(4u, Main_TickAdvance(0xFFFFFFFAu, 8u, 10u));
 }
 
+static uint32 rte_calls;
+static void count_rte(void) { rte_calls++; }
+
+/* Rte_MainFunction counts milliseconds: a 10 ms loop owes it 10 calls */
+void test_Rte_gets_one_call_per_millisecond(void)
+{
+    rte_calls = 0u;
+    Main_TickRunMs(count_rte, 10u);
+    TEST_ASSERT_EQUAL_UINT32(10u, rte_calls);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -48,5 +59,6 @@ int main(void)
     RUN_TEST(test_Exact_wakeups_keep_the_time_base);
     RUN_TEST(test_Long_stall_is_not_replayed);
     RUN_TEST(test_Timer_wrap);
+    RUN_TEST(test_Rte_gets_one_call_per_millisecond);
     return UNITY_END();
 }

@@ -81,6 +81,7 @@ typedef enum {
 #define RZC_SIG_CMD_TIMEOUT        39u
 #define RZC_SIG_OVERCURRENT        40u
 #define RZC_SIG_TEMP_FAULT         41u
+#define RZC_SIG_BATTERY_STATUS     42u
 #define RZC_FAULT_CAN            0x08u
 
 /* ==================================================================
@@ -102,6 +103,10 @@ typedef enum {
 /* ==================================================================
  * Vehicle states (from Rzc_Cfg.h)
  * ================================================================== */
+
+#define RZC_BATT_STATUS_DISABLE_LOW   0u
+#define RZC_BATT_STATUS_NORMAL        2u
+#define RZC_BATT_STATUS_DISABLE_HIGH  4u
 
 #define RZC_STATE_INIT              0u
 #define RZC_STATE_RUN               1u
@@ -334,6 +339,7 @@ void setUp(void)
 
     mock_rx_quality    = COM_SIGNAL_QUALITY_FRESH;
     mock_frames_arrive = 1u;
+    mock_rte_signals[RZC_SIG_BATTERY_STATUS] = RZC_BATT_STATUS_NORMAL;
 
     Swc_Motor_Init();
 }
@@ -1149,6 +1155,53 @@ void test_E2E_fail_status_stops_at_once(void)
     TEST_ASSERT_EQUAL_UINT16(0u, mock_motor_pwm_last_duty);
 }
 
+/** @verifies SWR-RZC-018 -- critical under or overvoltage disables the motor, warnings do not */
+void test_Battery_critical_disables_motor(void)
+{
+    static const uint32 status[4] = {1u, 3u, RZC_BATT_STATUS_DISABLE_LOW, RZC_BATT_STATUS_DISABLE_HIGH};
+    uint8 i;
+
+    for (i = 0u; i < 4u; i++) {
+        mock_rte_signals[RZC_SIG_BATTERY_STATUS] = RZC_BATT_STATUS_NORMAL;
+        drive_at_50();
+        TEST_ASSERT_TRUE(mock_motor_pwm_last_duty > 0u);
+        mock_rte_signals[RZC_SIG_BATTERY_STATUS] = status[i];
+        run_cycles(1u);
+        TEST_ASSERT_EQUAL_INT((i < 2u) ? 1 : 0, (mock_motor_pwm_last_duty > 0u) ? 1 : 0);
+    }
+}
+
+/** @verifies SWR-RZC-016 -- a CVC that never sends a command gives a trouble code after 1 s */
+void test_Never_commanded_reports_DTC(void)
+{
+    mock_vehicle_state = RZC_STATE_INIT;
+    lose_messages();
+    run_cycles(99u);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[RZC_DTC_CMD_TIMEOUT]);
+    mock_dem_call_count = 0u;
+    run_cycles(4u);
+    TEST_ASSERT_EQUAL_UINT8(DEM_EVENT_STATUS_FAILED, mock_dem_event_status[RZC_DTC_CMD_TIMEOUT]);
+    TEST_ASSERT_TRUE(mock_dem_call_count >= 3u);  /* Dem confirms at the third report */
+}
+
+/** @verifies SWR-RZC-016 -- commands received while the vehicle is in INIT count as received */
+void test_Commands_during_init_are_seen(void)
+{
+    mock_vehicle_state = RZC_STATE_INIT;
+    run_cycles(150u);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[RZC_DTC_CMD_TIMEOUT]);
+}
+
+/** @verifies SWR-RZC-016 -- a lost command is reported until Dem confirms it */
+void test_Cmd_timeout_DTC_reaches_confirmation(void)
+{
+    drive_at_50();
+    lose_messages();
+    mock_dem_call_count = 0u;
+    run_cycles(12u);
+    TEST_ASSERT_TRUE(mock_dem_call_count >= 3u);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1159,6 +1212,7 @@ int main(void)
 
     /* SWR-RZC-002: Torque-to-PWM Conversion */
     RUN_TEST(test_Torque_100pct_maps_to_max_duty);
+    RUN_TEST(test_Battery_critical_disables_motor);
     RUN_TEST(test_Torque_0pct_maps_to_zero);
     RUN_TEST(test_Torque_50pct_maps_proportionally);
 
@@ -1188,6 +1242,9 @@ int main(void)
     RUN_TEST(test_Cmd_timeout_on_e2e_failure);
     RUN_TEST(test_No_timeout_before_first_message);
     RUN_TEST(test_Cmd_timeout_reports_DTC);
+    RUN_TEST(test_Never_commanded_reports_DTC);
+    RUN_TEST(test_Commands_during_init_are_seen);
+    RUN_TEST(test_Cmd_timeout_DTC_reaches_confirmation);
     RUN_TEST(test_Recovery_after_5_valid);
     RUN_TEST(test_Recovery_before_5_stays_disabled);
 

@@ -111,32 +111,11 @@ void Swc_FzcCanMonitor_Check(void)
         return;
     }
 
-    /* Safe state recovery: in production, safe-state latches forever
-     * (fail-closed). In HIL mode, allow recovery so transient boot
-     * errors don't permanently disable the ECU. */
-#ifdef PLATFORM_HIL
-    if (CanMon_SafeLatched == TRUE) {
-        /* Check if condition cleared — if so, unlatch */
-        Can_StateType cm = Can_GetControllerMode(0u);
-        uint8 t = 0u, r = 0u;
-        (void)Can_GetErrorCounters(0u, &t, &r);
-        if ((cm == CAN_CS_STARTED) && (t < 96u) && (r < 96u)) {
-            CanMon_SafeLatched = FALSE;
-            CanMon_Status = FZC_CAN_OK;
-            CanMon_SilenceCount = 0u;
-            CanMon_ErrWarnCount = 0u;
-            (void)Rte_Write(FZC_SIG_CAN_LOSS, 0u);
-        } else {
-            CanMon_ApplySafeState();
-            return;
-        }
-    }
-#else
+    /* SWR-FZC-024: the safe state holds until a power cycle, in every build */
     if (CanMon_SafeLatched == TRUE) {
         CanMon_ApplySafeState();
         return;
     }
-#endif
 
     /* Boot grace period — don't monitor until other ECUs have time to start.
      * In HIL, ECUs boot at different times (flash order, reset timing).

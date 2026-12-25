@@ -112,6 +112,7 @@ Com_SignalQualityType Com_GetRxPduQuality(uint8 RxPduId)
 #define RZC_FAULT_WATCHDOG       0x10u
 #define RZC_FAULT_SELF_TEST      0x20u
 #define RZC_FAULT_BATTERY        0x40u
+#define RZC_BATT_STATUS_NORMAL      2u
 #define RZC_FAULT_STALL          0x80u
 
 /* Safety WDI pin */
@@ -286,7 +287,7 @@ void setUp(void)
     mock_rte_signals[RZC_SIG_ENCODER_DIR]      = 0u;
     mock_rte_signals[RZC_SIG_ENCODER_DIR_FAULT] = 0u;
     mock_rte_signals[RZC_SIG_ENCODER_STALL]    = 0u;
-    mock_rte_signals[RZC_SIG_BATTERY_STATUS]   = 0u;
+    mock_rte_signals[RZC_SIG_BATTERY_STATUS]   = 2u;  /* NORMAL */
     mock_rte_signals[RZC_SIG_ESTOP_ACTIVE]     = 0u;
 
     /* Reset DIO mock */
@@ -702,6 +703,24 @@ void test_Reverse_is_not_a_fault(void)
     TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK] & RZC_FAULT_DIRECTION);
 }
 
+/** @verifies SWR-RZC-018 -- the status enum: only NORMAL (2) is no battery fault */
+void test_Battery_status_enum(void)
+{
+    static const uint32 faulty[4] = {0u, 1u, 3u, 4u};
+    uint8 i;
+
+    Swc_RzcSafety_MainFunction();
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK] & RZC_FAULT_BATTERY);
+    TEST_ASSERT_EQUAL_UINT32((uint32)SAFETY_STATUS_OK, mock_rte_signals[RZC_SIG_SAFETY_STATUS]);
+
+    for (i = 0u; i < 4u; i++) {
+        mock_rte_signals[RZC_SIG_BATTERY_STATUS] = faulty[i];
+        Swc_RzcSafety_MainFunction();
+        TEST_ASSERT_TRUE((mock_rte_signals[RZC_SIG_FAULT_MASK] & RZC_FAULT_BATTERY) != 0u);
+        TEST_ASSERT_EQUAL_UINT32((uint32)SAFETY_STATUS_DEGRADED, mock_rte_signals[RZC_SIG_SAFETY_STATUS]);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -744,5 +763,6 @@ int main(void)
     RUN_TEST(test_CAN_loss_200ms_after_the_first_frame);
 
     RUN_TEST(test_Reverse_is_not_a_fault);
+    RUN_TEST(test_Battery_status_enum);
     return UNITY_END();
 }

@@ -56,7 +56,9 @@ Std_ReturnType Can_SetControllerMode(uint8 Controller, Can_StateType Mode)
     (void)Mode;
     return E_OK;
 }
-void Sil_Time_Sleep(uint32 us) { (void)us; }
+static uint32 mock_now_us;
+void Sil_Time_Sleep(uint32 us) { mock_now_us += us; }
+uint32 Sil_Time_GetTickUs(void) { return mock_now_us; }
 void Can_MainFunction_Read(void) { }
 void Com_MainFunction_Rx(void) { }
 void Rte_MainFunction(void) { }

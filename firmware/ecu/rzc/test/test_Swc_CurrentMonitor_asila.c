@@ -122,6 +122,10 @@ Std_ReturnType IoHwAb_ReadMotorCurrentRaw(uint16* Counts)
     return E_OK;
 }
 
+static uint16 mock_zero_counts;
+
+void IoHwAb_SetMotorCurrentZero(uint16 Counts) { mock_zero_counts = Counts; }
+
 /* ==================================================================
  * Mock: Rte_Read
  * ================================================================== */
@@ -733,9 +737,19 @@ void test_ZeroCal_success_does_not_lock(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies SWR-RZC-008 -- the measured zero offset is handed to the conversion */
+void test_Zerocal_offset_reaches_conversion(void)
+{
+    mock_raw_result = E_OK;
+    mock_raw_adc    = 2100u;
+    Swc_CurrentMonitor_Init();
+    TEST_ASSERT_EQUAL_UINT16(2100u, mock_zero_counts);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_Zerocal_offset_reaches_conversion);
 
     /* SWR-RZC-005: Initialization & Zero-Cal */
     RUN_TEST(test_Init_succeeds);

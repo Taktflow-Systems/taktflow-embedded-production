@@ -476,9 +476,18 @@ void test_Battery_averaging_step_transition(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies SWR-RZC-018 -- before the first sample the status reads NORMAL, not critical low (0) */
+void test_Init_publishes_normal_status(void)
+{
+    mock_rte_signals[RZC_SIG_BATTERY_STATUS] = 0u;
+    Swc_Battery_Init();
+    TEST_ASSERT_EQUAL_UINT32(RZC_BATT_STATUS_NORMAL, mock_rte_signals[RZC_SIG_BATTERY_STATUS]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_Init_publishes_normal_status);
 
     /* SWR-RZC-017: Initialization */
     RUN_TEST(test_Init_succeeds);

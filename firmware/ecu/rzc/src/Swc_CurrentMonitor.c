@@ -146,6 +146,7 @@ void Swc_CurrentMonitor_Init(void)
         (avg <= (RZC_CURRENT_ZEROCAL_CENTER + RZC_CURRENT_ZEROCAL_RANGE))) {
         CM_ZeroOffset  = avg;
         CM_ZeroCalDone = TRUE;
+        IoHwAb_SetMotorCurrentZero(avg);
     } else {
         /* Out of range: report DTC, zero-cal failed */
         Dem_ReportErrorStatus((uint8)RZC_DTC_ZERO_CAL, DEM_EVENT_STATUS_FAILED);

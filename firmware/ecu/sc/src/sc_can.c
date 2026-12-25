@@ -64,6 +64,7 @@ static boolean can_msg_valid[SC_MB_COUNT];
 
 /** Bus silence counter (10ms ticks) */
 static uint16 bus_silence_counter;
+static boolean bus_heard;  /* a frame was received since init */
 
 /** Bus-off flag */
 static boolean bus_off;
@@ -106,6 +107,7 @@ void SC_CAN_Init(void)
     }
 
     bus_silence_counter = 0u;
+    bus_heard = FALSE;
     bus_off             = FALSE;
     estop_active        = FALSE;
 
@@ -155,16 +157,11 @@ void SC_CAN_Receive(void)
             /* E2E validation */
             e2e_ok = SC_E2E_Check(rx_data, dlc, mb_data_ids[mb], mb);
 
-#ifdef PLATFORM_POSIX
-            /* SIL: accept all frames — E2E CRC mismatches are caused by
-             * BSW/SC E2E format differences, not real corruption. */
-            e2e_ok = TRUE;
-#endif
-#ifdef PLATFORM_HIL
-            /* HIL: accept all frames — E2E timing jitter on loaded bus
-             * causes false alive counter / CRC rejects. */
-            e2e_ok = TRUE;
-#endif
+            /* Test benches only: their bus jitter breaks the alive counter */
+            if (SC_E2E_ACCEPT_ALL == TRUE) {
+                e2e_ok = TRUE;
+            }
+
             if (e2e_ok == TRUE) {
                 /* Store validated data */
                 uint8 i;
@@ -199,6 +196,7 @@ void SC_CAN_Receive(void)
     /* Reset bus silence counter on any valid reception */
     if (any_valid == TRUE) {
         bus_silence_counter = 0u;
+        bus_heard = TRUE;
     }
 }
 
@@ -246,6 +244,10 @@ boolean SC_CAN_GetMessage(uint8 mbIndex, uint8* data, uint8* dlc)
 
 boolean SC_CAN_IsBusSilent(void)
 {
+    /* The peers start sending after their own start-up: never heard counts after the heartbeat grace */
+    if ((bus_heard == FALSE) && (bus_silence_counter < SC_HB_STARTUP_GRACE_TICKS)) {
+        return FALSE;
+    }
     return (bus_silence_counter >= SC_BUS_SILENCE_TICKS) ? TRUE : FALSE;
 }
 

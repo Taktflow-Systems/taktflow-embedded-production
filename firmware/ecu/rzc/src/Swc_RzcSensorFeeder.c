@@ -41,6 +41,9 @@
 static uint8  SensorFeeder_Initialized;
 static uint8  SensorFeeder_DataValid;
 static uint32 SensorFeeder_EncCount;
+static uint8  SensorFeeder_Calls;        /* calls of 1 ms since the last encoder step */
+
+#define SENSOR_FEEDER_CALLS_PER_10MS  10u
 
 /* ==================================================================
  * API: Swc_RzcSensorFeeder_Init
@@ -51,6 +54,7 @@ void Swc_RzcSensorFeeder_Init(void)
     SensorFeeder_Initialized = 1u;
     SensorFeeder_DataValid   = 0u;
     SensorFeeder_EncCount    = 0u;
+    SensorFeeder_Calls       = 0u;
 
     /* Inject nominal defaults before plant-sim starts sending 0x601.
      * Motor current=0, motor temp=25C are safe (idle, room temp).
@@ -64,7 +68,7 @@ void Swc_RzcSensorFeeder_Init(void)
 }
 
 /* ==================================================================
- * API: Swc_RzcSensorFeeder_MainFunction (10ms cyclic)
+ * API: Swc_RzcSensorFeeder_MainFunction (1ms cyclic, as the ADC of SWR-RZC-005)
  * ================================================================== */
 
 void Swc_RzcSensorFeeder_MainFunction(void)
@@ -140,7 +144,12 @@ void Swc_RzcSensorFeeder_MainFunction(void)
     motor_rpm = 0u;
     (void)Rte_Read(RZC_SIG_RZC_VIRTUAL_SENSORS_MOTOR_SPEED_RPM, &motor_rpm);
 
-    delta = ((uint32)motor_rpm * RZC_ENCODER_PPR) / 6000u;
+    delta = 0u;
+    SensorFeeder_Calls++;
+    if (SensorFeeder_Calls >= SENSOR_FEEDER_CALLS_PER_10MS) {
+        SensorFeeder_Calls = 0u;
+        delta = ((uint32)motor_rpm * RZC_ENCODER_PPR) / 6000u;
+    }
     SensorFeeder_EncCount += delta;
 
     IoHwAb_Inject_SetEncoderValue(IOHWAB_INJECT_ENC_MOTOR,

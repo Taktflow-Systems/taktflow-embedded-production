@@ -153,6 +153,12 @@ Std_ReturnType IoHwAb_ReadMotorCurrent(uint16* Current_mA)
     return E_OK;
 }
 
+/* The injected value is already in mA: no offset to apply */
+void IoHwAb_SetMotorCurrentZero(uint16 Counts)
+{
+    (void)Counts;
+}
+
 Std_ReturnType IoHwAb_ReadMotorCurrentRaw(uint16* Counts)
 {
     uint32 counts;

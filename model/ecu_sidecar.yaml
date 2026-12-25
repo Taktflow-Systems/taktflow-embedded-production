@@ -296,16 +296,17 @@ ecus:
         wdgm_se_id: 5
       Swc_FzcCanMonitor_Check:
         period_ms: 10
-        priority: 4
+        priority: 3
         wdgm_se_id: 0xFF
       # Swc_FzcCom_TransmitSchedule: REMOVED — TX auto-pull handles all signal packing
       Com_MainFunction_Tx:
         period_ms: 10
         priority: 2
         wdgm_se_id: 0xFF
+      # Above the CAN monitor: it must see the stopped controller before CanSM restarts it
       Can_MainFunction_BusOff:
         period_ms: 10
-        priority: 1
+        priority: 4
         wdgm_se_id: 0xFF
 
     # OSEK OS config (S-OS-11): STM32 super-loop BSW slots (main.c).
@@ -429,8 +430,9 @@ ecus:
         priority: 8
         wdgm_se_id: 0xFF
       # Swc_RzcCom_Receive: REMOVED — RX auto-push handles all signal bridging
+      # 1 ms like the ADC it stands for: a 10 ms feeder made the reported current one cycle too old for the SC
       Swc_RzcSensorFeeder_MainFunction:
-        period_ms: 10
+        period_ms: 1
         priority: 6
         wdgm_se_id: 0xFF
       # Swc_RzcCom_TransmitSchedule: REMOVED — TX auto-pull handles all signal packing
@@ -479,7 +481,7 @@ ecus:
       BCM_VSTATE_FAULT: 5
 
     thresholds:
-      BCM_RTE_PERIOD_MS: 50  # QM — 50ms tick sufficient for body control
+      BCM_RTE_PERIOD_MS: 10  # SWR-BCM-012: 10 ms main loop
       BCM_COMM_TIMEOUT: 200
       BCM_INDICATOR_BLINK_MS: 500
       BCM_INDICATOR_FLASH_ON: 33
@@ -489,9 +491,9 @@ ecus:
 
     # OSEK OS config (S-OS-11). POSIX slot structure (bcm_main.c): the
     # every-tick BSW slot (period 1) and the heartbeat slot at
-    # 500ms / BCM_RTE_PERIOD_MS = 10 ticks.
+    # 500ms / BCM_RTE_PERIOD_MS = 50 ticks.
     os:
-      bsw_slot_periods: [1, 10]
+      bsw_slot_periods: [1, 50]
 
   icu:
     e2e_data_ids:
@@ -546,14 +548,14 @@ ecus:
       TCU_SIG_DTC_BROADCAST:      DTC_Broadcast_Number
 
     thresholds:
-      TCU_RTE_PERIOD_MS: 50  # QM — 50ms tick sufficient for diagnostics
+      TCU_RTE_PERIOD_MS: 10  # SWR-TCU-015: 10 ms main loop
       TCU_COMM_TIMEOUT: 200
 
     # OSEK OS config (S-OS-11). POSIX slot structure (tcu_main.c): the
     # every-tick BSW slot (period 1) and the heartbeat slot at
-    # 500ms / TCU_RTE_PERIOD_MS = 10 ticks.
+    # 500ms / TCU_RTE_PERIOD_MS = 50 ticks.
     os:
-      bsw_slot_periods: [1, 10]
+      bsw_slot_periods: [1, 50]
 
 # ============================================================
 # Explicit Signal-to-SWC strict mapping (SM6-STRICT-001)
@@ -7542,7 +7544,7 @@ swc_signal_mapping:
             trigger: init
           - function: Swc_RzcSensorFeeder_MainFunction
             trigger: periodic
-            period_ms: 10
+            period_ms: 1
         Swc_TempMonitor:
           arxml_short_name: RZC_Swc_TempMonitor
           runnables:

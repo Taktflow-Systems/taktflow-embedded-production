@@ -140,6 +140,9 @@ void Swc_Battery_Init(void)
 
     Batt_Soc           = 100u;
     Batt_Initialized = TRUE;
+
+    /* The RTE slot starts at 0, which reads as critical undervoltage */
+    (void)Rte_Write(RZC_SIG_BATTERY_STATUS, (uint32)Batt_Status);
 }
 
 /* ==================================================================

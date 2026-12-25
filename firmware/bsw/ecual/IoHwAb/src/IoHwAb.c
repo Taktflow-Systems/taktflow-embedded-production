@@ -22,6 +22,7 @@
 
 static const IoHwAb_ConfigType* iohwab_config = NULL_PTR;
 static boolean                  iohwab_initialized = FALSE;
+static uint16                   iohwab_current_zero = IOHWAB_CURRENT_ZERO_COUNTS;
 
 /* ---- Private Helpers ---- */
 
@@ -111,6 +112,7 @@ void IoHwAb_Init(const IoHwAb_ConfigType* ConfigPtr)
         return;
     }
 
+    iohwab_current_zero = IOHWAB_CURRENT_ZERO_COUNTS;
     iohwab_config = ConfigPtr;
     iohwab_initialized = TRUE;
 }
@@ -164,6 +166,27 @@ Std_ReturnType IoHwAb_ReadSteeringAngle(uint16* Angle)
                                   Angle);
 }
 
+/* Magnitude of the current: the sensor is bidirectional, the signal is not signed */
+static uint16 iohwab_counts_to_ma(uint16 counts)
+{
+    uint32 offset;
+
+    if ((counts <= IOHWAB_CURRENT_END_COUNTS) ||
+        (counts >= (IOHWAB_ADC_MAX_RAW - IOHWAB_CURRENT_END_COUNTS))) {
+        return (uint16)IOHWAB_CURRENT_SATURATED_MA;  /* fail closed */
+    }
+
+    offset = (counts > iohwab_current_zero) ? (uint32)(counts - iohwab_current_zero)
+                                            : (uint32)(iohwab_current_zero - counts);
+    return (uint16)((offset * ((IOHWAB_VREF_MV * IOHWAB_CURRENT_UA_PER_MV) / 1000u)) /
+                    (IOHWAB_ADC_MAX_RAW + 1u));
+}
+
+void IoHwAb_SetMotorCurrentZero(uint16 Counts)
+{
+    iohwab_current_zero = Counts;
+}
+
 Std_ReturnType IoHwAb_ReadMotorCurrent(uint16* Current_mA)
 {
     uint16 raw_adc;
@@ -184,14 +207,7 @@ Std_ReturnType IoHwAb_ReadMotorCurrent(uint16* Current_mA)
         return E_NOT_OK;
     }
 
-    /*
-     * ACS723 current sensor: Vout = VCC/2 + (Isense * sensitivity)
-     * For ACS723-20A: sensitivity = 100 mV/A, zero-current = VCC/2 = 1650 mV
-     * ADC voltage = raw * VREF / ADC_MAX
-     * Current (mA) = (voltage_mV - 1650) * 10   (100 mV/A = 10 mA/mV offset)
-     * Simplified for unsigned: just scale ADC to mA range
-     */
-    *Current_mA = (uint16)(((uint32)raw_adc * IOHWAB_VREF_MV) / IOHWAB_ADC_MAX_RAW);
+    *Current_mA = iohwab_counts_to_ma(raw_adc);
 
     return E_OK;
 }

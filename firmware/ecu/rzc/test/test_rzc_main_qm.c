@@ -186,7 +186,6 @@ void IoHwAb_Init(const IoHwAb_ConfigType *a0)
 Std_ReturnType Main_Hw_Acs723ZeroCalTest(void) { return (Std_ReturnType)0; }
 Std_ReturnType Main_Hw_Bts7960GpioTest(void) { return (Std_ReturnType)0; }
 Std_ReturnType Main_Hw_CanLoopbackTest(void) { return (Std_ReturnType)0; }
-void Main_Hw_CanTxDiagTest(void) {  }
 void Main_Hw_DebugPrintStatus(uint32 a0) { (void)a0; }
 Std_ReturnType Main_Hw_EncoderStuckTest(void) { return (Std_ReturnType)0; }
 uint32 Main_Hw_GetTick(void) { return (uint32)0; }

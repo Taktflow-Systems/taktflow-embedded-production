@@ -485,8 +485,6 @@ int main(void)
     (void)Can_SetControllerMode(0u, CAN_CS_STARTED);
     Det_ReportRuntimeError(DET_MODULE_RZC_MAIN, 0u, MAIN_API_INIT, DET_E_DBG_CAN_STARTED);
 
-    Main_Hw_CanTxDiagTest();
-
     /* ---- Step 6: Request BSW RUN mode (if self-test passed) ---- */
     if (self_test_result == RZC_SELF_TEST_PASS)
     {

@@ -683,6 +683,21 @@ void test_Can_BusOff_hysteresis_full_cycle(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies SWR-BSW-004 -- a restarted controller reports the next bus-off again */
+void test_Can_busoff_is_reported_again_after_restart(void)
+{
+    Can_Init(&test_config);
+    Can_SetControllerMode(0u, CAN_CS_STARTED);
+    mock_hw_bus_off = TRUE;
+    Can_MainFunction_BusOff();
+    Can_SetControllerMode(0u, CAN_CS_STOPPED);
+    Can_SetControllerMode(0u, CAN_CS_STARTED);
+    canif_busoff_called = FALSE;
+    Can_MainFunction_BusOff();
+
+    TEST_ASSERT_TRUE(canif_busoff_called);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -710,6 +725,7 @@ int main(void)
 
     /* Bus-off tests (SWR-BSW-004) */
     RUN_TEST(test_Can_MainFunction_BusOff_detects_busoff);
+    RUN_TEST(test_Can_busoff_is_reported_again_after_restart);
     RUN_TEST(test_Can_MainFunction_BusOff_no_busoff);
 
     /* Error counter tests (SWR-BSW-005) */

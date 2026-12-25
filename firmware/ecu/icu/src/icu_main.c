@@ -267,7 +267,7 @@ int main(void)
         Com_MainFunction_Rx();
 
         /* Drive RTE scheduler (fires runnables based on period) */
-        Rte_MainFunction();
+        Main_TickRunMs(Rte_MainFunction, ICU_RTE_PERIOD_MS);
 
         /* ICU heartbeat every 500ms (10 ticks × 50ms) */
         hb_tick++;

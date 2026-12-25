@@ -140,7 +140,7 @@ static ssize_t mock_sendto(int sockfd, const void* buf, size_t len,
 {
     (void)sockfd; (void)flags; (void)dest; (void)addrlen;
     if (mock_sendto_retval < 0) {
-        errno = ENETDOWN;
+        errno = mock_errno_val != 0 ? mock_errno_val : ENETDOWN;
         return -1;
     }
     if (buf != NULL_PTR && len >= sizeof(struct can_frame)) {
@@ -255,6 +255,38 @@ void tearDown(void)
 }
 
 /* ---- Tests ---- */
+
+/** @verifies SWR-BSW-004 -- a full send queue is busy, not bus-off */
+void test_Can_Hw_Transmit_full_queue_is_not_busoff(void)
+{
+    static const int busy[3] = { ENOBUFS, EAGAIN, EWOULDBLOCK };
+    uint8 data[8] = {0};
+    uint8 i;
+
+    Can_Hw_Init(500000u);
+    mock_sendto_retval = -1;
+    for (i = 0u; i < 3u; i++) {
+        mock_errno_val = busy[i];
+        TEST_ASSERT_EQUAL(E_NOT_OK, Can_Hw_Transmit(0x100u, data, 8u));
+        TEST_ASSERT_FALSE(Can_Hw_IsBusOff());
+    }
+}
+
+/** @verifies SWR-BSW-004 -- a lost interface is bus-off */
+void test_Can_Hw_Transmit_lost_interface_is_busoff(void)
+{
+    static const int lost[3] = { ENODEV, ENXIO, ENETUNREACH };
+    uint8 data[8] = {0};
+    uint8 i;
+
+    mock_sendto_retval = -1;
+    for (i = 0u; i < 3u; i++) {
+        Can_Hw_Init(500000u);
+        mock_errno_val = lost[i];
+        TEST_ASSERT_EQUAL(E_NOT_OK, Can_Hw_Transmit(0x100u, data, 8u));
+        TEST_ASSERT_TRUE(Can_Hw_IsBusOff());
+    }
+}
 
 /** @verifies SWR-BSW-001 */
 void test_Can_Hw_Init_creates_socket_and_binds(void)
@@ -626,6 +658,18 @@ void test_Can_Hw_Receive_clears_busoff_on_success(void)
 }
 
 /* ---- Main ---- */
+/** @verifies SWR-BSW-004 -- a controller stopped by bus-off can be started again */
+void test_Can_Hw_Start_after_stop_reopens_the_socket(void)
+{
+    uint8 data[8] = {0};
+
+    Can_Hw_Init(500000u);
+    Can_Hw_Stop();
+    Can_Hw_Start();
+
+    TEST_ASSERT_EQUAL(E_OK, Can_Hw_Transmit(0x100u, data, 8u));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -640,8 +684,11 @@ int main(void)
     RUN_TEST(test_Can_Hw_Receive_returns_false_when_no_data);
     RUN_TEST(test_Can_Hw_IsBusOff_returns_false_normally);
     RUN_TEST(test_Can_Hw_Transmit_send_failure_sets_busoff);
+    RUN_TEST(test_Can_Hw_Transmit_full_queue_is_not_busoff);
+    RUN_TEST(test_Can_Hw_Transmit_lost_interface_is_busoff);
     RUN_TEST(test_Can_Hw_Stop_closes_socket);
     RUN_TEST(test_Can_Hw_Start_is_noop);
+    RUN_TEST(test_Can_Hw_Start_after_stop_reopens_the_socket);
     RUN_TEST(test_Can_Hw_GetErrorCounters_returns_zero);
 
     /* Hardened boundary tests */

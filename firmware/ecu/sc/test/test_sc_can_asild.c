@@ -237,17 +237,10 @@ boolean dcan1_get_diag_request(uint8* data, uint8* dlc)
  * Include source under test
  * ================================================================== */
 
-/* Unit tests verify TARGET hardware behavior; the POSIX/SIL overrides are
- * SIL-runtime accommodations and must not leak into the harness.
- * Specifically, sc_can.c forces e2e_ok = TRUE in SC_CAN_Receive() under
- * PLATFORM_POSIX/PLATFORM_HIL (Docker/gs_usb jitter tolerance), which
- * defeats the E2E-gating assertions here. Undefine both so the included
- * source compiles with the production TMS570 logic (SWR-SC-002).
- * The strict target values for SC_BUS_SILENCE_TICKS and
- * SC_E2E_MAX_CONSEC_FAIL are pre-defined above and honoured by the
- * #ifndef guards in Sc_Hw_Cfg.h. */
-#undef PLATFORM_POSIX
+/* Unit tests verify the target reactions (SWR-SC-002, SWR-SC-003): the TMS570
+ * timing header comes first and the HIL tolerances are off. */
 #undef PLATFORM_HIL
+#include "../../../platform/tms570/include/Sc_Cfg_Platform.h"
 
 #include "../src/sc_can.c"
 
@@ -410,6 +403,8 @@ void test_CAN_MonitorBus_increments(void)
 void test_CAN_MonitorBus_silence_timeout(void)
 {
     uint16 i;
+    mock_mb_new_data[SC_MB_IDX_CVC_HB] = TRUE;
+    SC_CAN_Receive();
     for (i = 0u; i < SC_BUS_SILENCE_TICKS; i++) {
         SC_CAN_MonitorBus();
     }

@@ -60,6 +60,7 @@ void setUp(void)
     rte[RZC_SIG_DERATING_PCT]     = 100u;
     rte[RZC_SIG_TORQUE_CMD]       = 50u;
     rte[RZC_SIG_SELF_TEST_RESULT] = RZC_SELF_TEST_PASS;
+    rte[RZC_SIG_BATTERY_STATUS]   = RZC_BATT_STATUS_NORMAL;
     frames = TRUE;
     Swc_Motor_Init();
     Swc_RzcSafety_Init();

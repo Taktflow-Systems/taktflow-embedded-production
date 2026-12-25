@@ -88,17 +88,7 @@
  * Bus Silence Monitoring
  * ================================================================== */
 
-/* Unit tests pre-define a strict value before including the source under
- * test (Unity include-source pattern) — #ifndef guard honours it, same
- * style as Sc_Cfg_Platform.h. */
-#ifndef SC_BUS_SILENCE_TICKS
-#ifdef PLATFORM_POSIX
-/* SIL: Docker containers may take 1-2s to start CAN TX — extend timeout */
-#define SC_BUS_SILENCE_TICKS        200u   /* 2000ms = SIL boot margin */
-#else
-#define SC_BUS_SILENCE_TICKS        20u    /* 200ms = real hardware timeout */
-#endif
-#endif /* SC_BUS_SILENCE_TICKS */
+/* SC_BUS_SILENCE_TICKS defined in Sc_Cfg_Platform.h */
 
 /* ==================================================================
  * Plausibility Thresholds
@@ -125,17 +115,7 @@
  * ================================================================== */
 
 #define SC_CREEP_CURRENT_THRESH     500u   /* 500 mA — above this with zero torque = fault */
-/* Debounce: target-HW keeps 20ms to meet <50ms FTTI, but the SIL plant-sim
- * motor model decays current over tau=0.5s when duty drops to 0, so for
- * ~500ms after pedal release we see torque=0 AND current>500mA while the
- * motor is physically spinning down. That cleanly fires creep guard
- * during every cruise-loop ramp-down. Widen on POSIX only — real HW
- * switches current much faster than the simulation's 1st-order decay. */
-#if defined(PLATFORM_POSIX) || defined(PLATFORM_HIL)
-#define SC_CREEP_DEBOUNCE_CYCLES   80u     /* 80 × 10ms = 800ms (SIL motor decay) */
-#else
-#define SC_CREEP_DEBOUNCE_CYCLES    2u     /* 2 × 10ms = 20ms debounce (< 50ms FTTI) */
-#endif
+/* SC_CREEP_DEBOUNCE_CYCLES defined in Sc_Cfg_Platform.h */
 
 /* ==================================================================
  * GIO Pin Assignments
@@ -209,15 +189,7 @@
  * E2E Failure Threshold
  * ================================================================== */
 
-/* Unit tests pre-define the strict target value before including the source
- * under test (Unity include-source pattern) — #ifndef guard honours it. */
-#ifndef SC_E2E_MAX_CONSEC_FAIL
-#if defined(PLATFORM_POSIX) || defined(PLATFORM_HIL)
-#define SC_E2E_MAX_CONSEC_FAIL     100u    /* SIL/HIL: tolerate frame drops from Docker/gs_usb jitter */
-#else
-#define SC_E2E_MAX_CONSEC_FAIL      3u     /* Target: 3 consecutive E2E failures → relay kill */
-#endif
-#endif /* SC_E2E_MAX_CONSEC_FAIL */
+/* SC_E2E_MAX_CONSEC_FAIL, SC_E2E_GRACE_TICKS and the E2E reaction switches: Sc_Cfg_Platform.h */
 
 /* ==================================================================
  * Relay Readback

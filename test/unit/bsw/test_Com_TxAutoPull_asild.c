@@ -157,10 +157,10 @@ static Rte_ConfigType test_rte_config;
  * Setup / Teardown
  * ================================================================== */
 
-/** Call Com_MainFunction_Tx enough times to guarantee at least one TX */
+/** Call Com_MainFunction_Tx past the 500 ms start-up delay (50 calls) and then some */
 static void flush_com_tx(void)
 {
-    for (uint8 i = 0u; i < 20u; i++) {
+    for (uint8 i = 0u; i < 70u; i++) {
         Com_MainFunction_Tx();
     }
 }
@@ -188,6 +188,8 @@ void setUp(void)
     /* Init Com */
     test_config.signalConfig = test_signals;
     test_config.signalCount  = 6u;
+    test_config.txSignalConfig = test_signals;  /* auto-pull reads the TX table only */
+    test_config.txSignalCount  = 6u;
     test_config.txPduConfig  = test_tx_pdus;
     test_config.txPduCount   = 1u;
     test_config.rxPduConfig  = test_rx_pdus;

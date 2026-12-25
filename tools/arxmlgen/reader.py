@@ -1381,8 +1381,9 @@ class ArxmlReader:
             - Allows for one full TX cycle of jitter before E2E rejects
             - margin=2 covers CAN arbitration delay + scheduler jitter
 
-        timeout_ms = tx_cycle_ms * 3
+        timeout_ms = max(tx_cycle_ms * 3, 2 * receiver main function period)
             - Standard AUTOSAR: 3× the TX period before declaring timeout
+            - Below two receiver periods it would expire between two good frames
             - Sufficient for bus-off recovery (1 retry cycle)
 
         This makes E2E params independent of the OS — changing the scheduler
@@ -1410,7 +1411,7 @@ class ArxmlReader:
                 computed_delta = min(computed_delta, 14)
 
                 # RX timeout: 3× the TX period (AUTOSAR default)
-                computed_timeout = tx_cycle_ms * 3
+                computed_timeout = max(tx_cycle_ms * 3, 2 * ecu.rte_period_ms)
 
                 # E2E SM window params: derived from FTTI / cycle_time
                 # WindowSizeValid: consecutive OKs to recover from INVALID

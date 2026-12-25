@@ -239,7 +239,7 @@ void test_IoHwAb_ReadMotorCurrent_returns_value(void)
     Std_ReturnType ret = IoHwAb_ReadMotorCurrent(&current_mA);
 
     TEST_ASSERT_EQUAL(E_OK, ret);
-    TEST_ASSERT_TRUE(current_mA > 0u);
+    TEST_ASSERT_EQUAL_UINT16(0u, current_mA);  /* mid rail is 0 A on the ACS723 */
 }
 
 /** @verifies SWR-BSW-014 — read motor current null pointer */
@@ -422,8 +422,8 @@ void test_IoHwAb_ReadMotorCurrent_adc_min(void)
     Std_ReturnType ret = IoHwAb_ReadMotorCurrent(&current_mA);
 
     TEST_ASSERT_EQUAL(E_OK, ret);
-    /* raw=0 should produce 0 or very low current */
-    TEST_ASSERT_TRUE(current_mA < 100u);
+    /* output at ground: beyond the range or broken, reported above the trip limit */
+    TEST_ASSERT_EQUAL_UINT16(IOHWAB_CURRENT_SATURATED_MA, current_mA);
 }
 
 /** @verifies SWR-BSW-014 — ADC conversion at raw=4095 (12-bit max) */

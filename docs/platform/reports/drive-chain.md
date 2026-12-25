@@ -3,7 +3,22 @@
 With production timing the unmodified ECU programs lost the safety relay at 7.5 s, left RUN at 8.0 s and never moved.
 With the fixes below the vehicle drives. One reaction rule still fails for a true reason (O2).
 
-## Result in the simulated world
+## Result with the set round3 (target timing in all seven ECUs, SC included)
+
+One run per scenario, platform copy `src-002`, world `sil.yaml`.
+
+| Scenario | Set round3 | Failing rules |
+|---|---|---|
+| start-and-idle | pass `4ce4b09a84` | none |
+| drive-and-coast | fail `d2fd67b6ec` | SC creep guard opens the relay at 12.1 s, while the motor runs down (R2): `state_kept`, `brake_with_open_relay`, trouble code 53505. Passes with the 800 ms creep debounce. |
+| estop-while-driving | fail `8c2a73dd42` | `brake_with_open_relay` |
+| fzc-heartbeat-loss | fail `5859ad54e8` | `fzc_heartbeat_loss` 129.5 ms (O2), `brake_with_open_relay` |
+| motor-overcurrent | fail `0892ce2cf1` | `current_within_request`, `brake_with_open_relay` |
+
+The times of the failing rules in the last three rows are the same as with the set round2. In the campaign finding
+"flood of 0x210", FZC and RZC now send again after the flood; during it, frames are lost and the heartbeat rules fail.
+
+## Result in the simulated world (first fixes)
 
 | Scenario | Before | After |
 |---|---|---|
@@ -42,18 +57,34 @@ changed RZC components compile without warnings; a link was not possible (HAL so
 | Id | Finding | Where the decision or fix belongs |
 |---|---|---|
 | O1 | `Motor_Current` (0x301) is sent every 100 ms. SWR-RZC-007, TSR-007 and the message matrix require 10 ms. The SC compares a 10 ms torque with a 100 ms old current and trips 50 ms after pedal release. | Closed: 10 ms in `gateway/taktflow_vehicle.dbc`, ARXML and `Com_Cfg_*.c` generated again. Bus load 14.2 % to 16.2 %. |
-| O2 | FZC heartbeat loss: no safe state within 100 ms. The SC needs 100 ms plus 30 ms confirmation; SWR-CVC-022 gives the CVC 200 ms and asks for DEGRADED. | Safety owner: shorten the SC or CVC detection, or change the fault-tolerant time of SG-008. The rule stays. |
-| O3 | Byte 4 of 0x100: SWR-CVC-008/-009/-011 call it a torque limit (100 % in RUN), SWR-SC-007 reads it as the torque request. The CVC sends the request, which the SC needs. | Safety owner: rename the signal, or give the SC the request from 0x101. |
-| O4 | FZC brake: a step to 100 % is reported as a PWM fault after 30 ms, while the servo still travels. SWR-FZC-009 asks to measure the output pulse; the code compares with the lever position. | Safety owner: pulse capture, or a travel model in the comparison. Appears in the world after SHUTDOWN. |
+| O2 | FZC heartbeat loss: no safe state within 100 ms. The SC needs 100 ms plus 30 ms confirmation; SWR-CVC-022 gives the CVC 200 ms and asks for DEGRADED. | Open: 129.5 ms with the set round3, unchanged by the target SC values. Safety owner: shorten the SC or CVC detection, or change the fault-tolerant time of SG-008. The rule stays. |
+| O3 | Byte 4 of 0x100: SWR-CVC-008/-009/-011 call it a torque limit (100 % in RUN), SWR-SC-007 reads it as the torque request. The CVC sends the request, which the SC needs. | Open. Safety owner: rename the signal, or give the SC the request from 0x101. |
+| O4 | FZC brake: a step to 100 % is reported as a PWM fault after 30 ms, while the servo still travels. SWR-FZC-009 asks to measure the output pulse; the code compares with the lever position. | Open, not looked at again. Safety owner: pulse capture, or a travel model in the comparison. Appears in the world after SHUTDOWN. |
 | O5 | FZC steering and brake command timeout could never expire: `Rte_Read` always succeeds. | Closed (SWR-FZC-011, -028): timeout follows `Com` reception status, 100 ms; release needs 5 valid commands with sequential alive counters; the brake holds the last command during a gap. Same change fixes review F2: `Swc_FzcCom` reports bus life only on a received frame, and the first frame arms `Swc_FzcCanMonitor` (SWR-FZC-024). Unit tests. |
-| O6 | Actuator units do not match the drivers: brake 0..100 and steering in microseconds are written as duty (full scale 0x8000); motor duty is scaled to 10000. The motor bridge has two PWM inputs (PA8, PA9), `IoHwAb` models one PWM and two direction pins, so "reverse" would drive the forward input. | Matters as soon as the STM32 `Pwm` port is written. Needs `IoHwAb`, the FZC components and the world wiring together. |
-| O7 | Zero-current calibration expected ADC counts and got a converted value; no motor lock on failure. | Closed (SWR-RZC-008): `IoHwAb_ReadMotorCurrentRaw`; 64 raw samples with the motor disabled; on failure the motor stays off (overcurrent flag held) and the DTC is stored. Unit tests. Not done: the 64 samples are not spread over 64 ms. The target `IoHwAb_ReadMotorCurrent` conversion still returns about 1650 at 0 A (by reading, not changed). |
-| O8 | `Motor_Current` direction and enable and the `Motor_Status` torque echo stayed 0; `Swc_RzcSafety` ran every 100 ms but counted for 10 ms. | Closed: `Swc_Motor` writes the slots `Com` sends. `Swc_RzcCom_Receive` stays unscheduled (it would reset the silence counter every cycle and write the torque command a second time); `Swc_RzcCom_TransmitSchedule` stays unscheduled (`Com` overwrites its values from the slots). `Swc_RzcSafety` runs every 10 ms (sidecar, WdgM window); silence is judged from the first frame or 1 s after start (review F6; the 1 s is a choice for the safety owner). Review F1 stays open. |
+| O6 | Actuator units do not match the drivers: brake 0..100 and steering in microseconds are written as duty (full scale 0x8000); motor duty is scaled to 10000. The motor bridge has two PWM inputs (PA8, PA9), `IoHwAb` models one PWM and two direction pins, so "reverse" would drive the forward input. | Open. Matters as soon as the STM32 `Pwm` port is written. Needs `IoHwAb`, the FZC components and the world wiring together. |
+| O7 | Zero-current calibration expected ADC counts and got a converted value; no motor lock on failure. | Closed (SWR-RZC-008): `IoHwAb_ReadMotorCurrentRaw`; 64 raw samples with the motor disabled; on failure the motor stays off (overcurrent flag held) and the DTC is stored. Unit tests. Not done: the 64 samples are not spread over 64 ms. The target conversion returned about 1650 at 0 A; it now takes the calibrated offset at 100 mV/A (`test_rzc_current_chain_asila`, see R3). |
+| O8 | `Motor_Current` direction and enable and the `Motor_Status` torque echo stayed 0; `Swc_RzcSafety` ran every 100 ms but counted for 10 ms. | Closed: `Swc_Motor` writes the slots `Com` sends. `Swc_RzcCom_Receive` stays unscheduled (it would reset the silence counter every cycle and write the torque command a second time); `Swc_RzcCom_TransmitSchedule` stays unscheduled (`Com` overwrites its values from the slots). `Swc_RzcSafety` runs every 10 ms (sidecar, WdgM window); silence is judged from the first frame or 1 s after start (review F6; the 1 s is a choice for the safety owner). Review F1 is closed (`test_rzc_canloss_latch_asild`). |
 | O9 | Speed limit of 0x100, FZC fault type of 0x210, BCM heartbeat id and alive counter were sent as 0. | Closed: slots written (SWR-CVC-009: RUN 100, DEGRADED 50, LIMP 20, else 0; SWR-FZC-010; SWR-BCM-012). Unit tests. Still 0: commanded and measured brake of 0x210. |
 | O10 | `WdgM` reported its expiry as event 15, which each ECU maps to another meaning. | Closed (SWR-BSW-021): the `WdgM` configuration names the event; CVC, FZC and RZC set their watchdog event. A configuration without one still uses 15. |
-| O11 | `xil/tests/test_lockstep.py::test_fault_memory_of_one_run_is_invisible_to_the_next` now fails: the only faults it stored were the 0x0100 codes of the supervision defect. | The test needs a real fault, for example a lost sensor. |
-| O12 | Legacy SIL scenarios that expect SAFE_STOP after an SC kill may now see SHUTDOWN, as the target does. Not run here. | Review with the legacy scenarios. |
+| O11 | `xil/tests/test_lockstep.py::test_fault_memory_of_one_run_is_invisible_to_the_next` now fails: the only faults it stored were the 0x0100 codes of the supervision defect. | State not checked again (XIL test, not firmware). The test needs a real fault, for example a lost sensor. |
+| O12 | Legacy SIL scenarios that expect SAFE_STOP after an SC kill may now see SHUTDOWN, as the target does. Not run here. | Open, still not run. Review with the legacy scenarios. |
 
 After O5 and O7 to O10 (programs `o5to10`): 47 unit test programs of CVC, FZC, RZC and BCM, 784 tests, no failure.
 In the five basic scenarios every verdict is the same as with the previous programs on the same XIL tree. Two rules
 added after this report (`brake_with_open_relay`, `current_within_request`) fail with both sets.
+
+## Found while closing the findings (round3)
+
+| Id | Finding | State |
+|---|---|---|
+| R1 | With the target value of 200 ms the SC took the silence before the first frame as bus loss (peers send after 500 ms) and opened the relay at start. SWR-SC-023. | Fixed: silence never heard counts after the heartbeat grace of 5 s (`test_sc_timing_target_asild`). The 5 s is a choice for the safety owner. |
+| R2 | The target creep guard (500 mA at zero torque for 20 ms) opens the relay when the pedal is released. Traced: the motor current is 0 within 20 ms, but the reported value (0x301) is older. SSR-SC-018, TSR-052. | Half fixed: 10 ms of the delay came from the simulated sensor path, now 1 ms like the ADC of SWR-RZC-005 (`test_Swc_RzcSensorFeeder_qm`); `drive-and-coast` passes. The rest is real: with shifted start times 7 of 40 runs still trip, because the average of four samples can hold one old value and two SC cycles leave no margin. **Safety owner**, recommended: 3 cycles, 30 ms plus 5 ms for the relay stays inside the 50 ms of SG-001. |
+| R3 | ACS723LLCTR-20AB is a 5 V part (Allegro); the hardware design feeds it 3.3 V and clamps near 16.5 A, below the 25 A threshold of SWR-RZC-006. | Software reports an end reading as 30000 mA, so it trips. Open, hardware owner: supply, range, threshold. |
+| R4 | SWR-RZC-018 asks to disable the motor at critical voltage; nothing did, and normal status (2) was reported as a battery fault. | Fixed (`test_Battery_critical_disables_motor`, `test_Battery_status_enum`). |
+| R5 | A full send queue was taken as bus-off; on POSIX a stopped controller could not start again. | Fixed (`test_Can_Posix_asild`). Queued frames of FZC and RZC are never drained (`Can_MainFunction_Write` not scheduled); left so, they would be stale. |
+| R6 | FZC could miss a real bus-off: `CanSM` restarted the controller before the monitor saw it stopped. | Fixed: bus-off detection runs before the monitor (generator test). A board restarts the controller and sends again, the latch keeps brake and motor safe. SWR-FZC-024 and SWR-RZC-024 say "no recovery" while SWR-BSW-004 asks for it: safety owner. |
+| R7 | Debug frame `DE AD BE EF` on 0x012 at RZC start. | Removed (STM32, STM32F4, POSIX). |
+| R8 | CVC enters RUN with a fault latched in INIT and leaves it within 10 ms. FSR-019 and SSR-CVC-016 allow it: INIT to RUN needs the self-test only, and SWR-CVC bars RUN only for a persisted safe state. | Recorded. Safety owner: whether active faults shall block RUN. |
+| R9 | FaultMask 32 during INIT: pedal stuck detection fires after 1 s on a resting pedal and clears after 0.5 s (by reading). SWR-CVC-004 says a pedal at rest is not stuck. | Wrong, open. The fix needs SSR-CVC-005 (rail values are faults) with it, and the simulated released pedal is exactly 0x0000. |
+| R10 | The SC compared the alive counter with the last accepted frame, not with the last received one (SWR-SC-003, TSR-024). After one lost frame every further frame failed, three failures opened the relay for good. Found with shifted start times. | Fixed (`test_e2e_one_lost_frame_does_not_kill`). The E2E library of the other ECUs was right. |
+| R11 | The SC reads its mailboxes every 10 ms and 0x001 comes every 10 ms. With jitter two frames fall into one cycle, the first is overwritten, and three such cycles count as three failures in a row: 1 of 40 starts with 0.1 ms jitter lost the relay at 0.6 s. | Open. Safety owner: TSR-024 asks for a step of exactly 1, the DBC allows 3 (`E2E_MaxDeltaCounter`) and the other ECUs use it. Recommended: the same limit in the SC, or a faster mailbox read. |
