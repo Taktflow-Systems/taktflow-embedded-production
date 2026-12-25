@@ -206,7 +206,8 @@
 #define FZC_SIG_SAFETY_STATUS   202u
 #define FZC_SIG_HEARTBEAT_ALIVE   203u
 #define FZC_SIG_FAULT_MASK   204u
-#define FZC_SIG_COUNT   205u
+#define FZC_SIG_CAN_LOSS   205u
+#define FZC_SIG_COUNT   206u
 
 
 /* ====================================================================
