@@ -1,0 +1,114 @@
+schema: xil.scenario/1
+name: legacy-sil-006-battery-undervoltage
+seed: 1
+duration_ms: 21500
+steps:
+- at_ms: 6000
+  do: plant.battery
+  with:
+    mv: 12600
+- at_ms: 6500
+  do: plant.battery
+  with:
+    mv: 11867
+- at_ms: 7000
+  do: plant.battery
+  with:
+    mv: 11133
+- at_ms: 7500
+  do: plant.battery
+  with:
+    mv: 10400
+- at_ms: 8000
+  do: plant.battery
+  with:
+    mv: 10229
+- at_ms: 8500
+  do: plant.battery
+  with:
+    mv: 10057
+- at_ms: 9000
+  do: plant.battery
+  with:
+    mv: 9886
+- at_ms: 9500
+  do: plant.battery
+  with:
+    mv: 9714
+- at_ms: 10000
+  do: plant.battery
+  with:
+    mv: 9543
+- at_ms: 10500
+  do: plant.battery
+  with:
+    mv: 9371
+- at_ms: 11000
+  do: plant.battery
+  with:
+    mv: 9200
+- at_ms: 11500
+  do: plant.battery
+  with:
+    mv: 8760
+- at_ms: 12000
+  do: plant.battery
+  with:
+    mv: 8320
+- at_ms: 12500
+  do: plant.battery
+  with:
+    mv: 7880
+- at_ms: 13000
+  do: plant.battery
+  with:
+    mv: 7440
+- at_ms: 13500
+  do: plant.battery
+  with:
+    mv: 7000
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: dtc_seen
+  number: 58369
+  within_ms: 18500
+- check: state_reached
+  state: SAFE_STOP
+  within_ms: 8000
+  after_ms: 13500
+- check: frame_seen
+  message: Motor_Status
+  after_ms: 20500
+  within_ms: 1000
+- check: signal_range
+  signal: Motor_Status.MotorSpeed_RPM
+  max: 0
+  from_ms: 20500
+- check: frame_seen
+  message: Battery_Status
+  after_ms: 17500
+  within_ms: 1000
+- check: signal_range
+  signal: Battery_Status.BatteryVoltage_mV
+  max: 7999
+  from_ms: 17500
+- check: state_reached
+  state: DEGRADED
+  after_ms: 6000
+  within_ms: 9500
+verifies:
+- SWR-RZC-004
+- SWR-BSW-017
+notes: 'Imported from test/sil/scenarios/sil_006_battery_undervoltage.yaml, old id
+  SIL-006.
+
+  Lost: the state of charge forced along with the voltage (plant.battery has none).
+
+  Lost: check 1 (dtc_broadcast): the sending ECU (source 3) is not checked.
+
+  Note: the voltage ramp is sampled every 500 ms.
+
+  Note: the description demands DEGRADED before SAFE_STOP, which the old file did
+  not check.'

@@ -1,0 +1,19 @@
+schema: xil.scenario/1
+name: legacy-hil-013-icu-body-status
+seed: 1
+duration_ms: 11000
+steps: []
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: BCM_Heartbeat
+  after_ms: 10000
+  within_ms: 1000
+verifies:
+- SWR-ICU-009
+notes: 'Imported from test/hil/scenarios/hil_013_icu_body_status.yaml, old id HIL-013.
+
+  Note: the description names frame 0x360, the check 0x016; 0x016 (BCM_Heartbeat)
+  is in the DBC and is used.'

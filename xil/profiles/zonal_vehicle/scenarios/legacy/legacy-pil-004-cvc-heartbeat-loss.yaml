@@ -1,0 +1,26 @@
+schema: xil.scenario/1
+name: legacy-pil-004-cvc-heartbeat-loss
+seed: 1
+duration_ms: 14000
+steps:
+- at_ms: 6000
+  do: bus.drop
+  with:
+    id: 17
+    src: fzc
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: state_reached
+  state: DEGRADED
+  after_ms: 6000
+  within_ms: 5000
+verifies:
+- SWR-CVC-020
+- SWR-CVC-021
+- TSR-040
+- SSR-015
+notes: 'Imported from test/pil/scenarios/pil_004_cvc_heartbeat_loss.yaml, old id PIL-004.
+
+  Lost: check 2 (dtc_broadcast): any DTC, without a number.'

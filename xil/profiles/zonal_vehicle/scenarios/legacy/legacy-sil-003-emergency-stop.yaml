@@ -1,0 +1,89 @@
+schema: xil.scenario/1
+name: legacy-sil-003-emergency-stop
+seed: 1
+duration_ms: 17250
+steps:
+- at_ms: 6000
+  do: driver.pedal
+  with:
+    pct: 50
+- at_ms: 11250
+  do: driver.estop
+  with:
+    active: true
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: state_reached
+  state: SAFE_STOP
+  within_ms: 2000
+  after_ms: 11250
+- check: frame_seen
+  message: EStop_Broadcast
+  after_ms: 16250
+  within_ms: 1000
+- check: signal_range
+  signal: EStop_Broadcast.Active
+  min: 1
+  max: 1
+  from_ms: 16250
+- check: frame_seen
+  message: Motor_Status
+  after_ms: 16250
+  within_ms: 1000
+- check: signal_range
+  signal: Motor_Status.MotorSpeed_RPM
+  max: 0
+  from_ms: 16250
+- check: frame_seen
+  message: Torque_Request
+  after_ms: 16250
+  within_ms: 1000
+- check: signal_range
+  signal: Torque_Request.Command_pct
+  min: 0
+  max: 0
+  from_ms: 16250
+- check: frame_seen
+  message: Steer_Command
+  after_ms: 16250
+  within_ms: 1000
+- check: signal_range
+  signal: Steer_Command.SteerAngleCmd
+  min: 0
+  max: 0
+  from_ms: 16250
+- check: frame_seen
+  message: CVC_Heartbeat
+  after_ms: 15250
+  within_ms: 1000
+- check: frame_seen
+  message: FZC_Heartbeat
+  after_ms: 15250
+  within_ms: 1000
+- check: frame_seen
+  message: RZC_Heartbeat
+  after_ms: 15250
+  within_ms: 1000
+- check: state_kept
+  state: SAFE_STOP
+  from_ms: 13250
+verifies:
+- SWR-CVC-018
+- SWR-CVC-019
+- SWR-CVC-009
+- SWR-CVC-010
+- SWR-CVC-011
+- SWR-CVC-022
+- SWR-BSW-019
+- SYS-028
+- SYS-029
+- SG-008
+notes: 'Imported from test/sil/scenarios/sil_003_emergency_stop.yaml, old id SIL-003.
+
+  Note: the single neutral steer and brake frames of normal_drive are not sent (the
+  CVC overwrites them).
+
+  Note: the description demands that SAFE_STOP latches; it is checked as the state
+  being kept.'

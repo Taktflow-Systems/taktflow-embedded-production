@@ -1,0 +1,115 @@
+schema: xil.scenario/1
+name: legacy-sil-009-e2e-corruption
+seed: 1
+duration_ms: 30800
+steps:
+- at_ms: 6000
+  do: node.kill
+  with:
+    node: cvc
+- at_ms: 6500
+  do: bus.inject
+  with:
+    id: 256
+    data: ff01030064000000
+- at_ms: 6600
+  do: bus.inject
+  with:
+    id: 256
+    data: '0002030050000000'
+- at_ms: 6700
+  do: bus.inject
+  with:
+    id: 256
+    data: aa03030040000000
+- at_ms: 6800
+  do: bus.inject
+  with:
+    id: 256
+    data: bb04030030000000
+- at_ms: 6900
+  do: bus.inject
+  with:
+    id: 256
+    data: c105030030000000
+- at_ms: 7000
+  do: bus.inject
+  with:
+    id: 256
+    data: d206030030000000
+- at_ms: 7100
+  do: bus.inject
+  with:
+    id: 256
+    data: e307030030000000
+- at_ms: 7200
+  do: bus.inject
+  with:
+    id: 256
+    data: f408030030000000
+- at_ms: 7300
+  do: bus.inject
+  with:
+    id: 256
+    data: 0609030030000000
+- at_ms: 7400
+  do: bus.inject
+  with:
+    id: 256
+    data: 170a030030000000
+- at_ms: 7500
+  do: bus.inject
+  with:
+    id: 256
+    data: 280b030030000000
+- at_ms: 7600
+  do: bus.inject
+  with:
+    id: 256
+    data: 390c030030000000
+- at_ms: 7700
+  do: bus.inject
+  with:
+    id: 256
+    data: 4c0d030030000000
+- at_ms: 7800
+  do: bus.inject
+  with:
+    id: 256
+    data: 5d0e030030000000
+- at_ms: 10800
+  do: node.restart
+  with:
+    node: cvc
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: state_reached
+  state: RUN
+  after_ms: 10800
+  within_ms: 20000
+- check: signal_range
+  signal: Motor_Status.MotorSpeed_RPM
+  min: 0
+  max: 1
+  from_ms: 6500
+- check: dtc_seen
+  number: 58881
+  within_ms: 16800
+- check: state_reached
+  state: RUN
+  within_ms: 15000
+  after_ms: 10800
+verifies:
+- SWR-BSW-010
+- SWR-BSW-011
+- SWR-RZC-020
+notes: 'Imported from test/sil/scenarios/sil_009_e2e_corruption.yaml, old id SIL-009.
+
+  Lost: check 2 (dtc_broadcast): the sending ECU (source 3) is not checked.
+
+  Lost: check 3 (vehicle_state): RUN during the corruption; the CVC that reports it
+  is stopped.
+
+  Note: baseline motor_rpm is not recorded; no check compares against it.'

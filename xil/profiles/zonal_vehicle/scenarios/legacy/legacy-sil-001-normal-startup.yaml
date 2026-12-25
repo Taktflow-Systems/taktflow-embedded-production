@@ -1,0 +1,48 @@
+schema: xil.scenario/1
+name: legacy-sil-001-normal-startup
+seed: 1
+duration_ms: 15000
+steps: []
+expect:
+- check: state_reached
+  state: INIT
+  within_ms: 10000
+- check: state_reached
+  state: RUN
+  within_ms: 15000
+- check: frame_seen
+  message: Vehicle_State
+  after_ms: 10000
+  within_ms: 1000
+- check: frame_seen
+  message: CVC_Heartbeat
+  after_ms: 10000
+  within_ms: 1000
+- check: frame_seen
+  message: FZC_Heartbeat
+  after_ms: 10000
+  within_ms: 1000
+- check: frame_seen
+  message: RZC_Heartbeat
+  after_ms: 10000
+  within_ms: 1000
+- check: frame_seen
+  message: Motor_Status
+  after_ms: 10000
+  within_ms: 1000
+- check: frame_seen
+  message: Steering_Status
+  after_ms: 10000
+  within_ms: 1000
+- check: frame_seen
+  message: Brake_Status
+  after_ms: 10000
+  within_ms: 1000
+- check: frame_seen
+  message: Battery_Status
+  after_ms: 10000
+  within_ms: 1000
+verifies:
+- SWR-BSW-020
+- SWR-BSW-001
+notes: Imported from test/sil/scenarios/sil_001_normal_startup.yaml, old id SIL-001.

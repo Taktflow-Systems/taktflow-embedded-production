@@ -1,0 +1,53 @@
+schema: xil.scenario/1
+name: legacy-pil-005-cvc-e2e-integrity
+seed: 1
+duration_ms: 11000
+steps: []
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: CVC_Heartbeat
+  after_ms: 10000
+  within_ms: 1000
+- check: frame_seen
+  message: Vehicle_State
+  after_ms: 10000
+  within_ms: 1000
+- check: frame_seen
+  message: Torque_Request
+  after_ms: 10000
+  within_ms: 1000
+- check: frame_seen
+  message: Steer_Command
+  after_ms: 10000
+  within_ms: 1000
+- check: frame_seen
+  message: Brake_Command
+  after_ms: 10000
+  within_ms: 1000
+verifies:
+- SWR-CVC-030
+- SWR-CVC-031
+- TSR-050
+- SSR-020
+notes: 'Imported from test/pil/scenarios/pil_005_cvc_e2e_integrity.yaml, old id PIL-005.
+
+  Lost: check 1 (e2e): checksum and alive counter of CVC_Heartbeat; only the standing
+  end-to-end rule judges them.
+
+  Lost: check 2 (e2e_alive_increment): checksum and alive counter of CVC_Heartbeat;
+  only the standing end-to-end rule judges them.
+
+  Lost: check 3 (e2e): checksum and alive counter of Vehicle_State; only the standing
+  end-to-end rule judges them.
+
+  Lost: check 4 (e2e): checksum and alive counter of Torque_Request; only the standing
+  end-to-end rule judges them.
+
+  Lost: check 5 (e2e): checksum and alive counter of Steer_Command; only the standing
+  end-to-end rule judges them.
+
+  Lost: check 6 (e2e): checksum and alive counter of Brake_Command; only the standing
+  end-to-end rule judges them.'

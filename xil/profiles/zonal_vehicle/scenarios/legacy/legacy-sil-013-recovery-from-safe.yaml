@@ -1,0 +1,86 @@
+schema: xil.scenario/1
+name: legacy-sil-013-recovery-from-safe
+seed: 1
+duration_ms: 34000
+steps:
+- at_ms: 6000
+  do: driver.estop
+  with:
+    active: true
+- at_ms: 8000
+  do: driver.estop
+  with:
+    active: false
+- at_ms: 8000
+  do: node.restart
+  with:
+    node: fzc
+    off_ms: 3000
+- at_ms: 8000
+  do: node.restart
+  with:
+    node: rzc
+    off_ms: 3000
+- at_ms: 8000
+  do: node.restart
+  with:
+    node: bcm
+    off_ms: 3000
+- at_ms: 8000
+  do: node.restart
+  with:
+    node: icu
+    off_ms: 3000
+- at_ms: 8000
+  do: node.restart
+  with:
+    node: tcu
+    off_ms: 3000
+- at_ms: 8000
+  do: node.restart
+  with:
+    node: sc
+    off_ms: 3000
+- at_ms: 8000
+  do: node.restart
+  with:
+    node: cvc
+    off_ms: 6000
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: state_reached
+  state: RUN
+  after_ms: 19000
+  within_ms: 15000
+- check: state_reached
+  state: SAFE_STOP
+  within_ms: 500
+  after_ms: 6000
+- check: state_reached
+  state: RUN
+  within_ms: 15000
+  after_ms: 8000
+- check: signal_range
+  signal: EStop_Broadcast.Active
+  min: 0
+  max: 0
+  from_ms: 8000
+- check: frame_seen
+  message: CVC_Heartbeat
+  after_ms: 24000
+  within_ms: 1000
+- check: frame_seen
+  message: FZC_Heartbeat
+  after_ms: 24000
+  within_ms: 1000
+- check: frame_seen
+  message: RZC_Heartbeat
+  after_ms: 24000
+  within_ms: 1000
+verifies:
+- SWR-BSW-020
+notes: 'Imported from test/sil/scenarios/sil_013_recovery_from_safe.yaml, old id SIL-013.
+
+  Lost: fault counts kept across the reset (in the description, never checked).'

@@ -1,0 +1,35 @@
+schema: xil.scenario/1
+name: legacy-sil-008-sensor-disagreement
+seed: 1
+duration_ms: 11000
+steps:
+- at_ms: 6000
+  do: plant.steer_stuck
+  with:
+    deg: 45
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: dtc_seen
+  number: 53249
+  within_ms: 11000
+- check: state_reached
+  state: SAFE_STOP
+  within_ms: 2000
+  after_ms: 6000
+- check: frame_seen
+  message: Steering_Status
+  after_ms: 9500
+  within_ms: 1000
+- check: signal_range
+  signal: Steering_Status.SteerFaultStatus
+  min: 1
+  max: 1
+  from_ms: 9500
+verifies:
+- SWR-FZC-002
+notes: 'Imported from test/sil/scenarios/sil_008_sensor_disagreement.yaml, old id
+  SIL-008.
+
+  Lost: check 1 (dtc_broadcast): the sending ECU (source 2) is not checked.'

@@ -1,0 +1,54 @@
+schema: xil.scenario/1
+name: legacy-sil-007-overcurrent-motor
+seed: 1
+duration_ms: 13500
+steps:
+- at_ms: 6000
+  do: driver.pedal
+  with:
+    pct: 95
+- at_ms: 6500
+  do: plant.overcurrent
+  with:
+    current_ma: 28000
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: dtc_seen
+  number: 58113
+  within_ms: 12500
+- check: state_reached
+  state: SAFE_STOP
+  within_ms: 3000
+  after_ms: 6500
+- check: frame_seen
+  message: Motor_Status
+  after_ms: 9500
+  within_ms: 1000
+- check: signal_range
+  signal: Motor_Status.MotorSpeed_RPM
+  max: 0
+  from_ms: 9500
+- check: frame_seen
+  message: Motor_Current
+  after_ms: 11500
+  within_ms: 1000
+- check: frame_seen
+  message: Motor_Status
+  after_ms: 12500
+  within_ms: 1000
+- check: signal_range
+  signal: Motor_Status.MotorSpeed_RPM
+  min: 0
+  max: 0
+  from_ms: 12500
+verifies:
+- SWR-RZC-002
+- SWR-BSW-016
+notes: 'Imported from test/sil/scenarios/sil_007_overcurrent_motor.yaml, old id SIL-007.
+
+  Lost: check 1 (dtc_broadcast): the sending ECU (source 3) is not checked.
+
+  Lost: check 4 (can_message): the value of motor_current has no threshold; only presence
+  is checked.'

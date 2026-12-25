@@ -1,0 +1,22 @@
+schema: xil.scenario/1
+name: legacy-hil-041-e2e-corrupt-reject
+seed: 1
+duration_ms: 8000
+steps:
+- at_ms: 6000
+  do: bus.inject
+  with:
+    id: 256
+    data: ff0001000000
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: CVC_Heartbeat
+  after_ms: 7000
+  within_ms: 1000
+verifies:
+- TSR-023
+- SSR-CVC-010
+notes: Imported from test/hil/scenarios/hil_041_e2e_corrupt_reject.yaml, old id HIL-041.

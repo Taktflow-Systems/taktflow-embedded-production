@@ -1,0 +1,33 @@
+schema: xil.scenario/1
+name: legacy-hil-030-overcurrent-injection
+seed: 1
+duration_ms: 12000
+steps:
+- at_ms: 6000
+  do: plant.overcurrent
+  with:
+    current_ma: 28000
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: signal_range
+  signal: Vehicle_State.Mode
+  min: 2
+  max: 4
+  from_ms: 11000
+- check: frame_seen
+  message: Vehicle_State
+  after_ms: 11000
+  within_ms: 1000
+- check: dtc_seen
+  number: 58113
+  within_ms: 11000
+verifies:
+- TSR-007
+- SSR-RZC-004
+notes: 'Imported from test/hil/scenarios/hil_030_overcurrent_injection.yaml, old id
+  HIL-030.
+
+  Note: the description allows DEGRADED or SAFE_STOP and not RUN; the state range
+  also admits LIMP.'

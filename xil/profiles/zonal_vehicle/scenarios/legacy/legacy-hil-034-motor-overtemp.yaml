@@ -1,0 +1,26 @@
+schema: xil.scenario/1
+name: legacy-hil-034-motor-overtemp
+seed: 1
+duration_ms: 11000
+steps:
+- at_ms: 6000
+  do: plant.motor_temp
+  with:
+    temp_c: 120
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: Motor_Temperature
+  after_ms: 10000
+  within_ms: 1000
+- check: dtc_seen
+  number: 58114
+  within_ms: 11000
+verifies:
+- TSR-009
+- SSR-RZC-006
+notes: 'Imported from test/hil/scenarios/hil_034_motor_overtemp.yaml, old id HIL-034.
+
+  Note: the description demands the DTC, which the old file did not check.'

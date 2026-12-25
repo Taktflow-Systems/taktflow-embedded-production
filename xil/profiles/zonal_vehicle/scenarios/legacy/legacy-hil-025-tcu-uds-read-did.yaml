@@ -1,0 +1,28 @@
+schema: xil.scenario/1
+name: legacy-hil-025-tcu-uds-read-did
+seed: 1
+duration_ms: 8000
+steps:
+- at_ms: 6000
+  do: bus.inject
+  with:
+    id: 2015
+    data: 0322f19000000000
+expect:
+- check: state_reached
+  state: RUN
+  within_ms: 6000
+- check: frame_seen
+  message: TCU_Heartbeat
+  after_ms: 7000
+  within_ms: 1000
+- check: frame_seen
+  message: UDS_Resp_TCU
+  after_ms: 6000
+  within_ms: 2000
+verifies:
+- SWR-TCU-005
+notes: 'Imported from test/hil/scenarios/hil_025_tcu_uds_read_did.yaml, old id HIL-025.
+
+  Note: the old check waived the TCU response the description demands; it is checked
+  here.'
