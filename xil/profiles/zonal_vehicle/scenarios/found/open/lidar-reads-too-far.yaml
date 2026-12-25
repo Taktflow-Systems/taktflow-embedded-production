@@ -1,0 +1,12 @@
+schema: xil.scenario/1
+name: found-lidar-reads-too-far
+notes: >-
+  Campaign 003, 6f961aded70dd391. A lidar that reads 3.5 m too far passes the checks of TSR-020 and the vehicle
+  drives into the obstacle (drive-chain.md R36).
+verifies: [TSR-020]
+duration_ms: 20000
+steps:
+  - {at_ms: 6000, do: env.obstacle, with: {distance_m: 2.98}}
+  - {at_ms: 6000, do: plant.sensor_bias, with: {sensor: lidar_distance_cm, offset: 350}}
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 40}}
+expect: []

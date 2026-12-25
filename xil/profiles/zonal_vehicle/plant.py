@@ -33,7 +33,7 @@ GRAVITY = 9.81
 STEER_RAW_MAX = 16383
 _SENSOR_LIMITS = {"motor_current_ma": (0, 65535), "motor_temp_dc": (0, 2000), "motor_rpm": (0, 10000),
                   "battery_mv": (0, 20000), "steer_raw": (1, STEER_RAW_MAX), "brake_adc": (0, 1000),
-                  "brake_current_ma": (0, 3000), "lidar_distance_cm": (0, 1200)}
+                  "brake_current_ma": (0, 3000), "lidar_distance_cm": (0, 65535)}  # a lidar beyond 12 m says so
 SENSORS = tuple(sorted(_SENSOR_LIMITS))
 _ARGUMENTS: dict[str, tuple[str, ...]] = {
     "env.grade": ("pct",), "env.obstacle": ("distance_m",), "plant.overcurrent": ("current_ma",),

@@ -1,0 +1,12 @@
+schema: xil.scenario/1
+name: found-lidar-out-of-range
+notes: >-
+  Campaign 003, scenario d35b9a294ed803b6 of 6f961aded70dd391. The plant cut every reading to 1200 cm, so the range
+  check of TSR-020 never saw a value beyond it and the stuck check needed 500 ms.
+verifies: [TSR-020]
+duration_ms: 13000
+steps:
+  - {at_ms: 6170, do: env.obstacle, with: {distance_m: 3.0}}
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 40}}
+  - {at_ms: 9880, do: plant.sensor_bias, with: {sensor: lidar_distance_cm, offset: 1500}, for_ms: 1700}
+expect: []

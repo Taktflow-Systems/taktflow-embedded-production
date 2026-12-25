@@ -220,7 +220,7 @@ BO_ 1536 FZC_Virtual_Sensors: 8 CVC
  SG_ FZC_Virtual_Sensors_SteerAngle_Raw : 0|16@1+ (1,0) [0|16383] "" FZC
  SG_ FZC_Virtual_Sensors_BrakePos_ADC : 16|16@1+ (1,0) [0|1000] "" FZC
  SG_ FZC_Virtual_Sensors_BrakeCurrent_mA : 32|16@1+ (1,0) [0|65535] "mA" FZC
- SG_ FZC_Virtual_Sensors_LidarDistance_cm : 48|16@1+ (1,0) [0|1200] "cm" FZC
+ SG_ FZC_Virtual_Sensors_LidarDistance_cm : 48|16@1+ (1,0) [0|65535] "cm" FZC
 
 BO_ 1537 RZC_Virtual_Sensors: 8 CVC
  SG_ RZC_Virtual_Sensors_MotorCurrent_mA : 0|16@1+ (1,0) [0|65535] "mA" RZC

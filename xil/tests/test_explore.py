@@ -109,6 +109,18 @@ def test_the_same_seed_gives_the_same_children_and_every_child_is_valid():
                 assert spec["for_ms"]["min"] <= step.stimulus.for_ms <= spec["for_ms"]["max"]
 
 
+def test_a_duration_brings_the_arguments_that_it_needs():
+    """Campaign c003-edges: a hand-written single frame got a duration without a period, which the engine refuses."""
+    space = {"bus.inject": {"id": {"choices": [1]}, "period_ms": {"min": 1, "max": 9}, "for_ms": {"min": 0, "max": 50}}}
+    single = from_dict({**FAILING, "steps": [{"at_ms": 400, "do": "bus.inject", "with": {"id": 1, "data": "02"}}]})
+    held = 0
+    for seed in range(100):
+        for step in Mutator(space, random.Random(seed), settle_ms=300, window_ms=2000).mutate(single).steps:
+            held += step.stimulus.for_ms > 0 and "data" in step.stimulus.args
+            assert not step.stimulus.for_ms or "period_ms" in step.stimulus.args
+    assert held > 5
+
+
 def noisy():
     """The failing pair among actions that do not matter."""
     noise = [{"at_ms": 100 * n, "do": "driver.pedal", "with": {"pct": 90}} for n in range(5, 9)]
@@ -467,6 +479,10 @@ def test_a_row_can_name_the_arguments_of_the_causing_action():
 
     assert judged("bus.drop", id=0x301) == judged("bus.flood", id=0x100) == "yes"
     assert judged("bus.drop", id=0x400) == judged("bus.flood", id=0x302) == "known signature, new cause"
+    far = Accepted(frozenset({"plant.sensor_bias"}),
+                   (need({"do": "plant.sensor_bias", "at_least": {"offset": 1}, "at_most": {"offset": 1150}}),))
+    assert [known_as({"signature": "s", "stimuli": [[("plant.sensor_bias", {"offset": offset})]]}, {"s": [far]}) == "yes"
+            for offset in (-50, 50, 1150, 1200)] == [False, True, True, False]
     # A status without arguments cannot prove the cause.
     assert known_as({"signature": "s", "actions": ["bus.drop", "plant.short"]}, {"s": [lost]}) != "yes"
 

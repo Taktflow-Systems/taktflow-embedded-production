@@ -18,25 +18,27 @@ Stimuli = list[tuple[str, dict[str, Any]]]  # action and arguments of each step
 
 
 class Need(NamedTuple):
-    """An action that makes the cause: its names, the arguments it must have, and the most an argument may be."""
+    """An action that makes the cause: its names, the arguments it must have, and their most and least values."""
 
     names: frozenset[str]
     args: tuple[tuple[str, Any], ...] = ()
     at_most: tuple[tuple[str, float], ...] = ()
+    at_least: tuple[tuple[str, float], ...] = ()
 
     def met(self, action: str, args: dict[str, Any]) -> bool:
         return (action in self.names and all(args.get(key) == value for key, value in self.args)
-                and all(key in args and args[key] <= limit for key, limit in self.at_most))
+                and all(key in args and args[key] <= limit for key, limit in self.at_most)
+                and all(key in args and args[key] >= limit for key, limit in self.at_least))
 
 
 def need(spec: Any) -> Need:
-    """A name, or {do: name or list, with: {argument: value}, at_most: {argument: value}}."""
+    """A name, or {do: name or list, with: {argument: value}, at_most and at_least: likewise}."""
     if isinstance(spec, str):
         return Need(frozenset({spec}))
-    if not isinstance(spec, dict) or "do" not in spec or set(spec) - {"do", "with", "at_most"}:
-        raise ValueError(f"needs_one_of takes action names or do, with and at_most, not {spec!r}")
+    if not isinstance(spec, dict) or "do" not in spec or set(spec) - {"do", "with", "at_most", "at_least"}:
+        raise ValueError(f"needs_one_of takes action names or do, with, at_most and at_least, not {spec!r}")
     names = [spec["do"]] if isinstance(spec["do"], str) else spec["do"]
-    return Need(frozenset(names), tuple(spec.get("with", {}).items()), tuple(spec.get("at_most", {}).items()))
+    return Need(frozenset(names), *(tuple(spec.get(key, {}).items()) for key in ("with", "at_most", "at_least")))
 
 
 class Accepted(NamedTuple):

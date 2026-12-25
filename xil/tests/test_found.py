@@ -24,6 +24,7 @@ FIXED = {
     "heartbeat-lost-after-sc-restart": "rzc_heartbeat_loss",
     "hot-motor-without-cvc": "derating_degrades_state",
     "injector-behind-a-flood": "cycle_time:Brake_Command",
+    "lidar-out-of-range": "obstacle_braking",
     "obstacle-with-open-relay": "obstacle_braking",
     "overlapping-delays": "cycle_time:Brake_Status",
     "replayed-state-and-brake-fault": "brake_fault_reaction",
@@ -36,6 +37,7 @@ OPEN = {
     "battery-message-flooded": "state_transitions:RUN>LIMP",
     "derating-message-lost": "derating_degrades_state",
     "forged-state-motor-off": "drive_torque_lost",
+    "lidar-reads-too-far": "obstacle_braking",
     "recovery-to-init": "state_transitions:SAFE_STOP>INIT",
     "shorted-switch-without-current-message": "overcurrent_cutoff",
 }
@@ -81,6 +83,7 @@ def test_an_open_finding_still_shows_and_is_known(name):
     ("plant.steer_stuck", {"deg": -45}, "state_transitions:SAFE_STOP>INIT"),  # R30, the CVC drives on without steering
     ("node.restart", {"node": "sc"}, "uncommanded_current"),  # R28, a restarted SC does not see a lost heartbeat
     ("bus.drop", {"id": 0x360}, "overcurrent_cutoff"),
+    ("plant.sensor_bias", {"sensor": "lidar_distance_cm", "offset": 1500}, "obstacle_braking"),  # TSR-020 range check
     ("plant.sensor_bias", {"sensor": "lidar_distance_cm"}, "uncommanded_current")])
 def test_the_list_does_not_hide_what_was_fixed(action, args, signature):
     causes = {"overcurrent_cutoff": "plant.overcurrent", "uncommanded_current": "plant.creep_current"}

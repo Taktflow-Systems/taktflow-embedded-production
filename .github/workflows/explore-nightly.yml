@@ -93,5 +93,9 @@ jobs:
       - name: Summary and verdict
         if: always()
         run: |
+          code=0
           python -m xil.explore.report --state "$STATE" \
-            --known xil/profiles/zonal_vehicle/known-findings.yaml --summary "$GITHUB_STEP_SUMMARY" \n            || [ "$GITHUB_EVENT_NAME" = push ]
+            --known xil/profiles/zonal_vehicle/known-findings.yaml --summary "$GITHUB_STEP_SUMMARY" || code=$?
+          # A push only shows findings (1); a report that could not be made (2) fails it too.
+          if [ "$code" = 1 ] && [ "$GITHUB_EVENT_NAME" = push ]; then exit 0; fi
+          exit "$code"

@@ -144,5 +144,25 @@ findings:
     needs_one_of:
       - {do: bus.flood, at_most: {id: 512}}
     reason: >-
-      drive-chain.md R35 and R23: a flood keeps the steering fault from the CVC and Motor_Current from the SC, so a
-      shorted bridge still drives while the FZC brakes. Three faults; both questions are open to the safety owner.
+      drive-chain.md R35: a flood on Steering_Status (0x200) hides a stuck servo from the CVC. Brake_Command still
+      passes, so the FZC does not brake on its own either. With a lower flood it does, but Motor_Current is lost too and
+      a shorted bridge still drives (R23). Both questions are open to the safety owner.
+  - signature: "obstacle_braking"
+    with_actions: &far_lidar_actions [driver.pedal, env.obstacle, plant.sensor_bias]
+    needs_one_of: &far_lidar
+      - {do: plant.sensor_bias, with: {sensor: lidar_distance_cm}, at_least: {offset: 1}, at_most: {offset: 1150}}
+    reason: &far_lidar_reason >-
+      drive-chain.md R36: a lidar that reads too far but inside its range hides the obstacle. TSR-020 checks range,
+      signal strength and a stuck value; there is no second distance measurement. Open question to the safety owner.
+  - signature: "obstacle_braking_force"
+    with_actions: *far_lidar_actions
+    needs_one_of: *far_lidar
+    reason: *far_lidar_reason
+  - signature: "obstacle_emergency"
+    with_actions: *far_lidar_actions
+    needs_one_of: *far_lidar
+    reason: *far_lidar_reason
+  - signature: "obstacle_emergency_force"
+    with_actions: *far_lidar_actions
+    needs_one_of: *far_lidar
+    reason: *far_lidar_reason

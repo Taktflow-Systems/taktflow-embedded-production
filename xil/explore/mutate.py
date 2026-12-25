@@ -133,8 +133,12 @@ class Mutator:
         elif kind == "value" and self._revalue(steps, index):
             return
         elif kind == "for_ms" and FOR_MS in self.space.get(step.stimulus.action, {}):
-            value = int(nudge(self.space[step.stimulus.action][FOR_MS], step.stimulus.for_ms, self.rng))
-            steps[index] = Step(step.at_ms, Stimulus(step.stimulus.action, step.stimulus.args, value))
+            spec = self.space[step.stimulus.action]
+            value = int(nudge(spec[FOR_MS], step.stimulus.for_ms, self.rng))
+            # A step written by hand may lack an argument that a duration needs, like the period of an injector.
+            missing = {name: draw(spec[name], self.rng) for name in sorted(spec)
+                       if name != FOR_MS and name not in step.stimulus.args}
+            steps[index] = Step(step.at_ms, Stimulus(step.stimulus.action, {**step.stimulus.args, **missing}, value))
         else:
             steps[index] = Step(self._time(floor_ms), step.stimulus)
 
