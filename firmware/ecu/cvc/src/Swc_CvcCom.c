@@ -142,8 +142,8 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
             uint8 tl8     = txBuf[4];
             (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_MODE, &vs_mode);
             (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_FAULT_MASK, &faultMask);
-            (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT, &tl8);
-            (void)Rte_Write(CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT, (uint32)tl8);
+            (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST, &tl8);
+            (void)Rte_Write(CVC_SIG_VEHICLE_STATE_TORQUE_REQUEST, (uint32)tl8);
 
             /* SWR-CVC-009 entry actions: speed limit per state; nothing may move elsewhere */
             {

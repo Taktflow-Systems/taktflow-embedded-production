@@ -228,7 +228,7 @@ static const WdgM_SupervisedEntityConfigType wdgm_se_config[] = {
     { 0u, 9u, 11u, 3u },   /* SE 0: Swc_Pedal, 10 ms */
     { 1u, 9u, 11u, 3u },   /* SE 1: Swc_VehicleState, 10 ms */
     { 2u, 9u, 11u, 3u },   /* SE 2: Swc_EStop, 10 ms */
-    { 3u, 1u, 3u, 3u },   /* SE 3: Swc_Heartbeat, 50 ms and its own checkpoint at TX */
+    { 3u, 9u, 11u, 3u },   /* SE 3: Swc_Heartbeat, 10 ms */
     { 4u, 9u, 11u, 5u },   /* SE 4: Swc_Dashboard, 10 ms (QM) */
 };
 

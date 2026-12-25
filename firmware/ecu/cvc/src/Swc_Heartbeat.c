@@ -150,9 +150,6 @@ void Swc_Heartbeat_MainFunction(void)
 
         /* Heartbeat TX: Swc_CvcCom bridge reads vehicle state + sends via Com */
 
-        /* WdgM checkpoint: SE 3 alive indication at TX boundary */
-        (void)WdgM_CheckpointReached(3u);
-
         /* Increment alive counter with wrap */
         alive_counter++;
         if (alive_counter > CVC_HB_ALIVE_MAX) {

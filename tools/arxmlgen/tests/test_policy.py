@@ -132,13 +132,13 @@ class TestReaderIntegration:
                 f"{ecu.name}: banded priorities must be unique"
             )
 
-    def test_cvc_heartbeat_is_lowest(self, load_model):
-        """CVC: the 50 ms heartbeat is the only member of the longest
-        runnable band -> priority 0 (memo CVC table)."""
+    def test_cvc_heartbeat_follows_the_vehicle_state(self, load_model):
+        """SD-02: the heartbeat counts its 20 ms in the 10 ms band; it runs after the state it reports."""
         cvc = load_model.ecus["cvc"]
-        hb = next(r for s in cvc.swcs for r in s.runnables
-                  if r.name == "Swc_Heartbeat_MainFunction")
-        assert hb.priority == 0
+        run = {r.name: r for s in cvc.swcs for r in s.runnables}
+        heartbeat, state = run["Swc_Heartbeat_MainFunction"], run["Swc_VehicleState_MainFunction"]
+        assert heartbeat.period_ms == state.period_ms == 10
+        assert heartbeat.priority == state.priority - 1
 
     def test_fzc_com_receive_wired_via_sidecar_keep(self, load_model):
         """Swc_FzcCom_Receive is load-bearing (resets the CanMon silence

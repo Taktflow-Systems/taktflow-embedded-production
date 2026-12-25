@@ -50,7 +50,7 @@ typedef uint8           Std_ReturnType;
 #define FZC_ECU_ID                  0x02u
 
 #define FZC_RTE_PERIOD_MS           10u
-#define FZC_HB_TX_PERIOD_MS         50u
+#define FZC_HB_TX_PERIOD_MS         20u
 #define FZC_HB_ALIVE_MAX            15u
 
 /** Derived: cycles per heartbeat TX period (used in run_cycles) */
@@ -492,7 +492,7 @@ void test_All_vehicle_states_heartbeat(void)
 void test_Heartbeat_Derived_period_value(void)
 {
     /* Derived cycle count should equal 50ms / 10ms = 5 cycles */
-    TEST_ASSERT_EQUAL(5u, FZC_HB_PERIOD_CYCLES);
+    TEST_ASSERT_EQUAL(2u, FZC_HB_PERIOD_CYCLES);  /* SD-02: 20 ms */
     TEST_ASSERT_EQUAL(FZC_HB_TX_PERIOD_MS / FZC_RTE_PERIOD_MS, FZC_HB_PERIOD_CYCLES);
 }
 

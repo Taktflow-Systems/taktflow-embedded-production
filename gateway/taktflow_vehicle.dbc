@@ -73,7 +73,7 @@ BO_ 256 Vehicle_State: 6 CVC
  SG_ Vehicle_State_E2E_CRC8 : 8|8@1+ (1,0) [0|255] "" FZC,RZC,BCM,ICU,SC
  SG_ Vehicle_State_Mode : 16|4@1+ (1,0) [0|5] "" FZC,RZC,BCM,ICU,SC
  SG_ Vehicle_State_FaultMask : 20|12@1+ (1,0) [0|4095] "" FZC,RZC,BCM,ICU,SC
- SG_ Vehicle_State_TorqueLimit : 32|8@1+ (1,0) [0|100] "%" RZC,ICU
+ SG_ Vehicle_State_TorqueRequest : 32|8@1+ (1,0) [0|100] "%" RZC,ICU
  SG_ Vehicle_State_SpeedLimit : 40|8@1+ (1,0) [0|100] "%" RZC,ICU
 
 BO_ 257 Torque_Request: 8 CVC
@@ -147,14 +147,14 @@ BO_ 544 Lidar_Distance: 8 FZC
  SG_ Lidar_Distance_SensorStatus : 52|4@1+ (1,0) [0|15] "" CVC,ICU
 
 BO_ 768 Motor_Status: 8 RZC
- SG_ Motor_Status_E2E_DataID : 0|4@1+ (1,0) [0|15] "" CVC,SC,ICU
- SG_ Motor_Status_E2E_AliveCounter : 4|4@1+ (1,0) [0|15] "" CVC,SC,ICU
- SG_ Motor_Status_E2E_CRC8 : 8|8@1+ (1,0) [0|255] "" CVC,SC,ICU
- SG_ Motor_Status_TorqueEcho : 16|8@1+ (1,0) [0|100] "%" CVC,SC,ICU
- SG_ Motor_Status_MotorSpeed_RPM : 24|16@1+ (1,0) [0|10000] "RPM" CVC,SC,ICU
- SG_ Motor_Status_MotorDirection : 40|8@1+ (1,0) [0|2] "" CVC,SC,ICU
- SG_ Motor_Status_MotorEnable : 48|8@1+ (1,0) [0|1] "" CVC,SC,ICU
- SG_ Motor_Status_MotorFaultStatus : 56|8@1+ (1,0) [0|31] "" CVC,SC,ICU
+ SG_ Motor_Status_E2E_DataID : 0|4@1+ (1,0) [0|15] "" CVC,FZC,SC,ICU
+ SG_ Motor_Status_E2E_AliveCounter : 4|4@1+ (1,0) [0|15] "" CVC,FZC,SC,ICU
+ SG_ Motor_Status_E2E_CRC8 : 8|8@1+ (1,0) [0|255] "" CVC,FZC,SC,ICU
+ SG_ Motor_Status_TorqueEcho : 16|8@1+ (1,0) [0|100] "%" CVC,FZC,SC,ICU
+ SG_ Motor_Status_MotorSpeed_RPM : 24|16@1+ (1,0) [0|10000] "RPM" CVC,FZC,SC,ICU
+ SG_ Motor_Status_MotorDirection : 40|8@1+ (1,0) [0|2] "" CVC,FZC,SC,ICU
+ SG_ Motor_Status_MotorEnable : 48|8@1+ (1,0) [0|1] "" CVC,FZC,SC,ICU
+ SG_ Motor_Status_MotorFaultStatus : 56|8@1+ (1,0) [0|31] "" CVC,FZC,SC,ICU
 
 BO_ 769 Motor_Current: 8 RZC
  SG_ Motor_Current_E2E_DataID : 0|4@1+ (1,0) [0|15] "" SC,CVC,ICU
@@ -209,7 +209,7 @@ BO_ 1026 Door_Lock_Status: 2 BCM
  SG_ Door_Lock_Status_CentralLock : 4|1@1+ (1,0) [0|1] "" ICU
 
 BO_ 1280 DTC_Broadcast: 8 CVC
- SG_ DTC_Broadcast_Number : 7|16@0+ (1,0) [0|65535] "" TCU,ICU
+ SG_ DTC_Broadcast_Number : 7|24@0+ (1,0) [0|16777215] "" TCU,ICU
  SG_ DTC_Broadcast_Status : 24|8@1+ (1,0) [0|255] "" TCU,ICU
  SG_ DTC_Broadcast_ECU_Source : 32|8@1+ (1,0) [0|7] "" TCU,ICU
  SG_ DTC_Broadcast_OccurrenceCount : 40|8@1+ (1,0) [0|255] "" TCU,ICU
@@ -228,7 +228,7 @@ BO_ 1537 RZC_Virtual_Sensors: 8 CVC
  SG_ RZC_Virtual_Sensors_BattVoltage_mV : 32|16@1+ (1,0) [0|20000] "mV" RZC
  SG_ RZC_Virtual_Sensors_MotorSpeed_RPM : 48|16@1+ (1,0) [0|10000] "rpm" RZC
 
-BO_ 1604 UDS_Resp_TCU: 8 TCU
+BO_ 2027 UDS_Resp_TCU: 8 TCU
  SG_ UDS_Resp_TCU_UDS_Data : 0|64@1+ (1,0) [0|0] "" Diag
 
 BO_ 2015 UDS_Func_Request: 8 Diag
@@ -290,9 +290,9 @@ CM_ BU_ TCU "Telematics Control Unit. Docker SIL. QM. UDS server, data logging."
 CM_ BU_ Diag "Diagnostic interface. OBD-II port. ISO 14229. External tester connection.";
 
 CM_ BO_ 1 "Emergency stop broadcast. Event-triggered + 10ms repeat x4. ASIL B.";
-CM_ BO_ 16 "CVC heartbeat. 50ms cyclic. SC monitors alive counter for timeout.";
-CM_ BO_ 17 "FZC heartbeat. 50ms cyclic. SC monitors alive counter for timeout.";
-CM_ BO_ 18 "RZC heartbeat. 50ms cyclic. SC monitors alive counter for timeout.";
+CM_ BO_ 16 "CVC heartbeat. 20ms cyclic. SC monitors alive counter for timeout.";
+CM_ BO_ 17 "FZC heartbeat. 20ms cyclic. SC monitors alive counter for timeout.";
+CM_ BO_ 18 "RZC heartbeat. 20ms cyclic. SC monitors alive counter for timeout.";
 CM_ BO_ 19 "SC status. 500ms cyclic. Simplified E2E (8-bit counter + CRC-8).";
 CM_ BO_ 20 "ICU heartbeat. 500ms cyclic. QM — no safety monitoring.";
 CM_ BO_ 21 "TCU heartbeat. 500ms cyclic. QM — no safety monitoring.";
@@ -317,7 +317,7 @@ CM_ BO_ 1026 "Door lock status. Event-triggered. BCM feedback.";
 CM_ BO_ 1280 "DTC broadcast. Event-triggered. Any ECU via Dem_MainFunction.";
 CM_ BO_ 1536 "FZC virtual sensors. 10ms cyclic. Replaces SPI/ADC on SIL. No E2E.";
 CM_ BO_ 1537 "RZC virtual sensors. 10ms cyclic. Replaces ADC on SIL. No E2E.";
-CM_ BO_ 1604 "UDS response from TCU. ISO 14229.";
+CM_ BO_ 2027 "UDS response from TCU. ISO 14229.";
 CM_ BO_ 2015 "UDS functional request. ISO 14229. Broadcast to all ECUs.";
 CM_ BO_ 2016 "UDS physical request to CVC. ISO 14229.";
 CM_ BO_ 2017 "UDS physical request to FZC. ISO 14229.";
@@ -428,9 +428,9 @@ BA_DEF_DEF_ "E2E_Profile" "P01";
 BA_DEF_DEF_ "Satisfies" "";
 
 BA_ "GenMsgCycleTime" BO_ 1 10;
-BA_ "GenMsgCycleTime" BO_ 16 50;
-BA_ "GenMsgCycleTime" BO_ 17 50;
-BA_ "GenMsgCycleTime" BO_ 18 50;
+BA_ "GenMsgCycleTime" BO_ 16 20;
+BA_ "GenMsgCycleTime" BO_ 17 20;
+BA_ "GenMsgCycleTime" BO_ 18 20;
 BA_ "GenMsgCycleTime" BO_ 19 100;
 BA_ "GenMsgCycleTime" BO_ 20 500;
 BA_ "GenMsgCycleTime" BO_ 21 500;
@@ -766,9 +766,9 @@ BA_ "GenSigStartValue" SG_ 256 Vehicle_State_E2E_AliveCounter 0;
 BA_ "Owner" SG_ 256 Vehicle_State_E2E_CRC8 "Swc_CvcCom";
 BA_ "ProducedBy" SG_ 256 Vehicle_State_E2E_CRC8 "Swc_CvcCom";
 BA_ "GenSigStartValue" SG_ 256 Vehicle_State_E2E_CRC8 0;
-BA_ "Owner" SG_ 256 Vehicle_State_TorqueLimit "Swc_VehicleState";
-BA_ "ProducedBy" SG_ 256 Vehicle_State_TorqueLimit "Swc_CvcCom";
-BA_ "GenSigStartValue" SG_ 256 Vehicle_State_TorqueLimit 0;
+BA_ "Owner" SG_ 256 Vehicle_State_TorqueRequest "Swc_VehicleState";
+BA_ "ProducedBy" SG_ 256 Vehicle_State_TorqueRequest "Swc_CvcCom";
+BA_ "GenSigStartValue" SG_ 256 Vehicle_State_TorqueRequest 0;
 BA_ "Owner" SG_ 256 Vehicle_State_SpeedLimit "Swc_VehicleState";
 BA_ "ProducedBy" SG_ 256 Vehicle_State_SpeedLimit "Swc_CvcCom";
 BA_ "GenSigStartValue" SG_ 256 Vehicle_State_SpeedLimit 0;
@@ -1053,7 +1053,7 @@ BA_ "ProducedBy" SG_ 1280 DTC_Broadcast_FreezeFrame1 "Swc_CvcCom";
 BA_ "GenSigStartValue" SG_ 1280 DTC_Broadcast_FreezeFrame1 0;
 BA_ "GenMsgCycleTime" BO_ 1536 10;
 BA_ "GenMsgCycleTime" BO_ 1537 10;
-BA_ "GenMsgCycleTime" BO_ 1604 0;
+BA_ "GenMsgCycleTime" BO_ 2027 0;
 BA_ "GenMsgCycleTime" BO_ 2015 0;
 BA_ "GenMsgCycleTime" BO_ 2016 0;
 BA_ "GenMsgCycleTime" BO_ 2017 0;
@@ -1064,7 +1064,7 @@ BA_ "GenMsgCycleTime" BO_ 2025 0;
 BA_ "GenMsgCycleTime" BO_ 2026 0;
 BA_ "GenMsgSendType" BO_ 1536 "Cyclic";
 BA_ "GenMsgSendType" BO_ 1537 "Cyclic";
-BA_ "GenMsgSendType" BO_ 1604 "NoMsgSendType";
+BA_ "GenMsgSendType" BO_ 2027 "NoMsgSendType";
 BA_ "GenMsgSendType" BO_ 2015 "NoMsgSendType";
 BA_ "GenMsgSendType" BO_ 2016 "NoMsgSendType";
 BA_ "GenMsgSendType" BO_ 2017 "NoMsgSendType";
@@ -1075,7 +1075,7 @@ BA_ "GenMsgSendType" BO_ 2025 "NoMsgSendType";
 BA_ "GenMsgSendType" BO_ 2026 "NoMsgSendType";
 BA_ "ASIL" BO_ 1536 "QM";
 BA_ "ASIL" BO_ 1537 "QM";
-BA_ "ASIL" BO_ 1604 "QM";
+BA_ "ASIL" BO_ 2027 "QM";
 BA_ "ASIL" BO_ 2015 "QM";
 BA_ "ASIL" BO_ 2016 "QM";
 BA_ "ASIL" BO_ 2017 "QM";
@@ -1086,7 +1086,7 @@ BA_ "ASIL" BO_ 2025 "QM";
 BA_ "ASIL" BO_ 2026 "QM";
 BA_ "Owner" BO_ 1536 "SIL Integration";
 BA_ "Owner" BO_ 1537 "SIL Integration";
-BA_ "Owner" BO_ 1604 "BSW Dcm module";
+BA_ "Owner" BO_ 2027 "BSW Dcm module";
 BA_ "Owner" BO_ 2015 "BSW Dcm module";
 BA_ "Owner" BO_ 2016 "BSW Dcm module";
 BA_ "Owner" BO_ 2017 "BSW Dcm module";
@@ -1119,9 +1119,9 @@ BA_ "GenSigStartValue" SG_ 1537 RZC_Virtual_Sensors_BattVoltage_mV 12600;
 BA_ "Owner" SG_ 1537 RZC_Virtual_Sensors_MotorSpeed_RPM "Swc_RzcSensorFeeder";
 BA_ "ProducedBy" SG_ 1537 RZC_Virtual_Sensors_MotorSpeed_RPM "Plant_Sim (CAN)";
 BA_ "GenSigStartValue" SG_ 1537 RZC_Virtual_Sensors_MotorSpeed_RPM 0;
-BA_ "Owner" SG_ 1604 UDS_Resp_TCU_UDS_Data "BSW Dcm module";
-BA_ "ProducedBy" SG_ 1604 UDS_Resp_TCU_UDS_Data "BSW Dcm module";
-BA_ "GenSigStartValue" SG_ 1604 UDS_Resp_TCU_UDS_Data 0;
+BA_ "Owner" SG_ 2027 UDS_Resp_TCU_UDS_Data "BSW Dcm module";
+BA_ "ProducedBy" SG_ 2027 UDS_Resp_TCU_UDS_Data "BSW Dcm module";
+BA_ "GenSigStartValue" SG_ 2027 UDS_Resp_TCU_UDS_Data 0;
 BA_ "Owner" SG_ 2015 UDS_Func_Request_UDS_Data "BSW Dcm module";
 BA_ "ProducedBy" SG_ 2015 UDS_Func_Request_UDS_Data "External Tester";
 BA_ "GenSigStartValue" SG_ 2015 UDS_Func_Request_UDS_Data 0;

@@ -214,8 +214,8 @@
  * Heartbeat Constants
  * ==================================================================== */
 
-#define RZC_HB_TX_PERIOD_MS        50u     /* TX every 50ms */
-#define RZC_HB_TIMEOUT_MS         150u     /* 3x TX period */
+#define RZC_HB_TX_PERIOD_MS        20u     /* SG-008, SD-02 */
+#define RZC_HB_TIMEOUT_MS          60u     /* 3x TX period */
 #define RZC_HB_MAX_MISS             3u     /* Consecutive misses before timeout */
 #define RZC_HB_ALIVE_MAX           15u     /* 4-bit alive counter wraps at 15 */
 

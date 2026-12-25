@@ -234,7 +234,7 @@ static const WdgM_SupervisedEntityConfigType wdgm_se_config[] = {
     { 0u, 9u, 11u, 3u },   /* SE 0: Swc_Steering, 10 ms */
     { 1u, 9u, 11u, 3u },   /* SE 1: Swc_Brake, 10 ms */
     { 2u, 9u, 11u, 3u },   /* SE 2: Swc_Lidar, 10 ms */
-    { 3u, 1u, 3u, 3u },   /* SE 3: Swc_Heartbeat, 50 ms */
+    { 3u, 9u, 11u, 3u },   /* SE 3: Swc_Heartbeat, 10 ms */
     { 4u, 9u, 11u, 3u },   /* SE 4: Swc_FzcSafety, 10 ms */
     { 5u, 9u, 11u, 5u },   /* SE 5: Swc_Buzzer, 10 ms */
 };

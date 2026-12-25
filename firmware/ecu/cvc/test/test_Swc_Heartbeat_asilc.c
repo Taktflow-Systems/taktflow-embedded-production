@@ -83,7 +83,7 @@ typedef uint8 WdgM_SupervisedEntityIdType;
 #define CVC_ECU_ID_FZC          0x02u
 #define CVC_ECU_ID_RZC          0x03u
 #define CVC_RTE_PERIOD_MS        10u
-#define CVC_HB_TX_PERIOD_MS      50u
+#define CVC_HB_TX_PERIOD_MS      20u
 #define CVC_HB_ALIVE_MAX         15u
 #define CVC_COMM_OK                0u
 #define CVC_COMM_TIMEOUT           1u
@@ -441,7 +441,7 @@ void test_Heartbeat_MainFunction_before_init_no_action(void)
 void test_Heartbeat_Derived_TX_cycles_value(void)
 {
     /* HB_TX_CYCLES should equal 50ms / 10ms = 5 cycles */
-    TEST_ASSERT_EQUAL(5u, HB_TX_CYCLES);
+    TEST_ASSERT_EQUAL(2u, HB_TX_CYCLES);  /* SD-02: 20 ms */
     TEST_ASSERT_EQUAL(CVC_HB_TX_PERIOD_MS / CVC_RTE_PERIOD_MS, HB_TX_CYCLES);
 }
 

@@ -83,8 +83,12 @@ ecus:
     # RX deadline → comm status: PDU name → RTE signal name (from generated Cfg.h)
     # Com_MainFunction_Rx writes COMM_OK(0)/TIMEOUT(1) to these on deadline
     comm_status_map:
-      FZC_Heartbeat: FZC_Heartbeat_FaultStatus
-      RZC_Heartbeat: RZC_Heartbeat_FaultStatus
+      FZC_Heartbeat: FZC_COMM_STATUS   # own slots: FaultStatus carries the fault bits of the sender (SD-09)
+      RZC_Heartbeat: RZC_COMM_STATUS
+
+    rte_internal_signals:
+      - FZC_COMM_STATUS
+      - RZC_COMM_STATUS
 
     enums:
       CVC_STATE_INIT: 0
@@ -142,7 +146,7 @@ ecus:
         priority: 5
         wdgm_se_id: 1
       Swc_Heartbeat_MainFunction:
-        period_ms: 50
+        period_ms: 10   # the component counts its own 20 ms
         priority: 4
         wdgm_se_id: 3
       Swc_Dashboard_MainFunction:
@@ -296,7 +300,7 @@ ecus:
         priority: 8
         wdgm_se_id: 2
       Swc_Heartbeat_MainFunction:
-        period_ms: 50
+        period_ms: 10   # the component counts its own 20 ms
         priority: 7
         wdgm_se_id: 3
       Swc_FzcSafety_MainFunction:
@@ -473,7 +477,7 @@ ecus:
         priority: 4
         wdgm_se_id: 4
       Swc_Heartbeat_MainFunction:
-        period_ms: 50
+        period_ms: 10   # the component counts its own 20 ms
         priority: 3
         wdgm_se_id: 5
       Can_MainFunction_BusOff:
@@ -1403,12 +1407,12 @@ swc_signal_mapping:
             sharing_group: sm3-cvc-provided-Vehicle_State-Vehicle_State_SpeedLimit
             write_owner: false
             safety_approval_ref: SM6-STRICT-001
-          - name: PP_Vehicle_State_TorqueLimit
+          - name: PP_Vehicle_State_TorqueRequest
             direction: provided
             message: Vehicle_State
-            signal: Vehicle_State_TorqueLimit
-            interface: SRI_Vehicle_State_TorqueLimit
-            sharing_group: sm3-cvc-provided-Vehicle_State-Vehicle_State_TorqueLimit
+            signal: Vehicle_State_TorqueRequest
+            interface: SRI_Vehicle_State_TorqueRequest
+            sharing_group: sm3-cvc-provided-Vehicle_State-Vehicle_State_TorqueRequest
             write_owner: false
             safety_approval_ref: SM6-STRICT-001
           - name: PP_XCP_Resp_CVC_Data
@@ -2523,12 +2527,12 @@ swc_signal_mapping:
             sharing_group: sm3-cvc-provided-Vehicle_State-Vehicle_State_SpeedLimit
             write_owner: false
             safety_approval_ref: SM6-STRICT-001
-          - name: PP_Vehicle_State_TorqueLimit
+          - name: PP_Vehicle_State_TorqueRequest
             direction: provided
             message: Vehicle_State
-            signal: Vehicle_State_TorqueLimit
-            interface: SRI_Vehicle_State_TorqueLimit
-            sharing_group: sm3-cvc-provided-Vehicle_State-Vehicle_State_TorqueLimit
+            signal: Vehicle_State_TorqueRequest
+            interface: SRI_Vehicle_State_TorqueRequest
+            sharing_group: sm3-cvc-provided-Vehicle_State-Vehicle_State_TorqueRequest
             write_owner: false
             safety_approval_ref: SM6-STRICT-001
           - name: PP_XCP_Resp_CVC_Data
@@ -3736,12 +3740,12 @@ swc_signal_mapping:
             sharing_group: sm3-cvc-provided-Vehicle_State-Vehicle_State_SpeedLimit
             write_owner: true
             safety_approval_ref: SM6-STRICT-001
-          - name: PP_Vehicle_State_TorqueLimit
+          - name: PP_Vehicle_State_TorqueRequest
             direction: provided
             message: Vehicle_State
-            signal: Vehicle_State_TorqueLimit
-            interface: SRI_Vehicle_State_TorqueLimit
-            sharing_group: sm3-cvc-provided-Vehicle_State-Vehicle_State_TorqueLimit
+            signal: Vehicle_State_TorqueRequest
+            interface: SRI_Vehicle_State_TorqueRequest
+            sharing_group: sm3-cvc-provided-Vehicle_State-Vehicle_State_TorqueRequest
             write_owner: true
             safety_approval_ref: SM6-STRICT-001
         Swc_Watchdog:
@@ -5141,6 +5145,62 @@ swc_signal_mapping:
             signal: FZC_Virtual_Sensors_SteerAngle_Raw
             interface: SRI_FZC_Virtual_Sensors_SteerAngle_Raw
             sharing_group: sm3-fzc-required-FZC_Virtual_Sensors-FZC_Virtual_Sensors_SteerAngle_Raw
+          - name: RP_Motor_Status_E2E_AliveCounter
+            direction: required
+            message: Motor_Status
+            signal: Motor_Status_E2E_AliveCounter
+            interface: SRI_Motor_Status_E2E_AliveCounter
+            sharing_group: sm3-fzc-required-Motor_Status-Motor_Status_E2E_AliveCounter
+            safety_approval_ref: SM6-STRICT-001
+          - name: RP_Motor_Status_E2E_CRC8
+            direction: required
+            message: Motor_Status
+            signal: Motor_Status_E2E_CRC8
+            interface: SRI_Motor_Status_E2E_CRC8
+            sharing_group: sm3-fzc-required-Motor_Status-Motor_Status_E2E_CRC8
+            safety_approval_ref: SM6-STRICT-001
+          - name: RP_Motor_Status_E2E_DataID
+            direction: required
+            message: Motor_Status
+            signal: Motor_Status_E2E_DataID
+            interface: SRI_Motor_Status_E2E_DataID
+            sharing_group: sm3-fzc-required-Motor_Status-Motor_Status_E2E_DataID
+            safety_approval_ref: SM6-STRICT-001
+          - name: RP_Motor_Status_MotorDirection
+            direction: required
+            message: Motor_Status
+            signal: Motor_Status_MotorDirection
+            interface: SRI_Motor_Status_MotorDirection
+            sharing_group: sm3-fzc-required-Motor_Status-Motor_Status_MotorDirection
+            safety_approval_ref: SM6-STRICT-001
+          - name: RP_Motor_Status_MotorEnable
+            direction: required
+            message: Motor_Status
+            signal: Motor_Status_MotorEnable
+            interface: SRI_Motor_Status_MotorEnable
+            sharing_group: sm3-fzc-required-Motor_Status-Motor_Status_MotorEnable
+            safety_approval_ref: SM6-STRICT-001
+          - name: RP_Motor_Status_MotorFaultStatus
+            direction: required
+            message: Motor_Status
+            signal: Motor_Status_MotorFaultStatus
+            interface: SRI_Motor_Status_MotorFaultStatus
+            sharing_group: sm3-fzc-required-Motor_Status-Motor_Status_MotorFaultStatus
+            safety_approval_ref: SM6-STRICT-001
+          - name: RP_Motor_Status_MotorSpeed_RPM
+            direction: required
+            message: Motor_Status
+            signal: Motor_Status_MotorSpeed_RPM
+            interface: SRI_Motor_Status_MotorSpeed_RPM
+            sharing_group: sm3-fzc-required-Motor_Status-Motor_Status_MotorSpeed_RPM
+            safety_approval_ref: SM6-STRICT-001
+          - name: RP_Motor_Status_TorqueEcho
+            direction: required
+            message: Motor_Status
+            signal: Motor_Status_TorqueEcho
+            interface: SRI_Motor_Status_TorqueEcho
+            sharing_group: sm3-fzc-required-Motor_Status-Motor_Status_TorqueEcho
+            safety_approval_ref: SM6-STRICT-001
           - name: RP_SC_Status_AliveCounter
             direction: required
             message: SC_Status
@@ -6444,7 +6504,7 @@ swc_signal_mapping:
         safety_approval_ref: SM6-STRICT-001
       - direction: required
         message: Vehicle_State
-        signal: Vehicle_State_TorqueLimit
+        signal: Vehicle_State_TorqueRequest
         disposition: legacy-no-swc-port
         rationale: Shadow migration preserves the current project architecture.
         safety_approval_ref: SM6-STRICT-001
@@ -7034,12 +7094,12 @@ swc_signal_mapping:
             interface: SRI_Torque_Request_PedalPosition2
             sharing_group: sm3-rzc-required-Torque_Request-Torque_Request_PedalPosition2
             safety_approval_ref: SM6-STRICT-001
-          - name: RP_Vehicle_State_TorqueLimit
+          - name: RP_Vehicle_State_TorqueRequest
             direction: required
             message: Vehicle_State
-            signal: Vehicle_State_TorqueLimit
-            interface: SRI_Vehicle_State_TorqueLimit
-            sharing_group: sm3-rzc-required-Vehicle_State-Vehicle_State_TorqueLimit
+            signal: Vehicle_State_TorqueRequest
+            interface: SRI_Vehicle_State_TorqueRequest
+            sharing_group: sm3-rzc-required-Vehicle_State-Vehicle_State_TorqueRequest
             safety_approval_ref: SM6-STRICT-001
         Swc_RzcCom:
           arxml_short_name: RZC_Swc_RzcCom
@@ -7554,12 +7614,12 @@ swc_signal_mapping:
             interface: SRI_Vehicle_State_SpeedLimit
             sharing_group: sm3-rzc-required-Vehicle_State-Vehicle_State_SpeedLimit
             safety_approval_ref: SM6-STRICT-001
-          - name: RP_Vehicle_State_TorqueLimit
+          - name: RP_Vehicle_State_TorqueRequest
             direction: required
             message: Vehicle_State
-            signal: Vehicle_State_TorqueLimit
-            interface: SRI_Vehicle_State_TorqueLimit
-            sharing_group: sm3-rzc-required-Vehicle_State-Vehicle_State_TorqueLimit
+            signal: Vehicle_State_TorqueRequest
+            interface: SRI_Vehicle_State_TorqueRequest
+            sharing_group: sm3-rzc-required-Vehicle_State-Vehicle_State_TorqueRequest
             safety_approval_ref: SM6-STRICT-001
           - name: RP_XCP_Req_RZC_Data
             direction: required

@@ -180,7 +180,7 @@ static const WdgM_SupervisedEntityConfigType wdgm_se_config[] = {
     { 2u, 9u, 11u, 3u },   /* SE 2: Swc_Encoder, 10 ms */
     { 3u, 1u, 1u, 5u },   /* SE 3: Swc_TempMonitor, 100 ms */
     { 4u, 1u, 1u, 5u },   /* SE 4: Swc_Battery, 100 ms */
-    { 5u, 1u, 3u, 3u },   /* SE 5: Swc_Heartbeat, 50 ms */
+    { 5u, 9u, 11u, 3u },   /* SE 5: Swc_Heartbeat, 10 ms */
     { 6u, 9u, 11u, 3u },  /* SE 6: Swc_RzcSafety, 10 ms */
 };
 

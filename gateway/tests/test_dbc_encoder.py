@@ -161,14 +161,14 @@ class TestCanEncoder(unittest.TestCase):
         signals_in = {
             "Vehicle_State_Mode": 2,
             "Vehicle_State_FaultMask": 0x0C,
-            "Vehicle_State_TorqueLimit": 50,
+            "Vehicle_State_TorqueRequest": 50,
             "Vehicle_State_SpeedLimit": 80,
         }
         data = self.enc.encode("Vehicle_State", signals_in)
         signals_out = self.enc.decode(0x100, data)
         self.assertEqual(signals_out["Vehicle_State_Mode"], 2)
         self.assertEqual(signals_out["Vehicle_State_FaultMask"], 0x0C)
-        self.assertEqual(signals_out["Vehicle_State_TorqueLimit"], 50)
+        self.assertEqual(signals_out["Vehicle_State_TorqueRequest"], 50)
 
 
 class TestSubBytePacking(unittest.TestCase):
@@ -193,7 +193,7 @@ class TestSubBytePacking(unittest.TestCase):
         data = self.enc.encode("Vehicle_State", {
             "Vehicle_State_Mode": 3,
             "Vehicle_State_FaultMask": 0xC0,  # FZC+RZC timeout
-            "Vehicle_State_TorqueLimit": 0,
+            "Vehicle_State_TorqueRequest": 0,
             "Vehicle_State_SpeedLimit": 0,
         })
         decoded = self.enc.decode(0x100, data)

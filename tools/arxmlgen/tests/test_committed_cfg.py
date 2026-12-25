@@ -54,3 +54,17 @@ def test_every_checked_rx_message_has_e2e_window_sizes():
         bad += [f"{path.name}: {line.strip()[:40]}" for line in path.read_text().splitlines()
                 if (found := row.search(line)) and "0" in found.groups()]
     assert not bad
+
+
+def test_a_lost_heartbeat_is_not_written_over_the_fault_bits_of_its_sender():
+    """SD-09: bit 0 of FaultStatus is a steering fault, a lost message is another thing."""
+    header = (ROOT / "firmware/ecu/cvc/include/Cvc_Cfg.h").read_text(encoding="utf-8")
+    config = (ROOT / "firmware/ecu/cvc/cfg/Com_Cfg_Cvc.c").read_text(encoding="utf-8")
+
+    def number(name):
+        return re.search(rf"#define {name}\s+(\d+)u", header).group(1)
+
+    for zone in ("FZC", "RZC"):
+        row = re.search(rf"\{{ CVC_COM_RX_{zone}_HEARTBEAT,.*?(\w+) \}}", config).group(1)
+        assert row.rstrip("u") == number(f"CVC_SIG_{zone}_COMM_STATUS")
+        assert row.rstrip("u") != number(f"CVC_SIG_{zone}_HEARTBEAT_FAULT_STATUS")

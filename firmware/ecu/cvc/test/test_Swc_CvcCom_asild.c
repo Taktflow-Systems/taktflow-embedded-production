@@ -75,7 +75,7 @@ typedef uint8           Std_ReturnType;
 #define CVC_SIG_CVC_HEARTBEAT_OPERATING_MODE  40u
 #define CVC_SIG_ESTOP_BROADCAST_SOURCE           72u
 #define CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD   150u
-#define CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT      189u
+#define CVC_SIG_VEHICLE_STATE_TORQUE_REQUEST      189u
 #define CVC_SIG_VEHICLE_STATE_SPEED_LIMIT       188u
 #define CVC_COMM_OK                0u
 #define CVC_COMM_TIMEOUT           1u
@@ -87,7 +87,7 @@ typedef uint8           Std_ReturnType;
 #define CVC_COM_SIG_CVC_HEARTBEAT_OPERATING_MODE               9u
 #define CVC_COM_SIG_VEHICLE_STATE_MODE                        14u
 #define CVC_COM_SIG_VEHICLE_STATE_FAULT_MASK                  15u
-#define CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT                16u
+#define CVC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST                16u
 #define CVC_COM_SIG_VEHICLE_STATE_SPEED_LIMIT                 17u
 #define CVC_COM_SIG_TORQUE_REQUEST_COMMAND_PCT                21u
 #define CVC_COM_SIG_STEER_COMMAND_STEER_ANGLE_CMD             29u
@@ -253,7 +253,7 @@ void test_TX_vehicle_state_mode_and_torque(void)
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN,
         mock_com_sent_u8[CVC_COM_SIG_VEHICLE_STATE_MODE]);
     TEST_ASSERT_EQUAL_UINT8(50u,
-        mock_com_sent_u8[CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT]);
+        mock_com_sent_u8[CVC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST]);
     TEST_ASSERT_EQUAL_UINT8(50u,
         mock_com_sent_u8[CVC_COM_SIG_TORQUE_REQUEST_COMMAND_PCT]);
 }
@@ -266,7 +266,7 @@ void test_TX_torque_clamped_to_100(void)
     Swc_CvcCom_TransmitSchedule(0u);
 
     TEST_ASSERT_EQUAL_UINT8(100u,
-        mock_com_sent_u8[CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT]);
+        mock_com_sent_u8[CVC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST]);
     TEST_ASSERT_EQUAL_UINT8(100u,
         mock_com_sent_u8[CVC_COM_SIG_TORQUE_REQUEST_COMMAND_PCT]);
 }
@@ -358,7 +358,7 @@ void test_TX_torque_byte_is_in_the_slot_com_sends(void)
 
     Swc_CvcCom_TransmitSchedule(0u);
 
-    TEST_ASSERT_EQUAL_UINT32(40u, mock_rte_signals[CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT]);
+    TEST_ASSERT_EQUAL_UINT32(40u, mock_rte_signals[CVC_SIG_VEHICLE_STATE_TORQUE_REQUEST]);
 }
 
 /** @verifies SWR-CVC-009 -- speed limit of 0x100 per state: RUN 100, DEGRADED 50, LIMP 20, else 0 */
