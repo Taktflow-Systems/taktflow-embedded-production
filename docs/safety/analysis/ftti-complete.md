@@ -63,6 +63,18 @@ Requirement: `T_detect ≤ FTTI`
 
 **5 of the listed E2E messages violate FTTI** with MaxDeltaCounter=3 (0x200, 0x201, 0x211, 0x300, 0x303).
 
+None of the five is the only way any more (`docs/safety/design/safety-decisions.md`):
+
+| Message | What its loss or delay could hide | Faster way | Period | Limit |
+|---|---|---|---|---|
+| 0x200 | steering fault | bit 0 of `FZC_Heartbeat` (SD-09) | 20 ms | SG-003, 100 ms |
+| 0x201 | brake fault | `Brake_Fault` 0x210, repeated every 10 ms; bit 1 of `FZC_Heartbeat` as backup (SD-09) | 10 ms | SG-004, 50 ms |
+| 0x211 | cutoff request with a brake fault | the same as 0x201 | 10 ms | SG-004, 50 ms |
+| 0x300 | motor switched off | `Motor_Current.MotorEnable` (SD-07) | 10 ms | SG-002, 200 ms |
+| 0x303 | critical battery voltage | the RZC switches the motor off itself; `Motor_Current.MotorEnable` tells the CVC (SD-07) | 10 ms | SG-006, 500 ms |
+
+The cycle times of the five messages stay. The simulated times are in `docs/platform/reports/campaign-002.md`.
+
 ### 3.1 Root Cause
 
 The DBC uses `MaxDeltaCounter=3` globally. The E2E P01 formula `CycleTime × (MaxΔ+1)` means:
