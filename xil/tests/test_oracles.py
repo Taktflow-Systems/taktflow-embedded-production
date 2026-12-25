@@ -9,7 +9,7 @@ import pytest
 from gateway.lib.dbc_encoder import CanEncoder, crc8_j1850
 from xil.contract import Event, Frame, Oracle, Status
 from xil.oracle import rules as engine
-from xil.oracle.rules import RuleError, TransitionTable, build_rules
+from xil.oracle.rules import Excuser, RuleError, TransitionTable, build_rules
 from xil.profiles.zonal_vehicle import oracles
 from xil.profiles.zonal_vehicle.vsm import REPO, SOURCE, StateMachineError, read_state_machine
 
@@ -1267,3 +1267,41 @@ def test_a_corrupted_torque_request_is_not_what_the_cvc_asked_for():
     corrupt = stimulus(400, "bus.corrupt", id=CTX.messages["Torque_Request"].id, byte=0, xor=1)
     assert rule("request_zero_at_released_pedal", asked(corrupt), 600) is not FAIL
     assert rule("request_zero_at_released_pedal", asked(), 600) is FAIL
+
+
+def test_a_relay_claim_may_be_one_plant_sample_ahead_of_the_truth():
+    name = "relay_status_agrees"
+    message = SPECS[name]["message"] if "message" in SPECS[name] else SPECS[name]["claim"].split(".")[0]
+    signal = SPECS[name]["claim"].split(".")[1]
+
+    def run(*after):
+        before = [mode(1000, RUN), *held(1800, 2090, relay_closed=1)]
+        return rule(name, before + [frame(2093, message, data=bytes(8), **{signal: 0}), *after], 2500)
+
+    assert run(truth(2100, relay_closed=0)) is PASS  # the pin fell before the SC sent, the plant sampled after
+    assert run(truth(2100, relay_closed=1), truth(2110, relay_closed=0)) is FAIL
+    assert run(truth(2120, relay_closed=0)) is FAIL
+    assert run() is FAIL
+
+
+def test_the_guard_of_a_closed_relay_gets_the_time_of_tsr_052():
+    """20 ms to detect and 5 ms to open: with 10 ms plant samples the relay reads open 30 ms after the current."""
+    name = "relay_closed_onto_current"
+
+    def opened_after(ms):
+        return rule(name, [mode(900, RUN), truth(900, relay_closed=0, motor_current_ma=0),
+                           frame(900, "Torque_Request", Command_pct=0), *held(1000, 1000 + ms - 10, relay_closed=1,
+                           motor_current_ma=2000), truth(1000 + ms, relay_closed=0, motor_current_ma=0)], 1300)
+
+    assert opened_after(30) is PASS
+    assert opened_after(40) is FAIL
+
+
+def test_overlapping_delays_of_one_message_excuse_their_sum():
+    ctx = Excuser(CTX)
+    ctx.feed(stimulus(1000, "bus.delay", for_ms=1000, id=0x201, ms=424)[0])
+    ctx.feed(stimulus(1010, "bus.delay", for_ms=1000, id=0x201, ms=319)[0])
+    info = CTX.messages["Brake_Status"]
+    assert ctx.end("Brake_Status") == (1010 + 1000 + 424 + 319 + 2 * info.period_ms) * 1000
+    ctx.feed(stimulus(5000, "bus.delay", for_ms=100, id=0x201, ms=50)[0])  # the earlier ones are over
+    assert ctx.end("Brake_Status") == (5000 + 100 + 50 + 2 * info.period_ms) * 1000

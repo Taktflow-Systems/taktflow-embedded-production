@@ -57,6 +57,10 @@ first, CPU 0 last. The calling thread is pinned only inside `start` and `advance
   `0x80000000` for an extended frame with an identifier up to `0x7FF`.
 * A sender has at most 64 frames waiting for one bus; the next `write` fails with `ENOBUFS`. A frame that finds no
   room in the kernel (only the test side can get there) is an `Event(kind="log", data={"state": "lost", ...})`.
+* A `bus.inject` with a period has one waiting frame per identifier, as a mailbox of a controller: newer data replaces
+  it. When that frame gets out, an `Event(kind="log", data={"state": "replaced", "count": n, ...})` says how many
+  never left. Without this a flood left thousands of injected frames queued, which then held the bus after its end
+  and filled the room of all nodes.
 * A frame reaches the other CAN sockets of its sender too, not the socket that sent it.
 * A socket holds 1024 frames or 32 datagrams; `SO_RCVBUF` is accepted and ignored, so a slow program loses fewer
   frames than with a default Linux socket.

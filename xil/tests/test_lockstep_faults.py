@@ -80,6 +80,26 @@ def test_flood_takes_the_bus_and_ends(stub):
     assert ticks(got, 0x100)[-5:] == [50, 60, 70, 80, 90]
 
 
+def test_a_periodic_injector_keeps_one_waiting_frame_and_counts_the_replaced_ones(stub):
+    got = world(stub, [(15, "bus.inject", {"id": 0x200, "data": "a1b2", "period_ms": 1}, 40),
+                       (16, "bus.flood", {"id": 0x001}, 20)])
+    injected = [f.t_us for f in frames(got, 0x200) if f.src == "test"]
+    free = frames(got, 0x001)[-1].t_us  # the flood is over
+    assert not [t for t in injected if 17000 < t < free]
+    assert 1 <= len([t for t in injected if free < t <= free + 2000]) <= 3  # not the 20 it was offered during the flood
+    replaced = [e.data for e in got if isinstance(e, Event) and e.data.get("state") == "replaced"]
+    assert [(r["id"], 19 <= r["count"] <= 22) for r in replaced] == [(0x200, True)]
+
+
+def test_a_delayed_injector_does_not_pile_up_behind_a_flood(stub):
+    got = world(stub, [(15, "bus.delay", {"id": 0x200, "ms": 3}, 40),
+                       (15, "bus.inject", {"id": 0x200, "data": "01", "period_ms": 1}, 40),
+                       (20, "bus.flood", {"id": 0x001}, 20)])
+    injected = [f.t_us for f in frames(got, 0x200) if f.src == "test"]
+    free = frames(got, 0x001)[-1].t_us
+    assert len([t for t in injected if free < t <= free + 2000]) <= 4 and len(injected) >= 15
+
+
 def test_kill_stops_a_node_and_restart_after_for_ms(stub):
     got = world(stub, [(15, "node.kill", {"node": "a"}, 0)])
     assert ticks(got, 0x100) == [10] and ticks(got, 0x101) == EVERY_TICK

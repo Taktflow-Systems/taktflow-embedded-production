@@ -17,7 +17,7 @@ SOURCES = ("shim.c", "refuse.c", "fork.c", "fork.h", "kernel.c", "protocol.h", "
 LIBRARIES = ("shim.so", "kernel.so")
 
 DONE, MORE, RESTART, REFUSED, STALLED = 0, 1, 2, -1, -2
-FRAME, EXIT, LOSS = 0, 1, 2
+FRAME, EXIT, LOSS, REPLACED = 0, 1, 2, 3
 DROP, DELAY, CORRUPT, REPLAY = 0, 1, 2, 3
 NEVER = 2**64 - 1
 TEST_SIDE = 255

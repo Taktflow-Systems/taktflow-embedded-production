@@ -248,6 +248,11 @@ class LockstepEngine:
                 lost = {"state": "lost", "bus": self._buses[record.bus], "id": record.id}
                 items.append(Event(record.t_us, "log", source, lost))
                 continue
+            if record.kind == native.REPLACED:
+                gone = {"state": "replaced", "bus": self._buses[record.bus], "id": record.id,
+                        "count": int.from_bytes(bytes(record.data[:4]), "little")}
+                items.append(Event(record.t_us, "log", source, gone))
+                continue
             items.append(Frame(record.t_us, self._buses[record.bus], record.id, bytes(record.data[:record.len]), source))
         return items
 

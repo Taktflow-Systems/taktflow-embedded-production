@@ -23,7 +23,7 @@
 #define ENDED 3
 
 enum status { DONE = 0, MORE = 1, RESTART = 2, REFUSED = -1, STALLED = -2 };
-enum record_kind { FRAME = 0, EXIT = 1, LOSS = 2 };
+enum record_kind { FRAME = 0, EXIT = 1, LOSS = 2, REPLACED = 3 };
 enum fault_kind { DROP = 0, DELAY = 1, CORRUPT = 2, REPLAY = 3 };
 
 /* what the Python side reads; binding.py declares the same layout */
@@ -52,7 +52,8 @@ struct node {
 
 struct pending {
     uint64_t ready, seq;
-    uint8_t src;
+    uint8_t src, periodic; /* periodic: from a repeating injector */
+    uint32_t replaced;
     struct xp_frame f;
 };
 
@@ -215,7 +216,7 @@ static int send_grant(struct xk *k, struct node *n)
     return sent == (ssize_t)(p - k->buf) ? 0 : -1;
 }
 
-static void submit(struct xk *k, uint8_t src, const struct xp_frame *in);
+static void submit(struct xk *k, uint8_t src, const struct xp_frame *in, int periodic);
 static void deliver(struct xk *k, uint32_t to, uint8_t src, const struct xp_frame *f);
 
 static uint64_t host_ms(void)
@@ -278,7 +279,7 @@ static int receive(struct xk *k, int i)
     if (n->jitter) n->wake += next_random(&n->rng) % (n->jitter + 1u);
     n->nprobes = head.extra;
     memcpy(n->probes, sent + head.nframes, head.extra);
-    for (uint32_t j = 0; j < head.nframes; j++) submit(k, (uint8_t)i, &sent[j]);
+    for (uint32_t j = 0; j < head.nframes; j++) submit(k, (uint8_t)i, &sent[j], 0);
     return DONE;
 }
 
@@ -334,8 +335,33 @@ static void stand_still(struct fault *f, const struct last *last, struct xp_fram
     memcpy(frame->data, f->data, 8);
 }
 
+/* A repeating injector has one mailbox per identifier, as a controller: newer data replaces the waiting frame.
+ * Returns 1 when the frame went into that mailbox. */
+static int replace_waiting(struct xk *k, const struct xp_frame *f, uint64_t ready)
+{
+    uint32_t kept = PENDING, i = 0;
+    while (i < k->npend) {
+        struct pending *p = &k->pend[i];
+        if (!p->periodic || p->f.bus != f->bus || p->f.id != f->id || p->ready > k->now) {
+            i++;
+        } else if (kept == PENDING) {
+            kept = i++;
+        } else { /* a delayed injector: of the frames that are due, only the newest stays */
+            struct pending *held = &k->pend[kept];
+            uint32_t lost = held->replaced + p->replaced + 1;
+            if (p->seq > held->seq) *held = *p;
+            held->replaced = lost;
+            *p = k->pend[--k->npend];
+        }
+    }
+    if (kept == PENDING || ready > k->now) return 0;
+    k->pend[kept].f = *f;
+    k->pend[kept].replaced++;
+    return 1;
+}
+
 /* A frame a sender hands to its controller: the faults act here, then it waits for the bus. */
-static void submit(struct xk *k, uint8_t src, const struct xp_frame *in)
+static void submit(struct xk *k, uint8_t src, const struct xp_frame *in, int periodic)
 {
     struct xp_frame frame = *in;
     uint32_t id = frame.id & CAN_EFF_MASK, mine = 0;
@@ -364,6 +390,7 @@ static void submit(struct xk *k, uint8_t src, const struct xp_frame *in)
         *last = (struct last){ .id = id, .seen = 1, .dlc = frame.dlc };
         memcpy(last->data, frame.data, 8);
     }
+    if (periodic && replace_waiting(k, &frame, ready)) return;
     for (uint32_t i = 0; i < k->npend; i++) mine += k->pend[i].src == src && k->pend[i].f.bus == frame.bus;
     if (k->npend == PENDING || (src != TEST_SIDE && mine >= XP_QUEUE)) {
         if (k->nlost < LOST)
@@ -371,7 +398,8 @@ static void submit(struct xk *k, uint8_t src, const struct xp_frame *in)
                                                       .bus = frame.bus };
         return;
     }
-    k->pend[k->npend++] = (struct pending){ .ready = ready, .seq = k->seq++, .src = src, .f = frame };
+    k->pend[k->npend++] = (struct pending){ .ready = ready, .seq = k->seq++, .src = src, .periodic = (uint8_t)periodic,
+                                            .f = frame };
 }
 
 /* The order in which identifiers win: the lower arbitration field first, standard before extended. */
@@ -451,7 +479,7 @@ static void transmit(struct xk *k, struct choice c, struct xk_record *out)
 {
     struct xp_frame f = c.pending >= 0 ? k->pend[c.pending].f : k->sources[c.source].f;
     uint8_t src = c.pending >= 0 ? k->pend[c.pending].src : TEST_SIDE;
-    uint32_t to = 0;
+    uint32_t to = 0, replaced = c.pending >= 0 ? k->pend[c.pending].replaced : 0;
     if (c.pending >= 0) k->pend[c.pending] = k->pend[--k->npend];
     k->busfree[f.bus] = c.end;
     for (uint32_t i = 0; i < k->nnodes; i++)
@@ -463,6 +491,11 @@ static void transmit(struct xk *k, struct choice c, struct xk_record *out)
     *out = (struct xk_record){ .t_us = c.end, .id = id, .kind = FRAME, .src = src, .bus = f.bus,
                                .len = f.id & CAN_RTR_FLAG ? 0 : f.dlc };
     memcpy(out->data, f.data, out->len);
+    if (replaced && k->nlost < LOST) { /* reported when the mailbox gets out again, with the number */
+        struct xk_record *r = &k->lost[k->nlost++];
+        *r = (struct xk_record){ .t_us = c.end, .id = id, .kind = REPLACED, .src = src, .bus = f.bus };
+        memcpy(r->data, &replaced, sizeof replaced);
+    }
 }
 
 /* ---- the run loop ---- */
@@ -496,7 +529,7 @@ static int fire_timers(struct xk *k)
     for (uint32_t i = 0; i < k->nsources; i++) {
         struct source *s = &k->sources[i];
         if (s->flood || s->next > k->now || s->next >= s->until) continue;
-        submit(k, TEST_SIDE, &s->f);
+        submit(k, TEST_SIDE, &s->f, 1);
         s->next += s->period;
     }
     for (uint32_t i = 0; i < k->nnodes; i++)
@@ -591,7 +624,7 @@ void xk_send(struct xk *k, uint8_t bus, uint32_t id, uint8_t len, const uint8_t 
 {
     struct xp_frame f = frame_of(bus, id, len, data);
     if (to) deliver(k, to, TEST_SIDE, &f);
-    else submit(k, TEST_SIDE, &f);
+    else submit(k, TEST_SIDE, &f, 0);
 }
 
 void xk_datagram(struct xk *k, int i, uint16_t port, uint16_t len, const uint8_t *data)

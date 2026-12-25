@@ -302,6 +302,8 @@ rules:
     truth: truth.relay_closed
     tolerance: 0
     delay_ms: 120
+    # The SC sends right after it moved the pin; the plant reads the pin only every 10 ms.
+    lead_ms: 10
     startup_ms: 1000
     # Past 1.65 s the watchdog drops the relay and on a board resets the SC (FSR-017). The world does not reset it.
     excused_by:
@@ -385,7 +387,8 @@ rules:
     requirement: FSR-026
     why: >-
       The kill relay must not be closed onto a motor that draws current nobody asked for, or more than the 25 A of
-      SM-002: a restarted Safety Controller has to look first. 20 ms as in TSR-052.
+      SM-002: a restarted Safety Controller has to look first. TSR-052 gives 20 ms to detect and 5 ms to open,
+      which 10 ms plant samples show after 30 ms.
     switch: {signal: truth.relay_closed, eq: 1}
     also_after: [{stimulus: node.restart, with: {node: sc}}]
     forbid:
@@ -397,7 +400,7 @@ rules:
                 - {signal: Torque_Request.Command_pct, eq: 0}
                 - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
     within_ms: 100
-    hold_ms: 20
+    hold_ms: 30
 
   - id: derating_opens_relay
     kind: forbidden_while

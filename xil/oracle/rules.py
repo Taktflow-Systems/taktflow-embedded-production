@@ -156,6 +156,7 @@ class Excuser:
         self.messages, self.actions, self.protected = ctx.messages, actions, protected
         self.boot_us, self.settle_us = ctx.boot_ms * 1000, ctx.settle_ms * 1000
         self.until: dict[str, int] = {}
+        self.delays: list[tuple[int, int, list[str]]] = []  # end, ms, messages
 
     def feed(self, item: Frame | Event) -> list[str]:
         """The messages this item starts to disturb: what was counted about them before is void."""
@@ -179,8 +180,12 @@ class Excuser:
                 elif action == "bus.flood":
                     end += self.settle_us
                 elif action == "bus.delay":
-                    end += int(args.get("ms") or 0) * 1000
+                    # delays in force at once add up: a frame held by both leaves after their sum
+                    end += 1000 * (int(args.get("ms") or 0) + sum(
+                        ms for over, ms, held in self.delays if over > item.t_us and name in held))
             self.until[name] = max(end, self.until.get(name, 0))
+        if action == "bus.delay":
+            self.delays.append((item.t_us + for_us if for_us else _FOREVER, int(args.get("ms") or 0), names))
         return names
 
     def _affected(self, action: str, args: Mapping[str, Any]) -> list[str]:
@@ -846,12 +851,15 @@ class Reaction(Rule):
 
 
 class Agreement(Rule):
-    """A claimed signal stays within a tolerance of the truth; the truth of the last delay_ms counts."""
+    """A claimed signal stays within a tolerance of the truth; the truth of the last delay_ms counts.
+
+    lead_ms: a claim may also match the next truth sample, if that comes within this time: the plant samples."""
 
     REQUIRED = {"claim", "truth", "tolerance", "delay_ms"}
-    OPTIONAL = {"tolerance_pct", "startup_ms", "abs_truth", "armed_when", "excused_by"}
+    OPTIONAL = {"tolerance_pct", "startup_ms", "abs_truth", "armed_when", "excused_by", "lead_ms"}
 
     def setup(self, spec, ctx, where):
+        self.lead_us, self.waiting = spec.get("lead_ms", 0) * 1000, None  # waiting: a claim and its verdict
         self.claim = ctx.signal(spec["claim"], where)
         self.truth = ctx.signal(spec["truth"], where)
         self.tolerance, self.share = spec["tolerance"], spec.get("tolerance_pct", 0) / 100
@@ -870,7 +878,13 @@ class Agreement(Rule):
         self.excuses.feed(item, signals)
         if sample(item, signals, (self.truth,), self.values):
             value = self.values[self.truth]
-            self.history.append((t, abs(value) if self.absolute else value))
+            value = abs(value) if self.absolute else value
+            if self.waiting:
+                since, claim, tolerance, verdict = self.waiting
+                if not (t - since <= self.lead_us and abs(claim - value) <= tolerance):
+                    self.bad = self.bad or verdict
+                self.waiting = None
+            self.history.append((t, value))
             while len(self.history) > 1 and self.history[1][0] <= t - self.delay_us:
                 self.history.popleft()
             if not self.armed and self.armed_when.eval(self.values):
@@ -889,10 +903,16 @@ class Agreement(Rule):
         tolerance = max(self.tolerance, self.share * max(abs(low), abs(high))) + widened
         self.checked += 1
         if not low - tolerance <= claim <= high + tolerance and self.bad is None:
-            self.bad = self.verdict(Status.FAIL, t, f"{self.claim} is {claim}, truth {low} to {high}",
-                                    evidence={self.claim: claim, self.truth: [low, high], "tolerance": tolerance})
+            verdict = self.verdict(Status.FAIL, t, f"{self.claim} is {claim}, truth {low} to {high}",
+                                   evidence={self.claim: claim, self.truth: [low, high], "tolerance": tolerance})
+            if self.lead_us:
+                self.waiting = self.waiting or (t, claim, tolerance, verdict)
+            else:
+                self.bad = verdict
 
     def finish(self, t_us):
+        if self.waiting:
+            self.bad, self.waiting = self.bad or self.waiting[3], None
         if self.bad:
             return [self.bad]
         if not self.checked:
