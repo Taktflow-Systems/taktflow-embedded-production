@@ -255,8 +255,18 @@ def main():
     lines.append("/* Forward declarations for Com init with CVC config */")
     lines.append("extern const Com_ConfigType cvc_com_config;")
     lines.append("")
+    lines.append("/* Signal packing only: the injected frames carry no E2E header, which Com now rejects */")
+    lines.append("static Com_RxPduConfigType rx_pdus[COM_MAX_PDUS];")
+    lines.append("static Com_ConfigType      pack_config;")
+    lines.append("")
     lines.append("void setUp(void) {")
-    lines.append("    Com_Init(&cvc_com_config);")
+    lines.append("    pack_config = cvc_com_config;")
+    lines.append("    for (int i = 0; i < cvc_com_config.rxPduCount; i++) {")
+    lines.append("        rx_pdus[i] = cvc_com_config.rxPduConfig[i];")
+    lines.append("        rx_pdus[i].E2eProtected = FALSE;")
+    lines.append("    }")
+    lines.append("    pack_config.rxPduConfig = rx_pdus;")
+    lines.append("    Com_Init(&pack_config);")
     lines.append("    /* Clear all PDU buffers */")
     lines.append("    for (int i = 0; i < COM_MAX_PDUS; i++) {")
     lines.append("        for (int j = 0; j < 8; j++) {")
@@ -424,6 +434,9 @@ def main():
                 elif c_type == "sint16":
                     if is_negative:
                         lines.append(f"    TEST_ASSERT_EQUAL_INT16(-1, result);")
+                    elif raw_value > 0x7FFF:
+                        lines.append(f"    TEST_ASSERT_EQUAL_INT16({raw_value - 0x10000}, result);"
+                                     f"  /* 0x{raw_value:04X} as sint16 = {raw_value - 0x10000} */")
                     else:
                         lines.append(f"    TEST_ASSERT_EQUAL_INT16({raw_value}, result);")
 
