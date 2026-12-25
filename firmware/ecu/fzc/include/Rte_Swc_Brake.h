@@ -150,6 +150,22 @@ static inline Rte_StatusType Rte_Read_FZC_Virtual_Sensors_BrakePos_ADC(uint16_t 
 }
 
 /**
+ * @brief  Read FZC_Virtual_Sensors_LidarDistance_cm (uint16_t)
+ * @param  data  Pointer to receive the signal value
+ * @return Rte_StatusType (RTE_E_OK on success)
+ */
+static inline Rte_StatusType Rte_Read_FZC_Virtual_Sensors_LidarDistance_cm(uint16_t *data)
+{
+    uint32_t tmp;
+    Rte_StatusType status = Rte_Read(FZC_SIG_FZC_VIRTUAL_SENSORS_LIDAR_DISTANCE_CM, &tmp);
+    if (status == RTE_E_OK)
+    {
+        *data = (uint16_t)tmp;
+    }
+    return status;
+}
+
+/**
  * @brief  Write Brake_Fault_CommandedBrake (uint8_t)
  * @param  value  Signal value to transmit
  * @return Rte_StatusType (RTE_E_OK on success)

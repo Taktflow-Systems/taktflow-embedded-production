@@ -193,6 +193,7 @@ static uint32_t  sig_rx_xcp_resp_sc_data;
 static uint16_t  sig_rx_fzc_virtual_sensors_steerangle_raw;
 static uint16_t  sig_rx_fzc_virtual_sensors_brakepos_adc;
 static uint16_t  sig_rx_fzc_virtual_sensors_brakecurrent_ma;
+static uint16_t  sig_rx_fzc_virtual_sensors_lidardistance_cm;
 static uint16_t  sig_rx_rzc_virtual_sensors_motorcurrent_ma;
 static uint16_t  sig_rx_rzc_virtual_sensors_motortemp_dc;
 static uint16_t  sig_rx_rzc_virtual_sensors_battvoltage_mv;
@@ -397,19 +398,20 @@ static const Com_SignalConfigType bcm_rx_signal_config[] = {
     { 147u,    0u,    16u, COM_UINT16, BCM_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_steerangle_raw, BCM_SIG_FZC_VIRTUAL_SENSORS_STEER_ANGLE_RAW, COM_NO_UPDATE_BIT },
     { 148u,   16u,    16u, COM_UINT16, BCM_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_brakepos_adc, BCM_SIG_FZC_VIRTUAL_SENSORS_BRAKE_POS_ADC, COM_NO_UPDATE_BIT },
     { 149u,   32u,    16u, COM_UINT16, BCM_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_brakecurrent_ma, BCM_SIG_FZC_VIRTUAL_SENSORS_BRAKE_CURRENT_M_A, COM_NO_UPDATE_BIT },
-    { 150u,    0u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorcurrent_ma, BCM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_CURRENT_M_A, COM_NO_UPDATE_BIT },
-    { 151u,   16u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motortemp_dc, BCM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_TEMP_D_C, COM_NO_UPDATE_BIT },
-    { 152u,   32u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_battvoltage_mv, BCM_SIG_RZC_VIRTUAL_SENSORS_BATT_VOLTAGE_M_V, COM_NO_UPDATE_BIT },
-    { 153u,   48u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorspeed_rpm, BCM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_SPEED_RPM, COM_NO_UPDATE_BIT },
-    { 154u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_TCU, &sig_rx_uds_resp_tcu_uds_data, BCM_SIG_UDS_RESP_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 155u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_FUNC_REQUEST, &sig_rx_uds_func_request_uds_data, BCM_SIG_UDS_FUNC_REQUEST_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 156u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_CVC, &sig_rx_uds_phys_req_cvc_uds_data, BCM_SIG_UDS_PHYS_REQ_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 157u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_FZC, &sig_rx_uds_phys_req_fzc_uds_data, BCM_SIG_UDS_PHYS_REQ_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 158u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_RZC, &sig_rx_uds_phys_req_rzc_uds_data, BCM_SIG_UDS_PHYS_REQ_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 159u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_TCU, &sig_rx_uds_phys_req_tcu_uds_data, BCM_SIG_UDS_PHYS_REQ_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 160u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_CVC, &sig_rx_uds_resp_cvc_uds_data, BCM_SIG_UDS_RESP_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 161u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_FZC, &sig_rx_uds_resp_fzc_uds_data, BCM_SIG_UDS_RESP_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 162u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_RZC, &sig_rx_uds_resp_rzc_uds_data, BCM_SIG_UDS_RESP_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 150u,   48u,    16u, COM_UINT16, BCM_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_lidardistance_cm, BCM_SIG_FZC_VIRTUAL_SENSORS_LIDAR_DISTANCE_CM, COM_NO_UPDATE_BIT },
+    { 151u,    0u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorcurrent_ma, BCM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_CURRENT_M_A, COM_NO_UPDATE_BIT },
+    { 152u,   16u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motortemp_dc, BCM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_TEMP_D_C, COM_NO_UPDATE_BIT },
+    { 153u,   32u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_battvoltage_mv, BCM_SIG_RZC_VIRTUAL_SENSORS_BATT_VOLTAGE_M_V, COM_NO_UPDATE_BIT },
+    { 154u,   48u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorspeed_rpm, BCM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_SPEED_RPM, COM_NO_UPDATE_BIT },
+    { 155u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_TCU, &sig_rx_uds_resp_tcu_uds_data, BCM_SIG_UDS_RESP_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 156u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_FUNC_REQUEST, &sig_rx_uds_func_request_uds_data, BCM_SIG_UDS_FUNC_REQUEST_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 157u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_CVC, &sig_rx_uds_phys_req_cvc_uds_data, BCM_SIG_UDS_PHYS_REQ_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 158u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_FZC, &sig_rx_uds_phys_req_fzc_uds_data, BCM_SIG_UDS_PHYS_REQ_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 159u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_RZC, &sig_rx_uds_phys_req_rzc_uds_data, BCM_SIG_UDS_PHYS_REQ_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 160u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_TCU, &sig_rx_uds_phys_req_tcu_uds_data, BCM_SIG_UDS_PHYS_REQ_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 161u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_CVC, &sig_rx_uds_resp_cvc_uds_data, BCM_SIG_UDS_RESP_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 162u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_FZC, &sig_rx_uds_resp_fzc_uds_data, BCM_SIG_UDS_RESP_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 163u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_RZC, &sig_rx_uds_resp_rzc_uds_data, BCM_SIG_UDS_RESP_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
 };
 
 #define BCM_COM_RX_SIGNAL_COUNT  (sizeof(bcm_rx_signal_config) / sizeof(bcm_rx_signal_config[0]))
@@ -598,19 +600,20 @@ static const Com_SignalConfigType bcm_signal_config[] = {
     { 172u,    0u,    16u, COM_UINT16, BCM_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_steerangle_raw, BCM_SIG_FZC_VIRTUAL_SENSORS_STEER_ANGLE_RAW, COM_NO_UPDATE_BIT },
     { 173u,   16u,    16u, COM_UINT16, BCM_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_brakepos_adc, BCM_SIG_FZC_VIRTUAL_SENSORS_BRAKE_POS_ADC, COM_NO_UPDATE_BIT },
     { 174u,   32u,    16u, COM_UINT16, BCM_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_brakecurrent_ma, BCM_SIG_FZC_VIRTUAL_SENSORS_BRAKE_CURRENT_M_A, COM_NO_UPDATE_BIT },
-    { 175u,    0u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorcurrent_ma, BCM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_CURRENT_M_A, COM_NO_UPDATE_BIT },
-    { 176u,   16u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motortemp_dc, BCM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_TEMP_D_C, COM_NO_UPDATE_BIT },
-    { 177u,   32u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_battvoltage_mv, BCM_SIG_RZC_VIRTUAL_SENSORS_BATT_VOLTAGE_M_V, COM_NO_UPDATE_BIT },
-    { 178u,   48u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorspeed_rpm, BCM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_SPEED_RPM, COM_NO_UPDATE_BIT },
-    { 179u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_TCU, &sig_rx_uds_resp_tcu_uds_data, BCM_SIG_UDS_RESP_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 180u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_FUNC_REQUEST, &sig_rx_uds_func_request_uds_data, BCM_SIG_UDS_FUNC_REQUEST_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 181u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_CVC, &sig_rx_uds_phys_req_cvc_uds_data, BCM_SIG_UDS_PHYS_REQ_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 182u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_FZC, &sig_rx_uds_phys_req_fzc_uds_data, BCM_SIG_UDS_PHYS_REQ_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 183u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_RZC, &sig_rx_uds_phys_req_rzc_uds_data, BCM_SIG_UDS_PHYS_REQ_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 184u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_TCU, &sig_rx_uds_phys_req_tcu_uds_data, BCM_SIG_UDS_PHYS_REQ_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 185u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_CVC, &sig_rx_uds_resp_cvc_uds_data, BCM_SIG_UDS_RESP_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 186u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_FZC, &sig_rx_uds_resp_fzc_uds_data, BCM_SIG_UDS_RESP_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 187u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_RZC, &sig_rx_uds_resp_rzc_uds_data, BCM_SIG_UDS_RESP_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 175u,   48u,    16u, COM_UINT16, BCM_COM_RX_FZC_VIRTUAL_SENSORS, &sig_rx_fzc_virtual_sensors_lidardistance_cm, BCM_SIG_FZC_VIRTUAL_SENSORS_LIDAR_DISTANCE_CM, COM_NO_UPDATE_BIT },
+    { 176u,    0u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorcurrent_ma, BCM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_CURRENT_M_A, COM_NO_UPDATE_BIT },
+    { 177u,   16u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motortemp_dc, BCM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_TEMP_D_C, COM_NO_UPDATE_BIT },
+    { 178u,   32u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_battvoltage_mv, BCM_SIG_RZC_VIRTUAL_SENSORS_BATT_VOLTAGE_M_V, COM_NO_UPDATE_BIT },
+    { 179u,   48u,    16u, COM_UINT16, BCM_COM_RX_RZC_VIRTUAL_SENSORS, &sig_rx_rzc_virtual_sensors_motorspeed_rpm, BCM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_SPEED_RPM, COM_NO_UPDATE_BIT },
+    { 180u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_TCU, &sig_rx_uds_resp_tcu_uds_data, BCM_SIG_UDS_RESP_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 181u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_FUNC_REQUEST, &sig_rx_uds_func_request_uds_data, BCM_SIG_UDS_FUNC_REQUEST_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 182u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_CVC, &sig_rx_uds_phys_req_cvc_uds_data, BCM_SIG_UDS_PHYS_REQ_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 183u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_FZC, &sig_rx_uds_phys_req_fzc_uds_data, BCM_SIG_UDS_PHYS_REQ_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 184u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_RZC, &sig_rx_uds_phys_req_rzc_uds_data, BCM_SIG_UDS_PHYS_REQ_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 185u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_PHYS_REQ_TCU, &sig_rx_uds_phys_req_tcu_uds_data, BCM_SIG_UDS_PHYS_REQ_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 186u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_CVC, &sig_rx_uds_resp_cvc_uds_data, BCM_SIG_UDS_RESP_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 187u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_FZC, &sig_rx_uds_resp_fzc_uds_data, BCM_SIG_UDS_RESP_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 188u,    0u,    64u, COM_UINT32, BCM_COM_RX_UDS_RESP_RZC, &sig_rx_uds_resp_rzc_uds_data, BCM_SIG_UDS_RESP_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
 };
 
 #define BCM_COM_SIGNAL_COUNT  (sizeof(bcm_signal_config) / sizeof(bcm_signal_config[0]))
