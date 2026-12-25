@@ -182,6 +182,17 @@ Every document must be registered here. If it is not in this index, it does not 
 | vECU & Gateway Plan | [aspice/plans/SWE.3-implementation/vecu-gateway-workstream.md](aspice/plans/SWE.3-implementation/vecu-gateway-workstream.md) | SWE.3 | active |
 | Verification & Release Plan | [aspice/plans/SWE.4-6-verification-and-release/verification-hil-release-workstream.md](aspice/plans/SWE.4-6-verification-and-release/verification-hil-release-workstream.md) | SWE.4-6 | active |
 
+### Exploration Platform
+
+| Document | Path | Status |
+|----------|------|--------|
+| Architecture | [platform/ARCHITECTURE.md](platform/ARCHITECTURE.md) | active |
+| Plan | [plans/plan-exploration-platform.md](plans/plan-exploration-platform.md) | active |
+| Use of the platform | [../xil/README.md](../xil/README.md) | active |
+| Godot as a plant | [platform/godot.md](platform/godot.md) | active |
+| Import of the old scenarios | [platform/legacy-import.md](platform/legacy-import.md) | active |
+| Firmware findings: drive chain | [platform/reports/drive-chain.md](platform/reports/drive-chain.md) | active |
+
 ### Reference
 
 | Document | Path | Status |
@@ -226,15 +237,15 @@ Every document must be registered here. If it is not in this index, it does not 
 
 | Status | Count | Description |
 |--------|-------|-------------|
-| active | 8 | Reference docs and execution plans |
+| active | 14 | Reference docs and execution plans |
 | draft | 8 | Content exists, under development |
 | planned | 39 | Registered, not yet authored |
 | template | 2 | Reusable templates |
 | baselined | 0 | Approved, under change control |
-| **Total** | **57** | |
+| **Total** | **63** | |
 
 ---
 
-*Last updated: 2026-03-10*
+*Last updated: 2026-12-25*
 
 
