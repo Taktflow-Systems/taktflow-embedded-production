@@ -19,8 +19,10 @@ findings:
       The relay opens after about 130 ms. SG-008 (safety-goals.md 5.1) asks 100 ms, TSR-027 and TSR-028 design 150 ms
       plus 50 ms. A requirement conflict for the safety owner; a relay that never opens has another signature.
   - signature: "brake_with_open_relay"
+    # Whatever opens the relay takes the supply of the brake; the list holds what has been seen to open it.
     with_actions: [driver.pedal, driver.estop, env.grade, plant.overcurrent, plant.creep_current, plant.motor_temp,
-                   node.kill, node.freeze, node.restart, bus.drop, bus.delay, bus.corrupt]
+                   plant.sensor_bias, plant.battery, node.kill, node.freeze, node.restart, bus.drop, bus.delay,
+                   bus.corrupt, bus.flood, bus.inject, bus.replay]
     reason: >-
       TSR-029 cuts the supply of the brake servo with the motor, SS-MOTOR-OFF and FSR-018 ask for brakes. The plant
       assumes no holding torque without supply. Open question to the safety owner: what stops the vehicle then.
@@ -77,7 +79,8 @@ findings:
     needs_one_of: [bus.corrupt, bus.replay, bus.inject, bus.flood]
     reason: >-
       drive-chain.md R32: the RZC switches the motor off for an invalid Vehicle_State and the CVC is not told, so
-      nothing brakes. SG-002 asks for a controlled stop, SWR-RZC-016 only for motor off. Open question to the safety owner.
+      nothing brakes. SG-002 asks for a controlled stop, SWR-RZC-016 only for motor off. Open question to the
+      safety owner.
   - signature: "drive_torque_lost"
     with_actions: [driver.pedal, plant.battery]
     needs_one_of: [plant.battery]
@@ -91,3 +94,14 @@ findings:
     reason: >-
       drive-chain.md R34: with Motor_Temperature (0x302) lost the CVC keeps the last derating and stays in RUN. No
       document says what it has to do. Open question to the safety owner.
+  - signature: "overcurrent_cutoff:not_latched"
+    with_actions: [driver.pedal, plant.overcurrent, plant.creep_current, bus.drop, bus.delay, bus.corrupt, bus.replay,
+                   bus.inject, bus.flood]
+    needs_one_of: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject, bus.flood]
+    reason: *no_current_message
+  - signature: "steering_fault_reaction"
+    with_actions: [driver.pedal, plant.steer_stuck, plant.sensor_bias, bus.replay, bus.inject, bus.flood]
+    needs_one_of: [bus.replay, bus.inject, bus.flood]
+    reason: >-
+      drive-chain.md R35: with forged frames on Steering_Status and 0x211 held back the CVC cannot learn of the
+      fault, and it has no reaction to a lost Steering_Status while the heartbeats pass. Open question to the safety owner.
