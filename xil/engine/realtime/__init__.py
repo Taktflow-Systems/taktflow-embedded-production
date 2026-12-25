@@ -62,7 +62,11 @@ class RealtimeEngine:
                  buses: Mapping[str, Mapping[str, Any]] | None = None,
                  senders: Mapping[int, str] | str | None = None, probe_period_ms: int = 20,
                  inline: InlineDevice | str | None = None, boards: str | Path | None = None,
-                 late_limit_us: int = _LATE_LIMIT_US, priority: int = 0):
+                 late_limit_us: int = _LATE_LIMIT_US, priority: int = 0,
+                 late_intervals: Mapping[str, float] | None = None):
+        if late_intervals is not None and set(late_intervals) != {"count", "share", "max_ms"}:
+            raise ValueError("late_intervals needs count, share and max_ms")
+        self.late_intervals = dict(late_intervals or {})  # what the judges may forgive the host, see CycleTime
         self.priority = int(priority)
         self._scheduled: tuple[int, Any] | None = None  # policy before start, given back by close
         self.folder = Path(folder or ".")

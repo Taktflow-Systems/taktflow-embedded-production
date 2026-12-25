@@ -197,7 +197,9 @@ class World:
             sink.begin(info)
         if self.manifest.nodes and self.manifest.engine != "replay":  # a replayed stream already says it
             nodes = [node.name for node in self.manifest.nodes]
-            self._emit([Event(0, "world", self.manifest.name, {"nodes": nodes})])
+            late = getattr(self.engine, "late_intervals", None)
+            data = {"nodes": nodes, "late_intervals": dict(late)} if late else {"nodes": nodes}
+            self._emit([Event(0, "world", self.manifest.name, data)])
 
     def _find_stand_ins(self, scenario: Scenario, probes: list[Any]) -> None:
         self._stand_ins = frozenset(getattr(self.engine, "stand_ins", ()))

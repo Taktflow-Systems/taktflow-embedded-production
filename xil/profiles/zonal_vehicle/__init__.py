@@ -14,6 +14,7 @@ from xil.contract import Engine, Frame, Oracle, Plant, Probe, Stimulus
 from xil.profiles.zonal_vehicle import actions, wiring
 from xil.profiles.zonal_vehicle.codec import Codec
 from xil.profiles.zonal_vehicle.features import Features
+from xil.record.compare import Tolerances
 
 BUS = "can0"
 
@@ -61,6 +62,13 @@ class ZonalVehicle:
 
     def features(self) -> Features:
         return Features()
+
+    def tolerances(self) -> Tolerances:
+        """For two runs in different worlds: counters and check bytes follow the phase of the sender, not behaviour."""
+        noise = {"Battery_Status.BatteryVoltage_mV": 60, "Lidar_Distance.Range_cm": 6, "Lidar_Distance.SignalStrength": 100,
+                 "Motor_Temperature.WindingTemp1_C": 1, "Motor_Temperature.WindingTemp2_C": 1}
+        return Tolerances(states=("Vehicle_State.Mode", "SC_Status.RelayEnergized"), state_time_ms=60, signals=noise,
+                          ignore=("*.E2E_*", "*AliveCounter", "*CRC8"))
 
     def action_space(self) -> Mapping[str, Mapping[str, Any]]:
         return actions.action_space()

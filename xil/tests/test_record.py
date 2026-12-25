@@ -14,6 +14,7 @@ from xil import registry
 from xil.contract import Engine, Event, Frame, Sink, Status, Verdict
 from xil.engine.replay import ReplayEngine, differences, judge,replay_manifest, replay_scenario
 from xil.record.compare import Tolerances, compare
+from xil.testing.toy import ToyProfile
 from xil.record.export import to_asc, to_csv
 from xil.record.recorder import Recorder
 from xil.record.store import RunError, RunStore, load_run
@@ -184,6 +185,13 @@ def test_equal_runs_compare_as_same(store):
     assert found.same and found.frames_compared and found.first_frame is None
     assert found.messages["can0:0x10"]["frames"] == [100, 100]
     assert found.messages["can0:0x10"]["cycle_ms"][0] == {"min": 10.0, "mean": 10.0, "max": 10.0}
+
+
+def test_ignored_signals_and_the_tolerances_of_the_profile(store, monkeypatch):
+    good, bad = record(store, keep="all")[1], record(store, bug=True)[1]
+    assert compare(good, bad, Tolerances(states=("Ctl.State",), ignore=("*.Duty",))).outside == []
+    monkeypatch.setattr(ToyProfile, "tolerances", lambda self: Tolerances(default=1000.0), raising=False)
+    assert compare(good, bad).outside == []
 
 
 def test_a_defect_shows_as_state_difference_signal_distance_verdict_and_first_frame(store):

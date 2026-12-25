@@ -853,7 +853,10 @@ class PerMessage(Rule):
 
 
 class CycleTime(PerMessage):
-    """Each cyclic message appears and keeps its period. A "world" event names the nodes; without one all count."""
+    """Each cyclic message appears and keeps its period. A "world" event names the nodes; without one all count.
+
+    late_intervals in that event is what a world on wall-clock time allows its host per message: count or share
+    of the intervals, whichever is more, none longer than max_ms. Simulated time allows none."""
 
     REQUIRED = {"tolerance_pct", "slack_ms", "startup_ms"}
     OPTIONAL = {"ignore", "only"}
@@ -866,10 +869,14 @@ class CycleTime(PerMessage):
         self.first: dict[str, int] = {}
         self.last: dict[str, int] = {}
         self.nodes: frozenset[str] | None = None
+        self.allowed: Mapping[str, float] = {}
+        self.intervals: dict[str, int] = {}
+        self.late: dict[str, list[tuple[int, str, dict[str, Any]]]] = {}
 
     def feed(self, item, signals):
         if isinstance(item, Event) and item.kind == "world":
             self.nodes = frozenset(str(node).lower() for node in item.data.get("nodes", ()))
+            self.allowed = item.data.get("late_intervals", {})
         super().feed(item, signals)
 
     def selects(self, info):
@@ -887,6 +894,7 @@ class CycleTime(PerMessage):
             return
         low, high = self._bounds(info)
         self.judged.add(name)
+        self.intervals[name] = self.intervals.get(name, 0) + 1
         since, seen = self._counted_from(name, last), last
         if since != last:
             low, last = 0, since  # after a disturbance only the wait for the next frame counts
@@ -895,8 +903,12 @@ class CycleTime(PerMessage):
             if window:
                 self.fail_node(info.sender, t, window, name)
                 return
-            self.fail(name, t, f"interval {(t - last) / 1000} ms, period {info.period_ms} ms",
-                      {"interval_us": t - last, "period_ms": info.period_ms})
+            text, evidence = f"interval {(t - last) / 1000} ms, period {info.period_ms} ms", {
+                "interval_us": t - last, "period_ms": info.period_ms}
+            if self.allowed and t - last <= self.allowed["max_ms"] * 1000:
+                self.late.setdefault(name, []).append((t, text, evidence))
+            else:
+                self.fail(name, t, text, evidence)
 
     def _counted_from(self, name: str, last: int) -> int:
         return max(last, self.excused.end(name))
@@ -917,6 +929,9 @@ class CycleTime(PerMessage):
         return []
 
     def finish(self, t_us):
+        for name, late in self.late.items():
+            if len(late) > max(self.allowed["count"], self.allowed["share"] * self.intervals[name]):
+                self.fail(name, late[0][0], f"{late[0][1]}, one of {len(late)} late intervals", late[0][2])
         absent = [verdict for info in self.messages.values() if info.name not in self.first
                   for verdict in self._never_seen(info, t_us)]
         for info in self.messages.values():

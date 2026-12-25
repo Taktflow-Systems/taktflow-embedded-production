@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 from bisect import bisect_right
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
@@ -20,7 +21,7 @@ Series = list[tuple[int, float]]
 class Tolerances:
     """states: signals compared as a sequence of changes. All other signals are compared by distance.
 
-    signals gives the largest allowed distance per signal, default for the rest.
+    signals gives the largest allowed distance per signal, default for the rest; ignore holds name patterns.
     align None shifts run b onto run a by their first common state change when either ran on wall-clock time."""
 
     states: tuple[str, ...] = ()
@@ -28,6 +29,7 @@ class Tolerances:
     signals: Mapping[str, float] = field(default_factory=dict)
     default: float = 0.0
     align: bool | None = None
+    ignore: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -202,10 +204,14 @@ def _first_frame(a: list[Frame], b: list[Frame]) -> dict[str, Any] | None:
     return None
 
 
-def compare(run_a: str | Path | StoredRun, run_b: str | Path | StoredRun, tolerances: Tolerances = Tolerances(),
+def compare(run_a: str | Path | StoredRun, run_b: str | Path | StoredRun, tolerances: Tolerances | None = None,
             profile: str = "") -> Comparison:
-    """Both runs need their stream. profile defaults to the one the manifest of run a names."""
+    """Both runs need their stream. profile defaults to the one the manifest of run a names.
+
+    Without tolerances the ones of the profile hold (its method tolerances), else none."""
     decoder = _profile(run_a, profile)
+    if tolerances is None:
+        tolerances = decoder.tolerances() if hasattr(decoder, "tolerances") else Tolerances()
     a, b = _side(run_a, decoder), _side(run_b, decoder)
     reproducible = all(side.run.record["result"]["reproducible"] for side in (a, b))
     align = not reproducible if tolerances.align is None else tolerances.align
@@ -213,6 +219,8 @@ def compare(run_a: str | Path | StoredRun, run_b: str | Path | StoredRun, tolera
     shifted = {name: [(t - offset, value) for t, value in series] for name, series in b.series.items()}
     differences, times, signals = [], {}, {}
     for name in sorted(set(a.series) & set(shifted)):
+        if any(fnmatch.fnmatchcase(name, pattern) for pattern in tolerances.ignore):
+            continue
         if name in tolerances.states:
             found, times[name] = _state(name, _changes(a.series[name]), _changes(shifted[name]),
                                         tolerances.state_time_ms)

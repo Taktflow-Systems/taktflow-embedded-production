@@ -8,6 +8,8 @@ engine:
   kind: realtime
   options:
     interface: socketcan
+    # what the judges forgive the host, per message; docs/platform/reports/fidelity-sil-realtime.md
+    late_intervals: {count: 2, share: 0.005, max_ms: 100}
     # Real-time scheduling (needs root or CAP_SYS_NICE): a time-shared host starves the ECUs for periods at a time.
     priority: 20
     buses:

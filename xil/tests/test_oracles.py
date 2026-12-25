@@ -366,6 +366,24 @@ def cycle_verdicts(items, end_ms):
     return play(build_rules([SPECS["cycle_time"]], CTX)[0], items, end_ms)
 
 
+def beats_with_late(count, by_ms):
+    """2000 heartbeats at 50 ms; after every late one the next comes at its own time again."""
+    late = {200 * (i + 1) for i in range(count)}
+    return [frame(50 * i + (by_ms if i in late else 0), "CVC_Heartbeat") for i in range(2000)]
+
+
+@pytest.mark.parametrize("count, by_ms, allowed, status", [
+    (1, 30, None, FAIL), (4, 30, {"count": 2, "share": 0.005, "max_ms": 100}, PASS),
+    (9, 30, {"count": 2, "share": 0.002, "max_ms": 100}, FAIL), (1, 49, {"count": 2, "share": 0.005, "max_ms": 90}, FAIL),
+], ids=["simulated-time-forgives-none", "few", "too-many", "too-late"])
+def test_a_world_on_wall_clock_time_may_forgive_its_host_a_few_late_intervals(count, by_ms, allowed, status):
+    start = Event(0, "world", "w", {"nodes": ["cvc"], **({"late_intervals": allowed} if allowed else {})}), None
+    judge = build_rules([SPECS["heartbeat_cycle_time"]], CTX)[0]
+    failed = [v for v in play(judge, [start] + beats_with_late(count, by_ms), 100_000)
+              if v.status is FAIL and v.message.startswith("CVC_Heartbeat")]
+    assert bool(failed) is (status is FAIL)
+
+
 @pytest.mark.parametrize("known", [[], [world(*NODES)]], ids=["nodes-unknown", "nodes-known"])
 def test_a_cyclic_message_that_never_appears_fails_and_is_named(known):
     items = known + all_cyclic(4000, without=("Motor_Current",))

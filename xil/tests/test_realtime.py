@@ -330,7 +330,7 @@ def sensor_frames():
     import cantools
 
     database = cantools.database.load_file(DBC)
-    fzc = {"SteerAngle_Raw": 8191, "BrakePos_ADC": 0, "BrakeCurrent_mA": 0}
+    fzc = {"SteerAngle_Raw": 8191, "BrakePos_ADC": 0, "BrakeCurrent_mA": 0, "LidarDistance_cm": 1000}
     rzc = {"MotorCurrent_mA": 0, "MotorTemp_dC": 250, "BattVoltage_mV": 12600, "MotorSpeed_RPM": 0}
     out = []
     for can_id, prefix, values in ((0x600, "FZC_Virtual_Sensors_", fzc), (0x601, "RZC_Virtual_Sensors_", rzc)):
