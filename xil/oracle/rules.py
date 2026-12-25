@@ -1655,10 +1655,11 @@ class UntilReleased(Rule):
         t = item.t_us
         if self.releases_at is not None and t >= self.releases_at:
             self.latched_since, self.releases_at = None, None
+        discarded = self.discarded(item, signals)
         if isinstance(item, Event) and item.kind == "stimulus":
             self._stimulus(item)
             return
-        if self.discarded(item, signals) or from_test(item):
+        if discarded or from_test(item):
             return
         if sample(item, signals, self.trigger.watch, self.values):
             self.seen = True

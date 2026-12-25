@@ -281,6 +281,23 @@ void test_TX_vehicle_state_mode_and_torque(void)
         mock_com_sent_u8[CVC_COM_SIG_TORQUE_REQUEST_COMMAND_PCT]);
 }
 
+/** @verifies SWR-CVC-011 — no torque in the first frame that tells the safe state; the pedal ran before the change */
+void test_TX_no_torque_with_the_safe_state(void)
+{
+    uint8 state;
+
+    for (state = CVC_STATE_SAFE_STOP; state <= CVC_STATE_SHUTDOWN; state++) {
+        mock_vehicle_state = state;
+        mock_rte_signals[CVC_SIG_TORQUE_REQUEST] = 50u;
+
+        Swc_CvcCom_TransmitSchedule(0u);
+
+        TEST_ASSERT_EQUAL_UINT8(0u, mock_com_sent_u8[CVC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST]);
+        TEST_ASSERT_EQUAL_UINT8(0u, mock_com_sent_u8[CVC_COM_SIG_TORQUE_REQUEST_COMMAND_PCT]);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);   /* Com sends from this slot */
+    }
+}
+
 /** @verifies SWR-CVC-017 — Torque above 100% is clamped before TX */
 void test_TX_torque_clamped_to_100(void)
 {
@@ -666,6 +683,7 @@ int main(void)
     /* SWR-CVC-017: TX schedule — heartbeat + Vehicle_State */
     RUN_TEST(test_TX_heartbeat_ecu_id_and_mode);
     RUN_TEST(test_TX_vehicle_state_mode_and_torque);
+    RUN_TEST(test_TX_no_torque_with_the_safe_state);
     RUN_TEST(test_TX_torque_clamped_to_100);
     RUN_TEST(test_TX_fault_mask_estop_and_pedal);
     RUN_TEST(test_TX_fault_mask_relay_kill_and_can_timeout);

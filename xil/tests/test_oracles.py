@@ -1742,6 +1742,8 @@ def test_the_torque_stays_zero_until_the_pedal_was_released_after_an_obstacle():
               *[frame(t, "Torque_Request", Command_pct=30) for t in range(1300, 1500, 10)]]
     assert rule(name, cutoff, 1500) is FAIL
     assert rule(name, cutoff + [stimulus(1150, "node.restart", node="cvc", off_ms=0)], 1500) is not FAIL
+    damaged = stimulus(1150, "bus.corrupt", id=CTX.messages["Torque_Request"].id, byte=2, xor=138)
+    assert rule(name, cutoff + [damaged], 1500) is not FAIL  # nobody accepts these frames, they are no request
 
 
 @pytest.mark.parametrize("fault", [

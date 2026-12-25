@@ -29,3 +29,37 @@ findings:
     with_actions: *far_lidar_actions
     needs_one_of: *far_lidar
     reason: *far_lidar_reason
+  - signature: "brake_with_open_relay"
+    with_actions: &any_action [driver.pedal, driver.estop, env.grade, env.obstacle, plant.overcurrent,
+                               plant.creep_current, plant.motor_temp, plant.sensor_bias, plant.battery, plant.stall,
+                               plant.steer_stuck, plant.brake_stuck, node.kill, node.freeze, node.restart, node.clock,
+                               bus.drop, bus.delay, bus.corrupt, bus.flood, bus.inject, bus.replay]
+    needs_one_of: &fzc_down
+      - {do: [node.kill, node.freeze, node.restart], with: {node: fzc}}
+    reason: &fzc_down_reason >-
+      Accepted risk of safety-decisions.md section 5: while the FZC itself is down nobody drives the brake servo. The SC
+      takes the motor torque away. Ends with a second brake channel.
+  - signature: "brake_with_silent_sc"
+    with_actions: *any_action
+    needs_one_of: *fzc_down
+    reason: *fzc_down_reason
+  - signature: "obstacle_braking"
+    with_actions: *any_action
+    needs_one_of: *fzc_down
+    reason: *fzc_down_reason
+  - signature: "obstacle_braking_force"
+    with_actions: *any_action
+    needs_one_of: *fzc_down
+    reason: *fzc_down_reason
+  - signature: "obstacle_emergency"
+    with_actions: *any_action
+    needs_one_of: *fzc_down
+    reason: *fzc_down_reason
+  - signature: "obstacle_emergency_force"
+    with_actions: *any_action
+    needs_one_of: *fzc_down
+    reason: *fzc_down_reason
+  - signature: "no_collision"
+    with_actions: [driver.pedal, env.obstacle, plant.sensor_bias, plant.brake_stuck]
+    needs_one_of: *far_lidar
+    reason: *far_lidar_reason

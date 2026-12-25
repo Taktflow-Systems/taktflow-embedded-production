@@ -173,6 +173,10 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
          * CVC_SIG_TORQUE_REQUEST to the 8-bit percentage before writing). */
         {
             uint32 torque = 0u;
+            /* The pedal ran before the change to the safe state: take its request out of the slot Com sends */
+            if (txBuf[2] >= (uint8)CVC_STATE_SAFE_STOP) {
+                (void)Rte_Write(CVC_SIG_TORQUE_REQUEST, 0u);
+            }
             (void)Rte_Read(CVC_SIG_TORQUE_REQUEST, &torque);
             if (torque > 100u) { torque = 100u; }
             txBuf[4] = (uint8)torque;
