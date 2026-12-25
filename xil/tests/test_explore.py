@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 import yaml
@@ -223,7 +224,7 @@ def test_a_corpus_without_its_index_is_measured_again(tmp_path):
     assert all(row["features"] for row in read(fresh / "corpus.json")["entries"])
 
 
-@pytest.mark.parametrize("engine, signature", [("hang", "engine:hang"), ("die", "engine:died"),
+@pytest.mark.parametrize("engine, signature", [("hang", "engine:hang"), ("die", "engine:died:exit code 9"),
                                                ("raise", "engine:RuntimeError:engine broke")])
 def test_a_broken_engine_is_a_finding_and_the_campaign_goes_on(tmp_path, engine, signature):
     registry.register("engine", engine, f"xil.tests.test_explore:{engine.title()}Engine")
@@ -357,6 +358,17 @@ def test_only_a_few_further_scenarios_are_kept(tmp_path):
     row = findings.rows["x:y"]
     assert row["count"] == 22 and len(row["more"]) == 5 and len(set(row["more"])) == 5
     assert row["original_id"] not in row["more"] and row["more_actions"][0] == ["bus.drop", "driver.pedal"]
+
+
+def test_a_new_set_of_actions_is_kept_after_the_first_few_scenarios(tmp_path):
+    findings = Findings(tmp_path / "findings", tmp_path / "w.yaml")
+    for seed in range(1, 12):
+        findings.record("x:y", "failure", from_dict({**FAILING, "seed": seed}), seed, {})
+    other = {**FAILING, "steps": [{"at_ms": 10, "do": "node.kill", "with": {"node": "a"}}]}
+    for seed in range(20, 23):
+        findings.record("x:y", "failure", from_dict({**other, "seed": seed}), seed, {})
+    row = findings.rows["x:y"]
+    assert len(row["more"]) == 6 and row["more_actions"][-1] == ["node.kill"]
 
 
 def test_a_trim_is_told_to_keep_the_trace_of_each_engine_finding(tmp_path):
@@ -653,3 +665,39 @@ def test_many_stalls_at_once_do_not_end_the_campaign(tmp_path, monkeypatch):
     monkeypatch.setattr("xil.explore.campaign.MAX_ENGINE_FAILURES_IN_A_ROW", 2)
     status, _ = once(tmp_path, RaiseOnceEngine, [666, 667, 668, 669], runs=4)
     assert status["state"] == "stopped" and status["findings"] == [] and status["counts"]["unconfirmed"] == 4
+
+
+def test_driving_the_vehicle_is_no_shared_cause_of_a_further_occurrence():
+    known = {"s": [{"driver.pedal", "env.grade", "plant.motor_temp"}]}
+    row = {"signature": "s", "actions": ["driver.pedal", "plant.motor_temp"]}
+    for more in (["driver.pedal", "plant.stall"], ["driver.pedal", "env.grade", "node.kill"], ["driver.pedal"]):
+        assert known_as({**row, "more_actions": [more]}, known) == "known signature, new cause", more
+    assert known_as({**row, "more_actions": [["driver.pedal", "node.kill", "plant.motor_temp"]]}, known) == "yes"
+    assert known_as({"signature": "s", "actions": ["driver.pedal"], "more_actions": [["driver.pedal"]]},
+                    {"s": [{"driver.pedal"}]}) == "yes"
+
+
+def test_the_shared_start_of_kept_worlds_is_counted_once(tmp_path):
+    seen, batches = [], []
+    search = campaign(tmp_path, futures=4, runs=8, on_run=lambda scenario, outcome: seen.append(outcome))
+    made = search._batch
+    search._batch = lambda: batches.append(made()) or batches[-1]
+    status = search.run()
+    assert status["branching"]["branched_runs"] == 8 and len(batches) == 2
+    plain = sum(o["second"]["simulated_us"] for o in seen if "second" in o)
+    repeated = sum(3 * batch["at_ms"] * 1000 for batch in batches)
+    assert repeated and search.simulated_us == sum(o["simulated_us"] for o in seen) + plain - repeated
+
+
+def test_a_command_names_files_of_the_repository_relative_to_it(tmp_path):
+    repo = Path(__file__).resolve().parents[2]
+    findings = Findings(tmp_path / "findings", repo / "xil" / "profiles" / "zonal_vehicle" / "worlds" / "sil.yaml")
+    command = findings.command("o:x")
+    assert command.endswith("--world xil/profiles/zonal_vehicle/worlds/sil.yaml")
+    assert (tmp_path / "findings").as_posix() in command
+
+
+def test_a_campaign_with_an_unknown_commit_says_so(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("xil.explore.campaign.commit_id", lambda: "")
+    campaign(tmp_path, runs=1).run()
+    assert "XIL_COMMIT" in capsys.readouterr().err

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import queue
 import struct
 import threading
@@ -18,6 +19,9 @@ _CAL = 0x01
 MAX_UPLOAD = 7
 STALE_MIN_S = 0.25
 _BOOT_S = 3.0
+# A program on a loaded host can stall for some 100 ms; a silent node shows as stale values long before this ends.
+_REPLY_S = 0.5
+_UNHEARD_S = 0.1  # a node that is still booting drops requests: ask again soon
 _TRIES = 3
 TYPES = {"u8": "B", "u16": "H", "u32": "I", "i8": "b", "i16": "h", "i32": "i", "f32": "f"}
 
@@ -45,16 +49,25 @@ def size_of(probe: Probe) -> int:
 class XcpMaster:
     """One session with one slave. send puts a request on the bus; replies receives the slave's answers."""
 
-    def __init__(self, send: Callable[[bytes], None], replies: "queue.Queue[bytes]", timeout_s: float = 0.1):
+    def __init__(self, send: Callable[[bytes], None], replies: "queue.Queue[bytes]", timeout_s: float = _REPLY_S):
         self.send, self.replies, self.timeout_s = send, replies, timeout_s
+        self._heard = False  # the last request was answered
+        self._owed = 0.0  # a request was given up: how long to wait for its answer, which may still come
 
     def _ask(self, *request: int) -> bytes:
+        if self._owed:  # replies carry no number: a late one would be taken as the answer to this request
+            with contextlib.suppress(queue.Empty):
+                self.replies.get(timeout=self._owed)
+            self._owed = 0.0
         while not self.replies.empty():
             self.replies.get_nowait()
         self.send(bytes(request).ljust(8, b"\0"))
+        wait = self.timeout_s if self._heard else min(_UNHEARD_S, self.timeout_s)
         try:
-            reply = self.replies.get(timeout=self.timeout_s)
+            reply = self.replies.get(timeout=wait)
+            self._heard = True
         except queue.Empty:
+            self._owed, self._heard = wait, False
             raise XcpError(f"no answer to command 0x{request[0]:02X}") from None
         if len(reply) < 1 or reply[0] != _OK:
             raise XcpError(f"command 0x{request[0]:02X} refused: {reply.hex()}")

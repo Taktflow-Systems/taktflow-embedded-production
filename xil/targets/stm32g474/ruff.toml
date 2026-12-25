@@ -1,0 +1,3 @@
+# rcc.py is a peripheral script of Renode: the emulator hands it `request`. Only that name is declared.
+builtins = ["request"]
+line-length = 120

@@ -163,8 +163,7 @@ class RealtimeEngine:
         self._restart_clock()
         for program in self._programs.values():
             program.start()
-            if self._scheduled:  # the thread that starts programs may be older than this policy
-                os.sched_setscheduler(program.pid, os.SCHED_RR, os.sched_param(self.priority))
+            self._set_policy(program.pid)
         if refused:
             self._log({"warning": f"real-time priority {self.priority} not given: {refused}"})
         self._check_alive([(spec, beat) for spec, beat in waiting if spec.name in self._programs])
@@ -190,6 +189,13 @@ class RealtimeEngine:
             return str(exc)
         self._scheduled = before
         return ""
+
+    def _set_policy(self, pid: int) -> None:
+        """After every start: the thread that starts programs has the policy of the world that made it."""
+        if self._scheduled:
+            os.sched_setscheduler(pid, os.SCHED_RR, os.sched_param(self.priority))
+        elif hasattr(os, "sched_getscheduler") and os.sched_getscheduler(pid) == os.SCHED_RR:
+            os.sched_setscheduler(pid, os.SCHED_OTHER, os.sched_param(0))
 
     def _unschedule(self) -> None:
         if self._scheduled:
@@ -484,6 +490,7 @@ class RealtimeEngine:
         if name in self._probes and _sha(self._programs[name].command[0]) != self.program_hashes[name]:
             raise RuntimeError(f"node {name}: its program file changed during the run: probe addresses no longer fit")
         self._programs[name].start()
+        self._set_policy(self._programs[name].pid)
         self._event("node", name, {"state": "started"})
 
     def freeze_node(self, name: str) -> None:

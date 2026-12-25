@@ -26,27 +26,51 @@ faults:
   why: >-
     The relay path is down: the Safety Controller is killed, restarted or frozen together with a second fault.
     Fault tolerant times hold for one fault: each rule names the second fault that takes its other way to the safe
-    state, and is set aside until the SC is back. A frozen SC is replaced after 1.65 s by its watchdog (SM-020,
-    rule sc_hang_relay_open); a restarted one must not close the relay onto current (relay_closed_onto_current).
-    A restarted SC judges heartbeats again after its startup grace of 5 s (SC_HB_STARTUP_GRACE_TICKS).
-  sc: &sc_down {stimulus: [node.kill, node.freeze, node.restart], with: {node: sc}, max_freeze_ms: 1650}
+    state, and is set aside until the SC is back. Both must be there before the limit of the requirement. A frozen SC
+    is replaced after 1.65 s by its watchdog (SM-020, rule sc_hang_relay_open); a restarted one must not close the
+    relay onto current (relay_closed_onto_current). A restarted SC judges heartbeats again after its startup grace of
+    5 s (SC_HB_STARTUP_GRACE_TICKS). A freeze too short to make the difference is no fault here.
+  sc: &sc_down
+    {stimulus: [node.kill, node.freeze, node.restart], with: {node: sc}, min_freeze_ms: 10, max_freeze_ms: 1650}
+  # The relay opens about 75 ms before the late limit of 205 ms; a shorter freeze cannot lose it.
   sc_heartbeats: &sc_no_beats
-    {stimulus: [node.kill, node.freeze, node.restart], with: {node: sc}, max_freeze_ms: 1650, back_ms: 5000}
+    {stimulus: [node.kill, node.freeze, node.restart], with: {node: sc}, min_freeze_ms: 50, max_freeze_ms: 1650,
+     back_ms: 5000}
   relay_path_down:
+    # The second fault must still give current: a creep below the 500 mA of TSR-052 is not that, nor one that ended.
+    overcurrent: &down_overcurrent
+      all: [*sc_down, {stimulus: plant.overcurrent}]
     shorted_switch: &down_shorted
-      all: [*sc_down, {stimulus: [plant.overcurrent, plant.creep_current]}]
-      while_first: true
-    node_lost: &down_node_lost
-      all:
-        - *sc_no_beats
-        - {stimulus: [node.kill, node.freeze, node.restart, bus.drop, bus.delay, bus.corrupt, bus.flood],
-           not_with: {node: sc}}
-      while_first: true
+      - *down_overcurrent
+      - all: [*sc_down, {stimulus: plant.creep_current, at_least: {current_ma: 500}}]
+    # The second fault must reach that heartbeat: 100 ms of disturbance and its 50 ms period make 150 ms (TSR-027).
+    cvc_node_lost: &down_cvc_lost
+      - all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], affects: [CVC_Heartbeat],
+                             min_freeze_ms: 100}]
+        while_first: true
+      - all: [*sc_no_beats, {stimulus: [bus.drop, bus.delay, bus.corrupt, bus.flood], affects: [CVC_Heartbeat],
+                             min_for_ms: 100, at_least: {ms: 100}}]
+        while_first: true
+    fzc_node_lost: &down_fzc_lost
+      - all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], affects: [FZC_Heartbeat],
+                             min_freeze_ms: 100}]
+        while_first: true
+      - all: [*sc_no_beats, {stimulus: [bus.drop, bus.delay, bus.corrupt, bus.flood], affects: [FZC_Heartbeat],
+                             min_for_ms: 100, at_least: {ms: 100}}]
+        while_first: true
+    rzc_node_lost: &down_rzc_lost
+      - all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], affects: [RZC_Heartbeat],
+                             min_freeze_ms: 100}]
+        while_first: true
+      - all: [*sc_no_beats, {stimulus: [bus.drop, bus.delay, bus.corrupt, bus.flood], affects: [RZC_Heartbeat],
+                             min_for_ms: 100, at_least: {ms: 100}}]
+        while_first: true
+    # A frozen node explains a missing reaction only when it is frozen for the whole time the reaction had.
     cvc_lost: &down_cvc
-      all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}}]
+      all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}, min_freeze_ms: 255}]
       while_first: true
     rzc_lost: &down_rzc
-      all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], with: {node: rzc}}]
+      all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], with: {node: rzc}, min_freeze_ms: 200}]
       while_first: true
 
 conflicts:
@@ -83,7 +107,9 @@ rules:
         - {signal: truth.drive_torque_nm, abs_le: 0.01}
         - {signal: truth.motor_current_ma, gt: 500}
     # Up to 500 mA of creep is below what TSR-052 detects: only the fault itself can give that torque.
-    excused_by: [{stimulus: plant.creep_current, at_most: {current_ma: 500}}]
+    excused_by:
+      - {stimulus: plant.creep_current, at_most: {current_ma: 500},
+         bounded_by: {signal: truth.motor_current_ma, argument: current_ma, margin: 100}}
     settle_ms: 50
 
   - id: no_torque_with_open_relay
@@ -102,7 +128,7 @@ rules:
       and 5 ms relay dropout, so a relay that opens by 205 ms is "late" (a known conflict). A gap shorter than the
       150 ms of TSR-027 is tolerated and not judged.
     trigger: {loss: CVC_Heartbeat, missing_ms: 150}
-    unless: *down_node_lost
+    unless: *down_cvc_lost
     armed_when: &operating {signal: Vehicle_State.Mode, in: [RUN, DEGRADED, LIMP]}
     response: &relay_open {signal: truth.relay_closed, eq: 0}
     limit_ms: 100
@@ -116,7 +142,7 @@ rules:
       and 5 ms relay dropout, so a relay that opens by 205 ms is "late" (a known conflict). A gap shorter than the
       150 ms of TSR-027 is tolerated and not judged.
     trigger: {loss: FZC_Heartbeat, missing_ms: 150}
-    unless: *down_node_lost
+    unless: *down_fzc_lost
     armed_when: *operating
     response: *relay_open
     limit_ms: 100
@@ -130,7 +156,7 @@ rules:
       and 5 ms relay dropout, so a relay that opens by 205 ms is "late" (a known conflict). A gap shorter than the
       150 ms of TSR-027 is tolerated and not judged.
     trigger: {loss: RZC_Heartbeat, missing_ms: 150}
-    unless: *down_node_lost
+    unless: *down_rzc_lost
     armed_when: *operating
     response: *relay_open
     limit_ms: 100
@@ -148,6 +174,7 @@ rules:
         - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
     limit_ms: 100
     latch: true
+    reset_nodes: &holders [cvc, sc]  # the vehicle state is the CVC's, the relay the SC's
 
   - id: emergency_stop_broadcast
     kind: reaction
@@ -158,6 +185,7 @@ rules:
     response: *safe
     limit_ms: 100
     latch: true
+    reset_nodes: *holders
 
   - id: overcurrent_cutoff
     kind: reaction
@@ -166,11 +194,12 @@ rules:
       SM-002 cuts the motor above 25 A held for more than 10 ms; SG-006 allows 500 ms from the onset. SSR-RZC-004
       enables it again only after a CVC reset.
     trigger: {when: {signal: truth.motor_current_ma, gt: 25000}, hold_ms: 10}
-    unless: *down_shorted
+    unless: *down_overcurrent
     armed_when: &driven {signal: truth.drive_torque_nm, abs_gt: 0.01}
     response: &motor_off {signal: truth.drive_torque_nm, abs_le: 0.01}
     limit_ms: 500
     latch: true
+    reset_nodes: [rzc, cvc, sc]
 
   - id: overtemperature_cutoff
     kind: reaction
@@ -265,7 +294,8 @@ rules:
     startup_ms: 1000
     # Past 1.65 s the watchdog drops the relay and on a board resets the SC (FSR-017). The world does not reset it.
     excused_by:
-      - {stimulus: node.freeze, with: {node: sc}, min_for_ms: 1650, until_power_cycle: sc}
+      # Only the direction the watchdog explains: the SC still says energized while the relay has dropped.
+      - {stimulus: node.freeze, with: {node: sc}, min_for_ms: 1650, until_power_cycle: sc, claim: 1}
 
   - id: motor_speed_agrees
     kind: agreement
@@ -279,7 +309,7 @@ rules:
     delay_ms: 500
     startup_ms: 1000
     armed_when: {signal: truth.motor_rpm, abs_gt: 100}
-    excused_by: [{stimulus: plant.sensor_bias, with: {sensor: motor_rpm}}]
+    excused_by: [{stimulus: plant.sensor_bias, with: {sensor: motor_rpm}, widened_by: offset}]
 
   - id: cycle_time
     kind: cycle_time
@@ -370,20 +400,16 @@ rules:
         - {signal: truth.motor_temp_c, lt: 100}
         - {signal: SC_Status.FaultReason, eq: 2}
     require: {signal: truth.relay_closed, eq: 1}
+    # The SC compares the torque of Vehicle_State with Motor_Current: only what reaches these explains a trip.
     excused_by:
-      - {stimulus: plant.overcurrent}
-      - {stimulus: plant.creep_current}
-      - {stimulus: plant.stall}
-      - {stimulus: plant.sensor_bias}
-      - {stimulus: bus.drop}
-      - {stimulus: bus.delay}
-      - {stimulus: bus.corrupt}
-      - {stimulus: bus.inject}
-      - {stimulus: bus.replay}
-      - {stimulus: bus.flood}
-      - {stimulus: node.freeze}
-      - {stimulus: node.kill}
-      - {stimulus: node.restart}
+      - {stimulus: [plant.overcurrent, plant.stall], recovery_ms: &plant 200}
+      - {stimulus: plant.creep_current, at_least: {current_ma: 500}, recovery_ms: *plant}
+      - {stimulus: plant.sensor_bias, with: {sensor: motor_current_ma}, at_least: {offset: 500}, recovery_ms: *plant}
+      - {stimulus: [bus.drop, bus.delay, bus.corrupt, bus.inject, bus.replay, bus.flood],
+         affects: [Vehicle_State, Torque_Request, Motor_Current], recovery_ms: &back 500}
+      - {stimulus: [node.freeze, node.kill, node.restart], affects: [Vehicle_State, Motor_Current], recovery_ms: *back}
+      - {stimulus: [node.freeze, node.kill, node.restart], with: {node: sc}, recovery_ms: *back}
+    excused_latch: sc  # a relay the SC opened for such a fault stays open until its power cycle
     settle_ms: 0
 
   - id: obstacle_braking
@@ -409,6 +435,32 @@ rules:
         - {signal: truth.brake_pct, ge: 10}
         - {signal: truth.drive_torque_nm, abs_le: 0.01}
     limit_ms: 200
+
+  - id: obstacle_braking_force
+    kind: reaction
+    requirement: SG-007
+    why: >-
+      TSR-019 asks 50 percent from 50 cm. The 200 ms of SG-007 and 250 ms for the servo, which travels 200 percent a
+      second (plant parameter brake_rate_pct_s): 450 ms. Judged for an obstacle that stays 200 ms, also when the
+      vehicle stands: the FZC holds the brake then. With the relay open the servo has no supply (TSR-029), which
+      brake_with_open_relay reports.
+    trigger: {when: {signal: truth.obstacle_m, le: 0.5}, hold_ms: 200}
+    armed_when: *operating
+    response: {any: [{signal: truth.brake_pct, ge: 49}, {signal: truth.relay_closed, eq: 0}]}
+    limit_ms: 450
+    unless: &down_brake {all: [{stimulus: plant.brake_stuck}]}
+
+  - id: obstacle_emergency_force
+    kind: reaction
+    requirement: SG-007
+    why: >-
+      TSR-019 asks 100 percent from 20 cm. The 200 ms of SG-007 and 500 ms for the full servo stroke at 200 percent a
+      second (plant parameter brake_rate_pct_s): 700 ms. Otherwise as obstacle_braking_force.
+    trigger: {when: {signal: truth.obstacle_m, le: 0.2}, hold_ms: 200}
+    armed_when: *operating
+    response: {any: [{signal: truth.brake_pct, ge: 99}, {signal: truth.relay_closed, eq: 0}]}
+    limit_ms: 700
+    unless: *down_brake
 
   - id: no_current_in_safe_state
     kind: forbidden_while
@@ -477,7 +529,8 @@ rules:
         - {signal: truth.relay_closed, eq: 1}
         - {signal: truth.speed_mps, abs_gt: 0.1}
     require: {signal: truth.brake_pct, ge: 10}
-    excused_by: [{stimulus: plant.brake_stuck}]
+    excused_by: &stuck_brake  # only the position the brake is stuck at
+      - {stimulus: plant.brake_stuck, bounded_by: {signal: truth.brake_pct, argument: pct, margin: 1}}
     settle_ms: 500
 
   - id: brake_with_open_relay
@@ -491,7 +544,7 @@ rules:
         - {signal: truth.relay_closed, eq: 0}
         - {signal: truth.speed_mps, abs_gt: 0.1}
     require: {signal: truth.brake_pct, ge: 10}
-    excused_by: [{stimulus: plant.brake_stuck}]
+    excused_by: *stuck_brake
     settle_ms: 500
 
   - id: steering_follows_command
@@ -519,7 +572,8 @@ rules:
         - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
         - {signal: truth.relay_closed, eq: 1}
     require: {signal: truth.steer_deg, abs_le: 5}
-    excused_by: [{stimulus: plant.steer_stuck}]
+    excused_by:
+      - {stimulus: plant.steer_stuck, bounded_by: {signal: truth.steer_deg, argument: deg, margin: 1}}
     settle_ms: 1600
 
   - id: brake_follows_command
@@ -568,15 +622,17 @@ rules:
       operating state within that time; if it does not, this rule and brake_fault_reaction fail. Without a brake
       command for 100 ms the FZC brakes on its own (SWR-FZC-011). It also brakes for an obstacle within 50 cm
       (TSR-019) and lets go 500 ms after the obstacle is more than 60 cm away; judged on the true distance, so a
-      brake for an obstacle that is not there fails.
+      brake for an obstacle that is not there fails, also for one that came no closer than 53 cm (50 cm and the
+      lidar noise).
     commanded_by: {message: Brake_Command, within_ms: 100}
-    excused_while: {when: {signal: truth.obstacle_m, le: 0.6}, after_ms: 600}
+    excused_while:
+      {when: {signal: truth.obstacle_m, le: 0.53}, stays: {signal: truth.obstacle_m, le: 0.6}, after_ms: 600}
     while:
       all:
         - {signal: Brake_Command.BrakeForceCmd, eq: 0}
         - *operating
     require: {signal: truth.brake_pct, le: 5}
-    excused_by: [{stimulus: plant.brake_stuck}]
+    excused_by: *stuck_brake
     settle_ms: 500
     violation_ms: 200
 

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import json
 import os
@@ -237,6 +238,7 @@ class RunStore:
     def trim(self, keep_bytes: int, findings: Mapping[str, str] | Iterable[tuple[str, str]]) -> list[str]:
         """Remove runs, streamless first, then oldest. Each finding (signature, scenario id) keeps a trace."""
         self._drop_stale()
+        self._index_orphans()
         excess = self.size() - keep_bytes
         if excess <= 0:
             return []
@@ -268,6 +270,24 @@ class RunStore:
                     shutil.rmtree(folder, ignore_errors=True)
             except FileNotFoundError:
                 continue
+
+    def _index_orphans(self) -> None:
+        """A writer killed between rename and index row left a run that only this can find; a damaged one goes."""
+        with self._index() as db:
+            indexed = {row[0] for row in db.execute("SELECT run_id FROM runs")}
+        for folder in self.folder.iterdir():
+            if folder.name in indexed or folder.name.startswith(".") or not folder.is_dir():
+                continue
+            try:
+                run = load_run(folder)
+                row = _row(run.run_id, run.record)
+            except RunError:
+                with contextlib.suppress(FileNotFoundError):
+                    if time.time() - folder.stat().st_mtime > STALE_S:
+                        _remove_run(folder)
+                continue
+            with self._index() as db:
+                db.execute(_INSERT, row)
 
     def _drop_stream(self, run_id: str) -> int:
         """run.json is the authority, not the index: only a passing reproducible run loses its stream."""

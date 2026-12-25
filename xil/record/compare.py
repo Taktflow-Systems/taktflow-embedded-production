@@ -22,7 +22,9 @@ class Tolerances:
     """states: signals compared as a sequence of changes. All other signals are compared by distance.
 
     signals gives the largest allowed distance per signal, default for the rest; ignore holds name patterns.
-    align None shifts run b onto run a by their first common state change when either ran on wall-clock time."""
+    align None shifts run b onto run a by their first common state change when either ran on wall-clock time.
+    Frame counts per identifier may differ: a cyclic message by message_slack or message_share of the count,
+    any other by event_slack; sent in one run only is always a difference. Cyclic is what kept a steady cycle."""
 
     states: tuple[str, ...] = ()
     state_time_ms: float = 20.0
@@ -30,6 +32,9 @@ class Tolerances:
     default: float = 0.0
     align: bool | None = None
     ignore: tuple[str, ...] = ()
+    message_slack: int = 3
+    message_share: float = 0.05
+    event_slack: int = 1
 
 
 @dataclass(frozen=True)
@@ -56,13 +61,17 @@ class Comparison:
         return sorted(name for name, row in self.signals.items() if not row["ok"])
 
     @property
+    def outside_messages(self) -> list[str]:
+        return sorted(key for key, row in self.messages.items() if not row["ok"])
+
+    @property
     def same(self) -> bool:
         found = self.state_differences or self.outside or self.only_in_a or self.only_in_b or self.verdicts
-        return not (found or self.first_frame)
+        return not (found or self.outside_messages or self.first_frame)
 
     def to_dict(self) -> dict[str, Any]:
         return {**asdict(self), "first_state_difference": self.first_state_difference, "outside": self.outside,
-                "same": self.same}
+                "outside_messages": self.outside_messages, "same": self.same}
 
     def text(self) -> str:
         lines = [f"same: {'yes' if self.same else 'no'} (b shifted by {self.offset_ms:g} ms)"]
@@ -74,6 +83,10 @@ class Comparison:
             row = self.signals[name]
             lines.append(f"outside tolerance: {name} largest {row['largest']:g} mean {row['mean']:g} "
                          f"allowed {row['tolerance']:g}")
+        for key in self.outside_messages:
+            row = self.messages[key]
+            lines.append(f"message outside tolerance: {key} frames {row['frames'][0]}/{row['frames'][1]} "
+                         f"allowed difference {row['allowed']}")
         for label, names in (("a", self.only_in_a), ("b", self.only_in_b)):
             if names:
                 lines.append(f"signals only in {label}: {', '.join(names)}")
@@ -175,12 +188,30 @@ def _cycle(times: list[int]) -> dict[str, float] | None:
     return {"min": min(gaps), "mean": round(sum(gaps) / len(gaps), 3), "max": max(gaps)} if gaps else None
 
 
-def _messages(a: _Side, b: _Side) -> dict[str, dict[str, Any]]:
+def _cyclic(times: list[int]) -> bool:
+    """At least 5 frames, and 8 of 10 gaps within half of the middle gap."""
+    gaps = sorted(after - before for before, after in zip(times, times[1:]))
+    if len(gaps) < 4:
+        return False
+    middle = gaps[len(gaps) // 2]
+    return sum(abs(gap - middle) <= middle / 2 for gap in gaps) >= 0.8 * len(gaps)
+
+
+def _count_row(x: list[int], y: list[int], tolerances: Tolerances) -> dict[str, Any]:
+    if _cyclic(x) and _cyclic(y):
+        allowed = max(tolerances.message_slack, int(tolerances.message_share * max(len(x), len(y))))
+    else:
+        allowed = tolerances.event_slack if x and y else 0
+    return {"frames": [len(x), len(y)], "cycle_ms": [_cycle(x), _cycle(y)], "allowed": allowed,
+            "ok": abs(len(x) - len(y)) <= allowed}
+
+
+def _messages(a: _Side, b: _Side, tolerances: Tolerances) -> dict[str, dict[str, Any]]:
     seen: dict[tuple[str, int], tuple[list[int], list[int]]] = {}
     for which, side in enumerate((a, b)):
         for frame in side.frames:
             seen.setdefault((frame.bus, frame.id), ([], []))[which].append(frame.t_us)
-    return {f"{bus}:0x{can_id:X}": {"frames": [len(x), len(y)], "cycle_ms": [_cycle(x), _cycle(y)]}
+    return {f"{bus}:0x{can_id:X}": _count_row(x, y, tolerances)
             for (bus, can_id), (x, y) in sorted(seen.items())}
 
 
@@ -231,5 +262,5 @@ def compare(run_a: str | Path | StoredRun, run_b: str | Path | StoredRun, tolera
             signals[name] = {"largest": largest, "mean": mean, "tolerance": allowed, "ok": largest <= allowed}
     differences.sort(key=lambda row: min(point[0] for point in (row["a"], row["b"]) if point))
     return Comparison(offset / 1000, differences, times, signals, sorted(set(a.series) - set(b.series)),
-                      sorted(set(b.series) - set(a.series)), _messages(a, b), _verdicts(a, b), reproducible,
+                      sorted(set(b.series) - set(a.series)), _messages(a, b, tolerances), _verdicts(a, b), reproducible,
                       _first_frame(a.frames, b.frames) if reproducible else None)

@@ -135,8 +135,10 @@ class Pool:
                 slot.job["finished"].add(index)
                 slot.runs += 1
                 slot.deadline = time.monotonic() + self._limit(slot.job)
-                events.append(("done", {"kind": "run", "scenario": slot.job["scenarios"][index], "branched": True},
-                               result))
+                # repeated_us: simulated once for the kept world, so only its first result may count it
+                repeated_us = slot.job["at_ms"] * 1000 if len(slot.job["finished"]) > 1 else 0
+                events.append(("done", {"kind": "run", "scenario": slot.job["scenarios"][index], "branched": True,
+                                        "repeated_us": repeated_us}, result))
             elif kind == "done" and slot.job["kind"] == "branch":
                 events.append(("rest", slot.job, {}))  # what a stop left unrun
                 slot.job = None
@@ -147,7 +149,9 @@ class Pool:
 
     def _lose(self, slot: Slot, kind: str, detail: str, events: Events) -> None:
         if slot.job is not None:
-            events.append((kind, slot.job, {"type": kind, "detail": detail}))
+            # how a worker ended tells two crashes apart; a hang shows nothing that could
+            cause = detail.removeprefix("worker ") if kind == "died" else ""
+            events.append((kind, slot.job, {"type": kind, "detail": detail, "cause": cause}))
         elif not slot.ready:
             self._start_failures += 1
             if self._start_failures >= MAX_START_FAILURES:

@@ -147,8 +147,9 @@ class Condition:
 class Excuser:
     """The messages a bus or node stimulus disturbs, for the outage plus what it takes to recover."""
 
-    def __init__(self, ctx: Context, actions: Sequence[str] | None = None):
-        self.messages, self.actions = ctx.messages, actions
+    def __init__(self, ctx: Context, actions: Sequence[str] | None = None, protected: bool = False):
+        """protected: only messages with a checksum, the only ones a receiver can know to discard."""
+        self.messages, self.actions, self.protected = ctx.messages, actions, protected
         self.boot_us, self.settle_us = ctx.boot_ms * 1000, ctx.settle_ms * 1000
         self.until: dict[str, int] = {}
 
@@ -160,7 +161,7 @@ class Excuser:
         if self.actions is not None and action not in self.actions:
             return []
         args, for_us = item.data.get("args") or {}, int(item.data.get("for_ms") or 0) * 1000
-        names = self._affected(action, args)
+        names = [n for n in self._affected(action, args) if not self.protected or self.messages[n].e2e_id is not None]
         for name in names:
             recover = 2 * self.messages[name].period_ms * 1000
             if action == "node.restart":
@@ -202,6 +203,38 @@ class Excuser:
         return self.until.get(message, 0)
 
 
+class Row:
+    """A kind of stimulus: name(s), with, not_with, affects (messages), at_least and at_most (argument amounts)."""
+
+    KEYS = {"with", "not_with", "affects", "at_least", "at_most"}
+
+    def __init__(self, spec: Any, ctx: Context, where: str, extra: set[str] = frozenset()):
+        self.spec = check_keys(spec, {"stimulus"}, self.KEYS | set(extra), where)
+        names = spec["stimulus"]
+        self.names = names if isinstance(names, list) else [names]
+        self.affects = {ctx.message(name, where).name for name in spec.get("affects", [])}
+        self.excuser = Excuser(ctx)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self.spec.get(key, default)
+
+    def matches(self, action: str, args: Mapping[str, Any]) -> bool:
+        if action not in self.names or any(args.get(k) != v for k, v in self.get("with", {}).items()):
+            return False
+        if any(args.get(k) == v for k, v in self.get("not_with", {}).items()):
+            return False
+        # An argument the stimulus does not have meets at_least and not at_most.
+        if any(k in args and abs(args[k]) < limit for k, limit in self.get("at_least", {}).items()):
+            return False
+        if any(k not in args or args[k] > limit for k, limit in self.get("at_most", {}).items()):
+            return False
+        if not self.affects:
+            return True
+        # An injected frame disturbs its identifier like a lost one does.
+        reached = self.excuser._affected("bus.drop" if action == "bus.inject" else action, args)
+        return bool(self.affects & set(reached))
+
+
 class Combination:
     """Stimuli that are all in force at once, for example two independent faults: {all: [rows], while_first}.
 
@@ -212,8 +245,8 @@ class Combination:
 
     def __init__(self, spec: Any, ctx: Context, where: str):
         check_keys(spec, {"all"}, {"while_first"}, where)
-        optional = {"with", "not_with", "min_for_ms", "back_ms", "max_freeze_ms"}
-        self.rows = [check_keys(row, {"stimulus"}, optional, where) for row in spec["all"]]
+        extra = {"min_for_ms", "min_freeze_ms", "back_ms", "max_freeze_ms"}
+        self.rows = [Row(row, ctx, where, extra) for row in spec["all"]]
         if not self.rows:
             raise RuleError(f"{where}: all needs at least one stimulus")
         self.while_first = spec.get("while_first", False)
@@ -226,12 +259,9 @@ class Combination:
         action, args = item.data.get("action"), item.data.get("args") or {}
         for_ms = int(item.data.get("for_ms") or 0)
         for index, row in enumerate(self.rows):
-            names = row["stimulus"] if isinstance(row["stimulus"], list) else [row["stimulus"]]
-            if action not in names or any(args.get(k) != v for k, v in row.get("with", {}).items()):
+            if not row.matches(str(action), args) or (for_ms and for_ms < row.get("min_for_ms", 0)):
                 continue
-            if any(args.get(k) == v for k, v in row.get("not_with", {}).items()):
-                continue
-            if for_ms and for_ms < row.get("min_for_ms", 0):
+            if action == "node.freeze" and for_ms and for_ms < row.get("min_freeze_ms", 0):
                 continue
             span = (item.t_us, self._end(row, str(action), args, item.t_us, for_ms))
             held = self.spans[index]
@@ -239,13 +269,13 @@ class Combination:
                 span = (held[0], max(held[1], span[1]))
             self.spans[index] = span
 
-    def _end(self, row: Mapping[str, Any], action: str, args: Mapping[str, Any], t_us: int, for_ms: int) -> int:
+    def _end(self, row: Row, action: str, args: Mapping[str, Any], t_us: int, for_ms: int) -> int:
         back = self.boot_us + row.get("back_ms", 0) * 1000
         if action == "node.restart":
             return t_us + int(args.get("off_ms") or 0) * 1000 + back
         end = t_us + for_ms * 1000 + (back if action == "node.kill" else self.settle_us) if for_ms else _FOREVER
-        if action == "node.freeze" and "max_freeze_ms" in row:
-            end = min(end, t_us + row["max_freeze_ms"] * 1000)
+        if action == "node.freeze" and row.get("max_freeze_ms") is not None:
+            end = min(end, t_us + row.get("max_freeze_ms") * 1000)
         return end
 
     def until(self, t_us: int) -> int | None:
@@ -362,11 +392,77 @@ class Transition(Rule):
         return [self.verdict(Status.PASS, t_us, f"{self.changes} changes, all allowed")]
 
 
+class Excuses:
+    """excused_by: Rows with recovery_ms, bounded_by (only samples at that value), widened_by, claim."""
+
+    def __init__(self, specs: Sequence[Any], ctx: Context, where: str, settle_us: int):
+        extra = {"recovery_ms", "bounded_by", "widened_by", "claim", "min_for_ms", "until_power_cycle"}
+        self.rows = [Row(spec, ctx, where, extra) for spec in specs]
+        self.boot_us, self.settle_us = ctx.boot_ms * 1000, settle_us
+        self.bounds: dict[int, tuple[str, str, float]] = {}
+        for index, row in enumerate(self.rows):
+            if row.get("bounded_by"):
+                bound = check_keys(row.get("bounded_by"), {"signal", "argument", "margin"}, set(), where)
+                self.bounds[index] = (ctx.signal(bound["signal"], where), bound["argument"], bound["margin"])
+        self.watch = tuple(dict.fromkeys(bound[0] for bound in self.bounds.values()))
+        self.values: dict[str, float] = {}
+        self.ends: dict[int, tuple[int, Any]] = {}  # row -> end, and the value of its argument
+        self.nodes: dict[int, str] = {}  # row -> the node whose power cycle ends it
+
+    def feed(self, item: Frame | Event, signals: Mapping[str, float] | None) -> None:
+        sample(item, signals, self.watch, self.values)
+        if not isinstance(item, Event) or item.kind != "stimulus":
+            return
+        action, args = str(item.data.get("action")), item.data.get("args") or {}
+        for index, node in list(self.nodes.items()):
+            if action in _POWER_CYCLES and args.get("node") == node:
+                self.ends[index] = (item.t_us + self.settle_us, self.ends[index][1])
+                self.nodes.pop(index)
+        for index, row in enumerate(self.rows):
+            for_ms = int(item.data.get("for_ms") or 0)
+            if not row.matches(action, args) or (for_ms and for_ms < row.get("min_for_ms", 0)):
+                continue
+            value = None
+            if index in self.bounds:
+                signal, argument, _ = self.bounds[index]
+                value = args.get(argument, self.values.get(signal))
+            elif row.get("widened_by"):
+                value = abs(args.get(row.get("widened_by"), 0))
+            if row.get("until_power_cycle"):
+                end, self.nodes[index] = _FOREVER, row.get("until_power_cycle")
+            else:
+                end = self._end(row, action, args, item.t_us, for_ms * 1000)
+            self.ends[index] = (max(end, self.ends.get(index, (0, None))[0]), value)
+
+    def _end(self, row: Row, action: str, args: Mapping[str, Any], t_us: int, for_us: int) -> int:
+        recovery = row.get("recovery_ms", 0) * 1000 + self.settle_us
+        if action == "node.restart":
+            return t_us + int(args.get("off_ms") or 0) * 1000 + self.boot_us + recovery
+        if not for_us:
+            return _FOREVER
+        if action == "node.kill":
+            recovery += self.boot_us
+        return t_us + for_us + recovery + (int(args.get("ms") or 0) * 1000 if action == "bus.delay" else 0)
+
+    def active(self, t_us: int) -> list[tuple[int, Row, Any]]:
+        """(index, row, value of its argument) for each row that is in force."""
+        return [(index, self.rows[index], value) for index, (end, value) in self.ends.items() if t_us < end]
+
+    def covers(self, t_us: int) -> bool:
+        for index, _, value in self.active(t_us):
+            if index not in self.bounds or value is None:
+                return True
+            signal, _, margin = self.bounds[index]
+            if signal not in self.values or abs(self.values[signal] - value) <= margin:
+                return True
+        return False
+
+
 class ForbiddenWhile(Rule):
     """While one condition holds, another must hold too, after a settling time."""
 
     REQUIRED = {"while", "require", "settle_ms"}
-    OPTIONAL = {"excused_by", "excused_while", "violation_ms", "commanded_by"}
+    OPTIONAL = {"excused_by", "excused_latch", "excused_while", "violation_ms", "commanded_by"}
 
     def setup(self, spec, ctx, where):
         self.trigger = Condition(spec["while"], ctx, where)
@@ -376,46 +472,57 @@ class ForbiddenWhile(Rule):
         self.violation_us = spec.get("violation_ms", 0) * 1000
         self.since, self.broken, self.bad = None, None, None
         self.entered, self.checked, self.sampled = 0, 0, False
-        self.corrupted = Excuser(ctx, ("bus.corrupt",))
-        self.faults = [check_keys(row, {"stimulus"}, {"at_most"}, where) for row in spec.get("excused_by", [])]
-        self.faulted_until = 0
+        self.corrupted = Excuser(ctx, ("bus.corrupt",), protected=True)
+        self.excuses = Excuses(spec.get("excused_by", []), ctx, where, self.settle_us)
+        self.latch_node, self.explained = spec.get("excused_latch"), False
         self.unseen = False
-        self.reason, self.after_us, self.reasons, self.reason_until = None, 0, {}, 0
+        self.reason, self.stays, self.after_us, self.reasons = None, None, 0, {}
+        self.reason_until, self.reasoned = 0, False
         if "excused_while" in spec:
-            row = check_keys(spec["excused_while"], {"when", "after_ms"}, set(), where)
+            row = check_keys(spec["excused_while"], {"when", "after_ms"}, {"stays"}, where)
             self.reason, self.after_us = Condition(row["when"], ctx, where), row["after_ms"] * 1000
+            self.stays = Condition(row["stays"], ctx, where) if "stays" in row else None
         self.command, self.command_us, self.commanded_at = None, 0, None
         if "commanded_by" in spec:
             row = check_keys(spec["commanded_by"], {"message", "within_ms"}, set(), where)
             self.command, self.command_us = ctx.message(row["message"], where).id, row["within_ms"] * 1000
 
-    def _excuses(self, item: Event) -> bool:
-        args = item.data.get("args") or {}
-        return any(item.data.get("action") == row["stimulus"]
-                   and all(key in args and args[key] <= limit for key, limit in row.get("at_most", {}).items())
-                   for row in self.faults)
+    def _excused(self, item, signals) -> bool:
+        """An injected fault explains this sample, or explained what has been latched since."""
+        self.excuses.feed(item, signals)
+        if isinstance(item, Event) and item.kind == "stimulus" and item.data.get("action") in _POWER_CYCLES:
+            if (item.data.get("args") or {}).get("node") == self.latch_node:
+                self.explained = False
+        if from_test(item):
+            return False
+        covered = self.excuses.covers(item.t_us)
+        if covered and self.latch_node and sample(item, signals, self.require.watch, self.values):
+            self.explained = self.explained or self.require.eval(self.values) is False
+        return covered or self.explained
+
+    def _reasoned(self, item, signals) -> bool:
+        """Another requirement asks for what this rule forbids, or did so just now."""
+        sample(item, signals, self.reason.watch + (self.stays.watch if self.stays else ()), self.reasons)
+        now = bool(self.reason.eval(self.reasons))
+        self.reasoned = now or bool(self.reasoned and self.stays and self.stays.eval(self.reasons))
+        if self.reasoned:
+            self.reason_until = item.t_us + self.after_us
+        return item.t_us < self.reason_until
 
     def feed(self, item, signals):
         self.corrupted.feed(item)
         t = item.t_us
-        if isinstance(item, Event) and item.kind == "stimulus" and self._excuses(item):
-            for_us = int(item.data.get("for_ms") or 0) * 1000
-            self.faulted_until = max(self.faulted_until, t + for_us + self.settle_us if for_us else _FOREVER)
+        excused = self._excused(item, signals)
         if from_test(item):
-            return
-        if t < self.faulted_until:
-            self.since, self.broken = None, None  # the injected fault holds the actuator, the software cannot move it
             return
         if isinstance(item, Frame) and signals and self.corrupted(next(iter(signals)).split(".")[0], t):
             return
-        if self.reason is not None:
-            sample(item, signals, self.reason.watch, self.reasons)
-            if self.reason.eval(self.reasons):
-                self.reason_until = t + self.after_us
-            if t < self.reason_until:
-                self.since, self.broken = None, None  # another requirement asks for what this rule forbids
-                sample(item, signals, self.trigger.watch, self.values)
-                return
+        if self.reason is not None and self._reasoned(item, signals):
+            excused = True
+        if excused:
+            self.since, self.broken = None, None
+            sample(item, signals, self.trigger.watch, self.values)
+            return
         if self.command is not None:
             if isinstance(item, Frame) and item.id == self.command:
                 self.commanded_at = t
@@ -423,7 +530,9 @@ class ForbiddenWhile(Rule):
                 self.since, self.broken = None, None  # without a command the receiver acts on its own
                 sample(item, signals, self.trigger.watch, self.values)
                 return
-        if sample(item, signals, self.trigger.watch, self.values):
+        changed = sample(item, signals, self.trigger.watch, self.values)
+        # After an excused time the condition counts again from the next sample, also of the required signal.
+        if changed or (self.since is None and sample(item, signals, self.require.watch, self.values)):
             holds = self.trigger.eval(self.values)
             if holds and self.since is None:
                 self.since, self.entered, self.sampled = t, self.entered + 1, False
@@ -566,7 +675,7 @@ class Reaction(Rule):
     again. only_when: judged only while the combination is in force at the deadline."""
 
     REQUIRED = {"trigger", "response", "limit_ms"}
-    OPTIONAL = {"armed_when", "late_ms", "latch", "unless", "only_when"}
+    OPTIONAL = {"armed_when", "late_ms", "latch", "unless", "only_when", "reset_nodes"}
 
     def setup(self, spec, ctx, where):
         self.trigger = _trigger(spec["trigger"], ctx, where)
@@ -575,9 +684,10 @@ class Reaction(Rule):
         self.limit_us = spec["limit_ms"] * 1000
         self.late_us = spec.get("late_ms", spec["limit_ms"]) * 1000
         self.latch, self.latched = spec.get("latch", False), False
+        self.reset_nodes = frozenset(spec.get("reset_nodes", ()))  # empty: a power cycle of any node releases
         self.unless = _AnyOf(spec["unless"], ctx, where) if "unless" in spec else None
         self.only_when = Combination(spec["only_when"], ctx, where) if "only_when" in spec else None
-        self.corrupted = Excuser(ctx, ("bus.corrupt",))
+        self.corrupted = Excuser(ctx, ("bus.corrupt",), protected=True)
         self.values: dict[str, float] = {}
         self.pending, self.bad = None, None
         self.aside_since = None  # set while an obligation is set aside: its start, to see whether its cause stays
@@ -592,7 +702,8 @@ class Reaction(Rule):
             if combination:
                 combination.feed(item)
         if isinstance(item, Event) and item.kind == "stimulus" and item.data.get("action") in _POWER_CYCLES:
-            self.latched = False
+            if not self.reset_nodes or (item.data.get("args") or {}).get("node") in self.reset_nodes:
+                self.latched = False
         if isinstance(item, Frame) and signals and self.corrupted(next(iter(signals)).split(".")[0], t):
             signals = None  # a receiver must discard it, so it neither triggers nor answers
         if not from_test(item) and sample(item, signals, self.response.condition.watch, self.values):
@@ -630,8 +741,8 @@ class Reaction(Rule):
                 self.pending = None
                 return True
             return False
-        # A second fault that starts before even a late response was due also takes the obligation away.
-        end = self.unless.until(self.pending + self.late_us) if self.unless else None
+        # The second fault must be there before the limit: the allowance for a late response widens no excuse.
+        end = self.unless.until(deadline) if self.unless else None
         if end is None:
             return False
         if end >= _FOREVER:
@@ -715,30 +826,12 @@ class Agreement(Rule):
         self.history: deque[tuple[int, float]] = deque()
         self.armed, self.checked, self.bad = self.armed_when is None, 0, None
         self.excused, self.message = Excuser(ctx), self.claim.split(".")[0]
-        optional = {"with", "min_for_ms", "until_power_cycle"}
-        self.faults = [check_keys(row, {"stimulus"}, optional, where) for row in spec.get("excused_by", [])]
-        self.faulted_until, self.faulted_node = 0, None
-
-    def _fault(self, item: Event) -> None:
-        args, action = item.data.get("args") or {}, item.data.get("action")
-        if action in _POWER_CYCLES and self.faulted_node and args.get("node") == self.faulted_node:
-            self.faulted_until, self.faulted_node = item.t_us + self.delay_us, None
-        for row in self.faults:
-            wanted = row.get("with", {}).items()
-            if action == row["stimulus"] and all(args.get(k) == v for k, v in wanted):
-                for_us = int(item.data.get("for_ms") or 0) * 1000
-                if for_us and for_us < row.get("min_for_ms", 0) * 1000:
-                    continue
-                end = item.t_us + for_us + self.delay_us if for_us else _FOREVER
-                if "until_power_cycle" in row:
-                    end, self.faulted_node = _FOREVER, row["until_power_cycle"]
-                self.faulted_until = max(self.faulted_until, end)
+        self.excuses = Excuses(spec.get("excused_by", []), ctx, where, self.delay_us)
 
     def feed(self, item, signals):
         t = item.t_us
         self.excused.feed(item)
-        if isinstance(item, Event) and item.kind == "stimulus":
-            self._fault(item)
+        self.excuses.feed(item, signals)
         if sample(item, signals, (self.truth,), self.values):
             value = self.values[self.truth]
             self.history.append((t, abs(value) if self.absolute else value))
@@ -748,11 +841,16 @@ class Agreement(Rule):
                 self.armed = True
         if from_test(item) or not sample(item, signals, (self.claim,), self.values):
             return
-        if t < self.startup_us or not self.history or t < self.faulted_until or self.excused(self.message, t):
+        if t < self.startup_us or not self.history or self.excused(self.message, t):
             return
-        claim = self.values[self.claim]
+        claim, widened = self.values[self.claim], 0
+        for _, row, value in self.excuses.active(t):
+            if row.get("widened_by"):
+                widened = max(widened, value)
+            elif row.get("claim") is None or row.get("claim") == claim:
+                return
         low, high = min(value for _, value in self.history), max(value for _, value in self.history)
-        tolerance = max(self.tolerance, self.share * max(abs(low), abs(high)))
+        tolerance = max(self.tolerance, self.share * max(abs(low), abs(high))) + widened
         self.checked += 1
         if not low - tolerance <= claim <= high + tolerance and self.bad is None:
             self.bad = self.verdict(Status.FAIL, t, f"{self.claim} is {claim}, truth {low} to {high}",
@@ -901,6 +999,7 @@ class CycleTime(PerMessage):
         self.nodes: frozenset[str] | None = None
         self.allowed: Mapping[str, float] = {}
         self.intervals: dict[str, int] = {}
+        self.before: dict[str, int] = {}  # the frame before the last one
         self.late: dict[str, list[tuple[int, str, dict[str, Any]]]] = {}
 
     def feed(self, item, signals):
@@ -928,6 +1027,10 @@ class CycleTime(PerMessage):
         since, seen = self._counted_from(name, last), last
         if since != last:
             low, last = 0, since  # after a disturbance only the wait for the next frame counts
+        previous, self.before[name] = self.before.get(name), seen
+        # On a late host the frame after a late one comes early: both together still cover two periods.
+        if self.allowed and t - last < low and previous is not None and t - previous >= 2 * low:
+            return
         if not low <= t - last <= high:
             window = self.outages.explains_interval(info, seen, t)
             if window:
@@ -935,7 +1038,7 @@ class CycleTime(PerMessage):
                 return
             text, evidence = f"interval {(t - last) / 1000} ms, period {info.period_ms} ms", {
                 "interval_us": t - last, "period_ms": info.period_ms}
-            if self.allowed and t - last <= self.allowed["max_ms"] * 1000:
+            if self.allowed and high < t - last <= self.allowed["max_ms"] * 1000:
                 self.late.setdefault(name, []).append((t, text, evidence))
             else:
                 self.fail(name, t, text, evidence, "period")
@@ -1260,7 +1363,7 @@ class SwitchedOn(Rule):
         self.forbid = Condition(spec["forbid"], ctx, where)
         self.within_us, self.hold_us = spec["within_ms"] * 1000, spec["hold_ms"] * 1000
         self.after = [_StimulusTrigger(row, ctx, where) for row in spec.get("also_after", [])]
-        self.corrupted = Excuser(ctx, ("bus.corrupt",))
+        self.corrupted = Excuser(ctx, ("bus.corrupt",), protected=True)
         self.values: dict[str, float] = {}
         self.was_on, self.opened_at, self.since, self.bad = None, None, None, None
         self.closed, self.checked = 0, 0

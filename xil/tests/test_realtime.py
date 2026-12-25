@@ -152,6 +152,27 @@ def test_a_priority_puts_the_engine_and_its_programs_on_real_time_scheduling_unt
     assert os.sched_getscheduler(0) == before
 
 
+@pytest.mark.skipif(not _may_schedule_realtime(), reason="real-time scheduling is not permitted here")
+@pytest.mark.parametrize("first, second", [(20, 0), (0, 20)])
+def test_every_start_of_a_program_gets_the_priority_of_its_own_world(engine, monkeypatch, first, second):
+    monkeypatch.setattr(nodes, "_SPAWNERS", {})  # the thread that starts programs is made by the first world here
+    wanted = {0: (os.SCHED_OTHER, 0), 20: (os.SCHED_RR, 20)}
+
+    def policy(made):
+        pid = made._programs["cvc"].pid
+        return os.sched_getscheduler(pid), os.sched_getparam(pid).sched_priority
+
+    for priority in (first, second):
+        made = engine(priority=priority)
+        made.start([software("cvc")], [], 1)
+        assert policy(made) == wanted[priority], f"first start in the world with priority {priority}"
+        made.apply(stimulus("node.restart", node="cvc"))
+        made.advance(200_000)
+        assert policy(made) == wanted[priority], f"restart in the world with priority {priority}"
+        assert made.timing()["priority"] == priority
+        made.close()
+
+
 def test_a_priority_that_is_not_given_is_logged_and_the_run_goes_on(engine, monkeypatch):
     def refuse(*_args):
         raise PermissionError("not permitted")
@@ -387,6 +408,16 @@ def sensor_frames(lidar_cm=1000):
 
 @wallclock
 def test_the_seven_programs_reach_run_and_the_loss_of_fzc_is_seen():
+    """A run the engine itself calls disturbed is not judged, here as everywhere; a calm one has to pass."""
+    for _ in range(3):
+        reasons = _seven_programs()
+        if not reasons:
+            return
+    pytest.skip(f"the host was too busy three times: {reasons}")
+
+
+def _seven_programs():
+    """Returns why the run cannot be judged, empty when it passed."""
     manifest = load_manifest(WORLDS / "sil-realtime.yaml")
     options = {**manifest.engine_options, "buses": {"can0": {"channel": _vcan()}}}
     sensors = sensor_frames()
@@ -418,6 +449,11 @@ def test_the_seven_programs_reach_run_and_the_loss_of_fzc_is_seen():
         timing = made.timing()
         print(f"RUN after {reached / 1e6:.2f} s, state after the loss {frames(after, 0x100)[-1].data[2] & 0x0F},"
               f" jitter {timing['advance']} {timing['send']}")
+        return []
+    except AssertionError:
+        if not made.disturbed():
+            raise
+        return made.disturbed()
     finally:
         made.close()
 

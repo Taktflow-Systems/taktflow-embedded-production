@@ -239,6 +239,11 @@ def motion_streams(name):
                     *held(210, 300, motor_temp_c=70, relay_closed=relay)]
         return {PASS: (tripped(2, 1), 300), FAIL: (tripped(2, 0), 300), OPEN: (tripped(2, 0)[:2], 205),
                 NA: (tripped(1, 0), 300)}
+    if name.endswith("_force"):
+        near, full = (0.4, 50) if name == "obstacle_braking_force" else (0.1, 100)
+        flow = obstacle(near, 0, end_ms=1300)
+        return {PASS: (obstacle(near, full), 2000), FAIL: (obstacle(near, 10), 2000), OPEN: (flow, 1300),
+                NA: (obstacle(10.0, 0), 2000)}
     if name.startswith("obstacle_"):
         base = [mode(900, RUN), truth(900, obstacle_m=10.0, brake_pct=0, drive_torque_nm=1.0)]
         near = base + [truth(1000, obstacle_m=0.15, brake_pct=0, drive_torque_nm=1.0)]
@@ -268,6 +273,11 @@ DERIVED = ("cvc_heartbeat_loss", "fzc_heartbeat_loss", "rzc_heartbeat_loss", "em
            "emergency_stop_broadcast", "overcurrent_cutoff", "overtemperature_cutoff", "steering_fault_reaction",
            "brake_fault_reaction", "brake_fault_event_reaction", "no_torque_in_safe_state", "no_torque_with_open_relay")
 SECOND_LINE = ("sc_hang_relay_open", "brake_fault_backup")  # their limits come from the remaining path
+
+
+def obstacle(distance, brake, end_ms=2000, relay=1):
+    return [mode(900, RUN), truth(900, obstacle_m=10.0, brake_pct=0, drive_torque_nm=1.0, relay_closed=relay),
+            *held(1000, end_ms, obstacle_m=distance, brake_pct=brake, drive_torque_nm=0.0, relay_closed=relay)]
 
 
 def streams(name):
@@ -889,9 +899,10 @@ def test_a_lost_heartbeat_is_set_aside_only_with_the_sc_and_a_second_fault(node)
     assert rule(name, lost(node, SC_FREEZE, second, end_ms=3000), 3000) is FAIL  # the watchdog is over
 
 
-def test_a_second_fault_that_comes_before_a_late_response_was_due_counts():
+def test_a_second_fault_counts_only_when_it_comes_before_the_limit_of_the_requirement():
     second = stimulus(1000, "node.kill", node="rzc")
-    assert rule("rzc_heartbeat_loss", lost("RZC", second, stimulus(1120, "node.freeze", node="sc")), 1400) is not FAIL
+    assert rule("rzc_heartbeat_loss", lost("RZC", second, stimulus(1090, "node.freeze", node="sc")), 1400) is not FAIL
+    assert rule("rzc_heartbeat_loss", lost("RZC", second, stimulus(1120, "node.freeze", node="sc")), 1400) is FAIL
     assert rule("rzc_heartbeat_loss", lost("RZC", second, stimulus(1300, "node.freeze", node="sc")), 1400) is FAIL
 
 
@@ -984,3 +995,195 @@ def test_an_obstacle_that_is_ignored_fails_and_one_outside_the_zone_asks_nothing
 
     assert rule(name, seen(near), 1400) is FAIL
     assert rule(name, seen(0.6), 1400) is NA
+
+
+# Third review U1 to U7 and U9: each excuse hid a violation. FAIL without the second stimulus, and still FAIL with it.
+
+@pytest.mark.parametrize("node", ["CVC", "FZC", "RZC"])
+def test_an_sc_fault_after_the_deadline_does_not_take_a_lost_heartbeat_away(node):
+    name = f"{node.lower()}_heartbeat_loss"
+    hang = stimulus(1200, "node.freeze", for_ms=10, node="sc")
+    silent = stimulus(1000, "node.freeze", for_ms=450, node=node.lower())
+    assert rule(name, lost(node, silent, end_ms=1600, back_at=1450), 1600) is FAIL
+    assert rule(name, lost(node, silent, hang, end_ms=1600, back_at=1450), 1600) is FAIL
+    dead = stimulus(1000, "node.kill", node=node.lower())
+    assert rule(name, lost(node, dead, stimulus(1204, "node.kill", node="sc")), 1600) is FAIL
+
+
+def test_only_a_fault_that_can_silence_the_node_is_the_second_one_of_a_lost_heartbeat():
+    name = "cvc_heartbeat_loss"
+    for unrelated in (stimulus(1000, "bus.drop", for_ms=500, id=0x220), stimulus(1000, "node.restart", node="icu"),
+                      stimulus(1000, "node.freeze", for_ms=1, node="cvc"),
+                      stimulus(1000, "bus.drop", for_ms=1, id=0x10),
+                      stimulus(1000, "bus.delay", for_ms=500, id=0x10, ms=5)):
+        assert rule(name, lost("CVC", SC_RESTART, unrelated), 1400) is FAIL, unrelated
+    for cause in (stimulus(1000, "bus.drop", for_ms=500, id=0x10), stimulus(1000, "bus.flood", for_ms=500, id=0x5),
+                  stimulus(1000, "bus.delay", for_ms=500, id=0x10, ms=300)):
+        assert rule(name, lost("CVC", SC_RESTART, cause), 1400) is not FAIL, cause
+
+
+def brake_fault_long(*stimuli):
+    return [mode(900, RUN), truth(900, relay_closed=1), *stimuli,
+            *[frame(t, "Brake_Status", BrakeFaultStatus=1) for t in range(4000, 6000, 50)], truth(6000, relay_closed=1)]
+
+
+def test_a_cvc_freeze_of_1_ms_does_not_excuse_a_brake_fault_the_cvc_ignores():
+    name = "brake_fault_reaction"
+    restart = stimulus(1000, "node.restart", node="sc", off_ms=0)
+    assert rule(name, brake_fault_long(), 6100) is FAIL
+    assert rule(name, brake_fault_long(restart, stimulus(1100, "node.freeze", for_ms=1, node="cvc")), 6100) is FAIL
+    assert rule(name, brake_fault_long(restart, stimulus(3900, "node.freeze", for_ms=500, node="cvc")), 6100) is not FAIL
+
+
+def test_an_rzc_freeze_of_1_ms_does_not_excuse_lost_torque():
+    items = [mode(900, RUN), truth(900, relay_closed=1, drive_torque_nm=0.0, brake_pct=0),
+             frame(1000, "Torque_Request", Command_pct=50), *held(1000, 1400, drive_torque_nm=0.0)]
+    blink = stimulus(1000, "node.freeze", for_ms=1, node="rzc")
+    assert rule("drive_torque_lost", items + [SC_RESTART, blink], 1400) is FAIL
+
+
+def warm_trip(*stimuli, opens_at=5000, end_ms=5400, extra=()):
+    """A warm motor; the SC opens the relay with FaultReason 2 at opens_at."""
+    return [truth(100, motor_temp_c=70, relay_closed=1), *stimuli, *extra,
+            frame(opens_at, "SC_Status", FaultReason=2),
+            *[truth(t, motor_temp_c=70, relay_closed=0) for t in range(opens_at + 10, end_ms, 10)]]
+
+
+@pytest.mark.parametrize("unrelated", [
+    stimulus(50, "bus.drop", id=0x220), stimulus(50, "node.restart", node="icu", off_ms=0),
+    stimulus(50, "bus.drop", for_ms=100, id=0x100), stimulus(50, "plant.creep_current", current_ma=100),
+    stimulus(50, "plant.sensor_bias", sensor="steer_raw", offset=2000),
+    stimulus(50, "node.freeze", for_ms=100, node="rzc")])
+def test_a_derating_trip_is_not_excused_by_what_cannot_reach_the_sc_check(unrelated):
+    assert rule("derating_opens_relay", warm_trip(), 5400) is FAIL
+    assert rule("derating_opens_relay", warm_trip(unrelated), 5400) is FAIL
+
+
+@pytest.mark.parametrize("cause", [
+    stimulus(4900, "bus.drop", for_ms=200, id=0x101), stimulus(4900, "bus.inject", for_ms=200, id=0x301),
+    stimulus(4900, "node.restart", node="sc", off_ms=0), stimulus(4900, "node.freeze", for_ms=200, node="cvc"),
+    stimulus(4900, "plant.sensor_bias", for_ms=200, sensor="motor_current_ma", offset=2000)])
+def test_a_derating_trip_is_excused_by_a_fault_of_the_sc_check_and_while_the_relay_stays_open(cause):
+    assert rule("derating_opens_relay", warm_trip(cause, end_ms=9000), 9000) is not FAIL
+
+
+def test_after_the_recovery_and_a_power_cycle_a_derating_trip_is_judged_again():
+    cause = stimulus(500, "bus.drop", for_ms=200, id=0x101)
+    assert rule("derating_opens_relay", warm_trip(cause), 5400) is FAIL
+    stall = stimulus(4100, "plant.stall", for_ms=500)  # over 400 ms before the trip: the current is long back
+    assert rule("derating_opens_relay", warm_trip(stall), 5400) is FAIL
+
+
+def test_a_frozen_sc_explains_only_a_claim_of_an_energized_relay():
+    freeze = stimulus(500, "node.freeze", for_ms=1700, node="sc")
+
+    def claim(value, closed, *stimuli):
+        return [*held(100, 7100, relay_closed=closed), *stimuli, frame(7000, "SC_Status", RelayEnergized=value)]
+
+    name = "relay_status_agrees"
+    assert rule(name, claim(0, 1), 7100) is FAIL
+    assert rule(name, claim(0, 1, freeze), 7100) is FAIL
+    assert rule(name, claim(1, 0, freeze), 7100) is not FAIL
+
+
+def safe_torque(current, *stimuli):
+    return [mode(100, SAFE_STOP), *stimuli,
+            *[truth(t, drive_torque_nm=0.013, motor_current_ma=current) for t in range(200, 500, 10)]]
+
+
+def test_a_creep_excuses_only_its_own_current_and_only_while_it_lasts():
+    name = "no_torque_in_safe_state"
+    creep = stimulus(100, "plant.creep_current", current_ma=1)
+    assert rule(name, safe_torque(450), 500) is FAIL
+    assert rule(name, safe_torque(450, creep), 500) is FAIL
+    over = stimulus(100, "plant.creep_current", for_ms=50, current_ma=450)
+    assert rule(name, safe_torque(450, over), 500) is FAIL
+    assert rule(name, safe_torque(450, stimulus(100, "plant.creep_current", current_ma=450)), 500) is not FAIL
+
+
+@pytest.mark.parametrize("name, distance, weak, full", [
+    ("obstacle_braking_force", 0.4, 10, 50), ("obstacle_emergency_force", 0.1, 50, 100)])
+def test_the_full_force_of_the_zone_is_asked_for(name, distance, weak, full):
+    assert rule(name, obstacle(distance, weak), 2000) is FAIL
+    assert rule(name, obstacle(distance, full), 2000) is PASS
+    assert rule(name, obstacle(0.6, 0), 2000) is NA
+    assert rule(name, obstacle(distance, 0, relay=0), 2000) is NA  # no supply: brake_with_open_relay speaks
+    stuck = stimulus(500, "plant.brake_stuck", pct=0)
+    assert rule(name, obstacle(distance, 0) + [stuck], 2000) is not FAIL
+    short = [mode(900, RUN), truth(900, obstacle_m=10.0, brake_pct=0, relay_closed=1),
+             truth(1000, obstacle_m=distance, brake_pct=0), truth(1100, obstacle_m=10.0, brake_pct=0),
+             truth(2000, obstacle_m=10.0, brake_pct=0)]
+    assert rule(name, short, 2000) is NA
+
+
+def test_an_obstacle_excuses_a_brake_only_after_it_was_inside_the_zone():
+    def braked(*distances):
+        items = [mode(100, RUN), *commands(100, 3000, 0), truth(100, brake_pct=0, obstacle_m=10.0)]
+        step = 2000 // len(distances)
+        for index, distance in enumerate(distances):
+            start = 1000 + index * step
+            items += every(10, start + step, lambda t: truth(t, brake_pct=50, obstacle_m=distance), start_ms=start)
+        return items
+
+    name = "no_brake_without_command"
+    assert rule(name, braked(0.58), 3000) is FAIL
+    assert rule(name, braked(0.4, 0.58), 3000) is not FAIL
+
+
+def test_a_brake_that_stays_after_the_commands_come_back_is_still_judged():
+    items = [mode(100, RUN), *commands(100, 1000, 0), *commands(1300, 2600, 0), *held(1000, 2600, brake_pct=60)]
+    assert rule("no_brake_without_command", items, 2600) is FAIL
+
+
+@pytest.mark.parametrize("name, stimulus_name, signal, value, argument", [
+    ("brake_in_safe_state", "plant.brake_stuck", "brake_pct", 0, {"pct": 60}),
+    ("steering_centred_in_safe_state", "plant.steer_stuck", "steer_deg", 30, {"deg": -5})])
+def test_a_stuck_actuator_excuses_only_the_position_it_is_stuck_at(name, stimulus_name, signal, value, argument):
+    other = {key: value for key in argument}
+    items = [mode(10, SAFE_STOP), *[truth(t, relay_closed=1, speed_mps=1.0, **{signal: value})
+                                    for t in range(100, 2500, 10)]]
+    assert rule(name, items + [stimulus(1, stimulus_name, **argument)], 2500) is FAIL
+    assert rule(name, items + [stimulus(1, stimulus_name, **other)], 2500) is not FAIL
+
+
+def test_a_small_bias_excuses_only_a_claim_that_far_from_the_truth():
+    name = "motor_speed_agrees"
+    items = [truth(t, motor_rpm=1500) for t in range(1000, 1300, 10)]
+    bias = stimulus(1100, "plant.sensor_bias", sensor="motor_rpm", offset=50)
+    assert rule(name, items + [bias, frame(1200, "Motor_Status", MotorSpeed_RPM=0)], 1300) is FAIL
+    assert rule(name, items + [bias, frame(1200, "Motor_Status", MotorSpeed_RPM=1690)], 1300) is PASS
+
+
+def test_a_creep_below_the_trigger_level_or_one_that_ended_is_no_shorted_bridge():
+    small = stimulus(1000, "plant.creep_current", current_ma=100)
+    assert rule("uncommanded_current", shorted(2000, small, HANG), 2000) is FAIL
+    assert rule("overcurrent_cutoff", shorted(2000, stimulus(1000, "plant.creep_current", current_ma=3000), HANG),
+                2000) is FAIL
+    ended = stimulus(1000, "plant.overcurrent", for_ms=50, current_ma=28000)
+    assert rule("uncommanded_current", shorted(2000, ended, HANG), 2000) is FAIL
+
+
+def test_a_corrupted_message_without_protection_still_counts():
+    spec = {"id": "warm", "kind": "reaction", "requirement": "SG-006", "why": "test",
+            "trigger": {"when": {"signal": "Motor_Temperature.WindingTemp1_C", "ge": 100}},
+            "response": {"signal": "truth.drive_torque_nm", "abs_le": 0.01}, "limit_ms": 100}
+    items = [stimulus(500, "bus.corrupt", id=0x302, byte=7, xor=1), truth(900, drive_torque_nm=1.0),
+             frame(1000, "Motor_Temperature", WindingTemp1_C=120), truth(1300, drive_torque_nm=1.0)]
+    assert play(build_rules([spec], CTX)[0], items, 1300)[0].status is FAIL
+
+
+def test_only_a_restart_of_the_holder_releases_a_latched_reaction():
+    base = [mode(900, RUN), truth(900, relay_closed=1), stimulus(1000, "driver.estop", active=True),
+            truth(1050, relay_closed=0)]
+    for node, expected in (("icu", FAIL), ("cvc", PASS)):
+        items = base + [stimulus(1500, "node.restart", node=node, off_ms=0), truth(2000, relay_closed=1)]
+        assert rule("emergency_stop_request", items, 2100) is expected
+
+
+def test_an_early_frame_is_not_forgiven_as_late():
+    allowed = {"count": 3, "share": 0.01, "max_ms": 2000}
+    items = [(Event(0, "world", "w", {"nodes": list(NODES), "late_intervals": allowed}), None)]
+    items += [frame(t, "Battery_Status") for t in (0, 1000, 2000, 3000, 3000.5, 4000)]
+    judge = build_rules([SPECS["cycle_time"]], CTX)[0]
+    found = {v.signature for v in play(judge, items, 4500) if v.status is FAIL}
+    assert "cycle_time:Battery_Status" in found

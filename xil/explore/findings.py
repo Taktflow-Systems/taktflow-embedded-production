@@ -16,13 +16,20 @@ from xil.scenario import Scenario, dump, load
 
 SCHEMA = "xil.finding/1"
 MORE_SCENARIOS = 5  # further scenarios kept per finding: one signature may have several causes
+MORE_CAUSES = 40  # beyond these only a scenario whose set of actions is new is kept, up to this many
 
 
 def folder_name(signature: str) -> str:
     return hashlib.sha256(signature.encode()).hexdigest()[:16]
 
 
+REPO = Path(__file__).resolve().parents[2]
+
+
 def _argument(path: Path) -> str:
+    """Relative inside the repository, where the command is run: it then holds on another computer."""
+    if path.resolve().is_relative_to(REPO):
+        path = path.resolve().relative_to(REPO)
     text = path.as_posix()
     return f'"{text}"' if " " in text else text
 
@@ -82,13 +89,16 @@ class Findings:
 
     def _keep_more(self, row: dict[str, Any], scenario: Scenario) -> None:
         more = row.setdefault("more", [])
-        if len(more) >= MORE_SCENARIOS or scenario.id in (row["original_id"], row["scenario_id"], *more):
+        seen, actions = row.setdefault("more_actions", []), _actions(scenario)
+        if scenario.id in (row["original_id"], row["scenario_id"], *more):
+            return
+        if len(more) >= MORE_SCENARIOS and (actions in seen or len(more) >= MORE_CAUSES):
             return
         folder = self.folder / row["id"] / "more"
         folder.mkdir(parents=True, exist_ok=True)
         dump(scenario, folder / f"{scenario.id}.yaml")
         more.append(scenario.id)
-        row.setdefault("more_actions", []).append(_actions(scenario))
+        seen.append(actions)
 
     def set_shrunk(self, signature: str, scenario: Scenario, runs: int, complete: bool,
                    shown: Mapping[str, Any] | None = None) -> None:

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import random
 import signal
+import sys
 import threading
 import time
 from collections import deque
@@ -88,6 +89,8 @@ class Campaign:
                 raise CampaignError("a world on wall-clock time runs with one worker only")
             self.workers = 1
         self.build = {"commit": commit_id(), "dirty": dirty_flag(), "profile_files": files}
+        if not self.build["commit"]:
+            print("xil: the commit under test is unknown, findings will not name it: set XIL_COMMIT", file=sys.stderr)
         self.programs: dict[str, str] = {}
         self.state.mkdir(parents=True, exist_ok=True)
         self.store = self.state / "store"
@@ -337,7 +340,7 @@ class Campaign:
             if job.get("branched"):
                 self.branched += 1
                 self._branch_streak = 0
-            self._judged(scenario, payload, job.get("branched", False))
+            self._judged(scenario, payload, job.get("branched", False), job.get("repeated_us", 0))
 
     def _give_back(self, job: dict[str, Any]) -> None:
         """Scenarios of a batch without a result run later, plain."""
@@ -356,10 +359,11 @@ class Campaign:
             last = payload["detail"].strip().splitlines()[-1]
             self.branching_off = f"{self._branch_streak} kept worlds failed in a row, last: {last}"
 
-    def _judged(self, scenario: Scenario, outcome: dict[str, Any], branched: bool = False) -> None:
+    def _judged(self, scenario: Scenario, outcome: dict[str, Any], branched: bool = False,
+                repeated_us: int = 0) -> None:
         self.total_runs += 1
         second = outcome.get("second")
-        self._add_time(outcome["simulated_us"] + (second["simulated_us"] if second else 0))
+        self._add_time(outcome["simulated_us"] - repeated_us + (second["simulated_us"] if second else 0))
         self.counts[outcome["status"]] += 1
         new = self.coverage.add(outcome["features"], self.total_runs, self.simulated_us)
         if scenario.id in self.corpus.entries:

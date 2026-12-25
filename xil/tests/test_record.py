@@ -5,6 +5,7 @@ import csv
 import dataclasses
 import gzip
 import json
+import os
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 
@@ -342,3 +343,75 @@ def test_compare_aligns_runs_of_an_engine_that_is_not_reproducible(store):
     _, folder = record(store, engine="Uneven", keep="all")
     found = compare(folder, folder, STATES, "toy")
     assert found.frames_compared is False
+
+
+def unindexed(store, count):
+    """Run folders as a writer leaves them when it is killed between the rename and the index row."""
+    runs = [record(store, keep="all")[1] for _ in range(count)]
+    with store._index() as db:
+        db.executemany("DELETE FROM runs WHERE run_id = ?", [(run.name,) for run in runs])
+    return runs
+
+
+def test_trim_removes_run_folders_that_have_no_index_row(store):
+    runs = unindexed(store, 4)
+    store.trim(0, {})
+    assert not [run for run in runs if run.exists()] and store.list() == []
+
+
+def test_trim_keeps_an_unindexed_run_that_a_finding_needs(store):
+    runs = unindexed(store, 2)
+    store.trim(0, {"not_reproducible:x": from_dict(SCENARIO).id})
+    [row] = store.list()
+    assert row["run_id"] in {run.name for run in runs}
+
+
+def test_trim_removes_an_old_damaged_folder_and_leaves_a_young_one(store):
+    old, young = (record(store, keep="all")[1] for _ in range(2))
+    for run in (old, young):
+        (run / "run.json").write_text("{", encoding="utf-8")
+        with store._index() as db:
+            db.execute("DELETE FROM runs WHERE run_id = ?", (run.name,))
+    os.utime(old, (1, 1))
+    store.trim(0, {})
+    assert not old.exists() and young.exists()
+
+
+def resaved(store, frames_of):
+    """A stored wall-clock run whose frames are what frames_of makes of those of one toy run."""
+    folder = record(store, engine="toy_wall", keep="all")[1]
+    run = load_run(folder)
+    events = [item for item in run.items() if not isinstance(item, Frame)]
+    return store.folder / store.save(run.record, [*events, *frames_of])
+
+
+def counted(store, cyclic, event):
+    """A wall-clock run with that many frames on two identifiers, all of equal content, one per millisecond."""
+    return resaved(store, [Frame(1000 * (n + 1), "can0", can_id, b"", "a")
+                           for can_id, count in ((0x700, cyclic), (0x701, event)) for n in range(count)])
+
+
+COUNTS = Tolerances(message_share=0.05, message_slack=3, event_slack=1)
+
+
+@pytest.mark.parametrize("a, b, tolerances, outside", [
+    ((100, 1), (100, 200), Tolerances(), ["can0:0x701"]),
+    ((100, 1), (100, 200), COUNTS, ["can0:0x701"]),
+    ((100, 2), (104, 3), COUNTS, []),
+    ((200, 2), (191, 2), COUNTS, []),
+    ((100, 2), (80, 2), COUNTS, ["can0:0x700"]),
+    ((100, 2), (100, 4), COUNTS, ["can0:0x701"]),
+    ((100, 0), (100, 1), COUNTS, ["can0:0x701"]),
+])
+def test_message_counts_are_part_of_same(store, a, b, tolerances, outside):
+    found = compare(counted(store, *a), counted(store, *b), tolerances, "toy")
+    assert found.outside_messages == outside and found.same == (not outside)
+    assert all(f"message outside tolerance: {name}" in found.text() for name in outside)
+
+
+def test_many_frames_without_a_steady_cycle_are_events(store):
+    def bursts(count):
+        times = [1000 * (100 * (n // 4) + n % 4 + 1) for n in range(count)]
+        return resaved(store, [Frame(t, "can0", 0x701, b"", "a") for t in times])
+
+    assert compare(bursts(20), bursts(23), COUNTS, "toy").outside_messages == ["can0:0x701"]

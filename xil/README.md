@@ -140,7 +140,7 @@ the profile and the files it names, such as the DBC). After shrinking, `trace_ha
 four keys describe the run of the shrunk scenario. An empty `commit` means git could not read the tree: set
 `XIL_COMMIT`.
 
-`signature` of an engine finding is `engine:hang`, `engine:died` or `engine:<Exception>:<cause>`; the cause is the
+`signature` of an engine finding is `engine:hang`, `engine:died:<exit code>` or `engine:<Exception>:<cause>`; the cause is the
 first line of the message without numbers and paths. Shrinking keeps the signature and the `reason` of the failure
 (`Verdict.reason` of the judge, else the message without numbers).
 

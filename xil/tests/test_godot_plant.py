@@ -406,6 +406,20 @@ def test_the_ray_cast_sees_a_placed_obstacle_and_steering_turns_the_car(godot):
 
 
 @real
+@pytest.mark.parametrize("distance_m, duty", [(0.6, 60.0), (0.6, 100.0), (3.0, 100.0)])
+def test_a_car_driven_into_the_block_never_reads_clear(godot, distance_m, duty):
+    """The ray starts on the front face of the car: at the impact that point is in or on the block."""
+    godot.reset(3)
+    godot.apply(Stimulus("env.obstacle", {"distance_m": distance_m}))
+    seen = []
+    for index in range(500):
+        godot.step(index * 10_000, {**DRIVE, "motor_duty_pct": duty})
+        seen.append(godot.truth()["obstacle_m"])
+    touched = next(index for index, value in enumerate(seen) if value < 0.1)
+    assert max(seen[touched:]) < 0.3, f"at step {touched} and after: {[v for v in seen[touched:] if v >= 0.3][:5]}"
+
+
+@real
 def test_the_simulator_refuses_a_step_out_of_order(godot):
     godot.reset(3)
     godot.step(0, {})

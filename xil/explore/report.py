@@ -16,6 +16,8 @@ SCHEMA = "xil.known-findings/1"
 
 Known = dict[str, list["set[str] | None"]]
 NEW_CAUSE = "known signature, new cause"
+# How the vehicle is driven is in nearly every scenario: sharing it does not make two causes the same.
+DRIVING = frozenset({"driver.pedal", "env.grade"})
 
 
 def known_findings(path: Path) -> Known:
@@ -46,9 +48,11 @@ def known_as(row: dict[str, Any], known: Known) -> str:
     for actions in accepted:
         if actions is None:
             return "yes"
-        # The shrunk scenario is the cause. A further, unshrunk one sharing no action with it must be another.
+        # The shrunk scenario is the cause. A further, unshrunk one sharing no causing action must be another.
         others = [set(more) for more in row.get("more_actions", [])]
-        if set(row.get("actions", [])) <= actions and all(not more or more & actions for more in others):
+        causes = actions - DRIVING
+        if set(row.get("actions", [])) <= actions and all(
+                not more or (more & causes if causes else more <= actions) for more in others):
             return "yes"
     return NEW_CAUSE
 

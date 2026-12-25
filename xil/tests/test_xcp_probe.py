@@ -147,6 +147,37 @@ def test_a_master_reads_long_values_in_pieces_and_reports_a_silent_slave():
         master.upload(0x5555_0000_0000, 1)
 
 
+def stalling(delays: list[float]):
+    """A slave that answers each request after the next of the delays; its reply tells the address that was asked."""
+    replies = queue.Queue()
+
+    def send(request):
+        delay = delays.pop(0) if delays else 0.0
+        reply = b"\xff" + request[4:8] + bytes(3)
+        if delay:
+            threading.Timer(delay, replies.put, (reply,)).start()
+        else:
+            replies.put(reply)
+
+    return send, replies
+
+
+def test_a_slave_that_stalls_for_a_moment_is_no_error():
+    """A program on a loaded host answers late: 150 ms must not count as a lost request."""
+    send, replies = stalling([0.0, 0.15])
+    master = xcp.XcpMaster(send, replies)
+    master.upload(0x11223344, 4)
+    assert master.upload(0x55667788, 4) == bytes.fromhex("55667788")
+
+
+def test_a_reply_that_comes_after_the_deadline_is_not_the_answer_to_the_next_request():
+    send, replies = stalling([0.15, 0.08])  # in order, as a slave answers
+    master = xcp.XcpMaster(send, replies, timeout_s=0.1)
+    with pytest.raises(xcp.XcpError, match="no answer"):
+        master.upload(0x11111111, 4)
+    assert master.upload(0x22222222, 4) == bytes.fromhex("22222222")
+
+
 def test_the_engine_polls_a_node_over_xcp_and_keeps_the_frames_out_of_the_trace(tmp_path):
     channel = f"xil-{uuid.uuid4().hex}"
     image = build_elf(tmp_path / "board.elf", {"speed": (BASE, 2), "temps": (BASE + 2, 12)}, build_id=BUILD_ID)
