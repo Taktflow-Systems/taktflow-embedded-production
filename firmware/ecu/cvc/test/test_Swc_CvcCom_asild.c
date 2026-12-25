@@ -54,6 +54,18 @@ typedef uint8           Std_ReturnType;
 
 /* RTE signal IDs (mirrors Cvc_App.h aliases) needed by bridge/TX code */
 #define CVC_SIG_PEDAL_FAULT       19u
+#define CVC_COM_RX_SC_STATUS       2u
+#define CVC_COM_SIG_SC_STATUS_ALIVE_COUNTER   71u
+#define CVC_COM_RX_FZC_HEARTBEAT   0u
+#define COM_SIGNAL_QUALITY_FRESH   0u
+#define CVC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS  63u
+#define CVC_FZC_HB_FAULT_STEER  0x01u
+#define CVC_FZC_HB_FAULT_BRAKE  0x02u
+#define CVC_COM_RX_FZC_HEARTBEAT   0u
+#define COM_SIGNAL_QUALITY_FRESH   0u
+#define CVC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS  63u
+#define CVC_FZC_HB_FAULT_STEER  0x01u
+#define CVC_FZC_HB_FAULT_BRAKE  0x02u
 #define CVC_SIG_VEHICLE_STATE     20u
 #define CVC_SIG_TORQUE_REQUEST    21u
 #define CVC_SIG_ESTOP_ACTIVE      22u
@@ -174,6 +186,14 @@ Std_ReturnType Com_ReceiveSignal(uint16 SignalId, void* SignalDataPtr)
     return E_OK;
 }
 
+static uint8 mock_com_rx_quality;   /* 0 = fresh, for every RX PDU */
+
+uint8 Com_GetRxPduQuality(uint16 RxPduId)
+{
+    (void)RxPduId;
+    return mock_com_rx_quality;
+}
+
 /* ==================================================================
  * Mock: Rte_Read, Rte_Write
  * ================================================================== */
@@ -206,6 +226,8 @@ Std_ReturnType Rte_Read(uint16 SignalId, uint32* Value)
 
 #include "../src/Swc_CvcCom.c"
 
+extern uint8 Swc_CvcCom_IsScSilent(void);
+
 /* ==================================================================
  * Test Configuration
  * ================================================================== */
@@ -217,6 +239,7 @@ void setUp(void)
     mock_com_sent_steer_s16 = 0x7FFF;
     (void)memset(mock_com_sent_u8, 0, sizeof(mock_com_sent_u8));
     (void)memset(mock_com_rx_values, 0, sizeof(mock_com_rx_values));
+    mock_com_rx_quality = 0u;
     (void)memset(mock_rte_signals, 0, sizeof(mock_rte_signals));
     mock_rte_write_count = 0u;
 
@@ -298,6 +321,64 @@ void test_TX_fault_mask_relay_kill_and_can_timeout(void)
     TEST_ASSERT_EQUAL_UINT32(0x42u, mock_rte_signals[CVC_SIG_FAULT_MASK]);
     TEST_ASSERT_EQUAL_UINT8(0x42u,
         mock_com_sent_u8[CVC_COM_SIG_VEHICLE_STATE_FAULT_MASK]);
+}
+
+/** @verifies SD-09 - the fault bits of a fresh FZC heartbeat reach the brake and steering fault signals */
+void test_BridgeRx_heartbeat_fault_bits(void)
+{
+    mock_com_rx_values[CVC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS] = 3u;
+    Swc_CvcCom_BridgeRxToRte();
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_BRAKE_FAULT] != 0u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_STEERING_FAULT] != 0u);
+
+    mock_com_rx_quality = 2u;
+    Swc_CvcCom_BridgeRxToRte();
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_BRAKE_FAULT]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_STEERING_FAULT]);
+}
+
+/* SD-31: the SC sends SC_Status every 100 ms with a counter */
+static void sc_cycles(uint8 alive, uint16 cycles)
+{
+    uint16 i;
+    mock_com_rx_values[CVC_COM_SIG_SC_STATUS_ALIVE_COUNTER] = alive;
+    mock_com_rx_values[CVC_COM_SIG_SC_STATUS_RELAY_ENERGIZED] = 1u;
+    for (i = 0u; i < cycles; i++) {
+        Swc_CvcCom_BridgeRxToRte();
+    }
+}
+
+/** @verifies SD-31 - 29 cycles without a new counter value do nothing, 30 report the relay open for good */
+void test_ScSilent_after_30_cycles(void)
+{
+    sc_cycles(7u, 1u);
+    sc_cycles(7u, 29u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[CVC_SIG_SC_RELAY_KILL]);
+    TEST_ASSERT_EQUAL_UINT8(0u, Swc_CvcCom_IsScSilent());
+    sc_cycles(7u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_SC_RELAY_KILL]);
+    sc_cycles(8u, 50u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_SC_RELAY_KILL]);
+    TEST_ASSERT_EQUAL_UINT8(1u, Swc_CvcCom_IsScSilent());
+}
+
+/** @verifies SD-31 - one and two lost messages and the wrap of the counter are no silence */
+void test_ScSilent_tolerates_loss_and_wrap(void)
+{
+    sc_cycles(254u, 10u);
+    sc_cycles(254u, 10u);   /* one lost: 20 cycles */
+    sc_cycles(255u, 30u);   /* two lost: the next value comes on the 30th cycle after */
+    sc_cycles(0u, 29u);
+    sc_cycles(1u, 29u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[CVC_SIG_SC_RELAY_KILL]);
+}
+
+/** @verifies SD-31 - without a received SC_Status nothing is counted */
+void test_ScSilent_not_counted_before_first_frame(void)
+{
+    mock_com_rx_quality = 2u;
+    sc_cycles(0u, 200u);
+    TEST_ASSERT_EQUAL_UINT8(0u, Swc_CvcCom_IsScSilent());
 }
 
 /* ==================================================================
@@ -581,6 +662,10 @@ int main(void)
     RUN_TEST(test_TX_torque_clamped_to_100);
     RUN_TEST(test_TX_fault_mask_estop_and_pedal);
     RUN_TEST(test_TX_fault_mask_relay_kill_and_can_timeout);
+    RUN_TEST(test_BridgeRx_heartbeat_fault_bits);
+    RUN_TEST(test_ScSilent_after_30_cycles);
+    RUN_TEST(test_ScSilent_tolerates_loss_and_wrap);
+    RUN_TEST(test_ScSilent_not_counted_before_first_frame);
 
     /* SWR-CVC-017: State-gated TX (safe-state actuation) */
     RUN_TEST(test_TX_brake_zero_in_run_state);

@@ -45,7 +45,7 @@ static const char * const diag_event_names[CVC_EVT_COUNT] = {
     "FAULT_CLR", "CAN_RESTORED", "VEH_STOPPED",
     "MOTOR_CUTOFF", "BRAKE_FAULT", "STEER_FAULT",
     "BATT_WARN", "BATT_CRIT", "CREEP",
-    "THERMAL_WARN", "THERMAL_LIMP", "THERMAL_STOP", "LIDAR_FAULT"
+    "THERMAL_WARN", "THERMAL_LIMP", "THERMAL_STOP", "LIDAR_FAULT", "DRIVE_LOST"
 };
 #else
 #define VSM_DIAG(fmt, ...) ((void)0)
@@ -100,7 +100,8 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
         CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
         CVC_STATE_INVALID,     /* EVT_THERMAL_STOP       */
-        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
+        CVC_STATE_INVALID,     /* EVT_LIDAR_FAULT        */
+        CVC_STATE_INVALID      /* EVT_DRIVE_LOST         */
     },
     /* CVC_STATE_RUN */
     {
@@ -119,12 +120,13 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_SAFE_STOP,   /* EVT_BRAKE_FAULT        -> SAFE_STOP (ASIL D)   */
         CVC_STATE_SAFE_STOP,   /* EVT_STEERING_FAULT     -> SAFE_STOP (ASIL D)   */
         CVC_STATE_DEGRADED,    /* EVT_BATTERY_WARN       -> DEGRADED (graceful degradation) */
-        CVC_STATE_LIMP,        /* EVT_BATTERY_CRIT       -> LIMP (reduced torque + speed limit) */
+        CVC_STATE_DEGRADED,    /* EVT_BATTERY_CRIT       -> DEGRADED, LIMP in the next cycle (SD-13) */
         CVC_STATE_SAFE_STOP,   /* EVT_CREEP_FAULT        -> SAFE_STOP    */
         CVC_STATE_DEGRADED,    /* EVT_THERMAL_WARN       */
         CVC_STATE_DEGRADED,    /* EVT_THERMAL_LIMP       */
         CVC_STATE_SAFE_STOP,   /* EVT_THERMAL_STOP       */
-        CVC_STATE_DEGRADED     /* EVT_LIDAR_FAULT        */
+        CVC_STATE_DEGRADED,    /* EVT_LIDAR_FAULT        */
+        CVC_STATE_SAFE_STOP    /* EVT_DRIVE_LOST         */
     },
     /* CVC_STATE_DEGRADED */
     {
@@ -148,7 +150,8 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
         CVC_STATE_LIMP,        /* EVT_THERMAL_LIMP       */
         CVC_STATE_SAFE_STOP,   /* EVT_THERMAL_STOP       */
-        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
+        CVC_STATE_INVALID,     /* EVT_LIDAR_FAULT        */
+        CVC_STATE_SAFE_STOP    /* EVT_DRIVE_LOST         */
     },
     /* CVC_STATE_LIMP */
     {
@@ -160,8 +163,8 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_SAFE_STOP,   /* EVT_CAN_TIMEOUT_DUAL   -> SAFE_STOP    */
         CVC_STATE_SAFE_STOP,   /* EVT_ESTOP              -> SAFE_STOP    */
         CVC_STATE_SHUTDOWN,    /* EVT_SC_KILL            -> SHUTDOWN (external override, TSR-035) */
-        CVC_STATE_RUN,         /* EVT_FAULT_CLEARED      -> RUN          */
-        CVC_STATE_DEGRADED,    /* EVT_CAN_RESTORED       -> DEGRADED     */
+        CVC_STATE_INVALID,     /* EVT_FAULT_CLEARED      -> (holds until restart, SD-13) */
+        CVC_STATE_INVALID,     /* EVT_CAN_RESTORED       -> (holds until restart, SD-13) */
         CVC_STATE_INVALID,     /* EVT_VEHICLE_STOPPED    -> (invalid)    */
         CVC_STATE_SAFE_STOP,   /* EVT_MOTOR_CUTOFF       -> SAFE_STOP    */
         CVC_STATE_SAFE_STOP,   /* EVT_BRAKE_FAULT        -> SAFE_STOP    */
@@ -172,7 +175,8 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
         CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
         CVC_STATE_SAFE_STOP,   /* EVT_THERMAL_STOP       */
-        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
+        CVC_STATE_INVALID,     /* EVT_LIDAR_FAULT        */
+        CVC_STATE_SAFE_STOP    /* EVT_DRIVE_LOST         */
     },
     /* CVC_STATE_SAFE_STOP */
     {
@@ -196,7 +200,8 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
         CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
         CVC_STATE_INVALID,     /* EVT_THERMAL_STOP       */
-        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
+        CVC_STATE_INVALID,     /* EVT_LIDAR_FAULT        */
+        CVC_STATE_INVALID      /* EVT_DRIVE_LOST         */
     },
     /* CVC_STATE_SHUTDOWN */
     {
@@ -220,7 +225,8 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
         CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
         CVC_STATE_INVALID,     /* EVT_THERMAL_STOP       */
-        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
+        CVC_STATE_INVALID,     /* EVT_LIDAR_FAULT        */
+        CVC_STATE_INVALID      /* EVT_DRIVE_LOST         */
     }
 };
 
@@ -252,8 +258,22 @@ static uint8 sil_fzc_seen;
 static uint8 sil_rzc_seen;
 #endif
 
+#ifdef CVC_SAFE_STOP_AUTO_RECOVERY
 /** @brief  SAFE_STOP recovery counter — counts all-clear cycles before recovery */
 static uint16 safe_stop_clear_count;
+#else
+/** @brief  SD-12: cycles below the standstill speed in SAFE_STOP */
+static uint16 stopped_count;
+#define CVC_STOPPED_SPEED_RPM        30u
+#define CVC_STOPPED_CYCLES          100u  /* 1 s */
+#endif
+
+/** @brief  SD-07: cycles of torque asked with the motor reported off, counted per state */
+static uint16 drive_lost_count;
+static uint8  drive_lost_state;
+#define CVC_DRIVE_LOST_MIN_REQUEST    5u  /* percent */
+#define CVC_DRIVE_LOST_CYCLES         5u  /* 50 ms */
+#define CVC_DRIVE_LOST_DTC_REPORTS    3u  /* Dem counts 3 reports; the 50 ms above are the debounce */
 
 /** @brief  Post-INIT grace counter — suppresses ConfirmFault and SC_KILL after
  *          INIT->RUN to absorb stale fault signals from zone controllers.
@@ -262,20 +282,24 @@ static uint16 safe_stop_clear_count;
 static uint16 post_init_grace_counter;
 
 /** @brief  CAN timeout debounce — consecutive timeout cycles before fault.
- *          Production: 50 cycles (500ms). SIL: 200 cycles (2s) to absorb
+ *          Production: 14 cycles, 200ms with the Com deadline. SIL: 200 cycles (2s) to absorb
  *          Docker container scheduling jitter on heartbeat delivery. */
+#define CVC_HB_LOSS_LIMIT_MS         200u  /* SWR-CVC-022 */
+#define CVC_HB_COM_DEADLINE_MS        60u  /* Com deadline of the zone heartbeats */
 #ifdef SIL_DIAG
 #define CAN_TMO_DEBOUNCE_THRESHOLD   200u  /* 2s — Docker jitter margin */
 #else
-#define CAN_TMO_DEBOUNCE_THRESHOLD    50u
+#define CAN_TMO_DEBOUNCE_THRESHOLD   ((CVC_HB_LOSS_LIMIT_MS - CVC_HB_COM_DEADLINE_MS) / 10u)
 #endif
 static uint16 can_tmo_debounce;
 
+#ifdef CVC_SAFE_STOP_AUTO_RECOVERY
 /** @brief  Fault latch array — TRUE if that fault triggered SAFE_STOP */
 static uint8  fault_latched[CVC_LATCH_COUNT];
 
 /** @brief  Per-fault unlatch debounce counter — counts consecutive clear cycles */
 static uint16 fault_unlatch_count[CVC_LATCH_COUNT];
+#endif
 
 /* ==================================================================
  * Confirmation-read pattern — ISO 26262 debounce + fresh Com + E2E
@@ -298,7 +322,7 @@ static uint8 fault_confirm_count[4];
  * The FZC sends 0x210 only while there is a fault, so either one confirms it. */
 #define CVC_FAULT_COM_BRAKE         CVC_COM_SIG_BRAKE_STATUS_BRAKE_FAULT_STATUS
 #define CVC_FAULT_COM_MOTOR_CUTOFF  CVC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE /**< 109u */
-#define CVC_FAULT_COM_STEERING      0xFFu /**< Not bridged via Com             */
+#define CVC_FAULT_COM_STEERING      CVC_COM_SIG_STEERING_STATUS_STEER_FAULT_STATUS
 
 #define CVC_FAULT_E2E_BRAKE          2u   /**< CvcCom RX index for 0x210       */
 #define CVC_FAULT_E2E_MOTOR_CUTOFF   0xFFu /**< 0x211 not in CvcCom RxTable   */
@@ -321,7 +345,13 @@ void Swc_VehicleState_Init(void)
     self_test_pass_pending = FALSE;
     last_derating          = 100u;
     init_hold_counter      = 0u;
+#ifdef CVC_SAFE_STOP_AUTO_RECOVERY
     safe_stop_clear_count  = 0u;
+#else
+    stopped_count          = 0u;
+#endif
+    drive_lost_count       = 0u;
+    drive_lost_state       = CVC_STATE_INIT;
 #ifdef SIL_DIAG
     sil_fzc_seen           = FALSE;
     sil_rzc_seen           = FALSE;
@@ -335,11 +365,13 @@ void Swc_VehicleState_Init(void)
         fault_confirm_count[i] = 0u;
     }
 
+#ifdef CVC_SAFE_STOP_AUTO_RECOVERY
     for (i = 0u; i < CVC_LATCH_COUNT; i++)
     {
         fault_latched[i]       = FALSE;
         fault_unlatch_count[i] = 0u;
     }
+#endif
 }
 
 /**
@@ -410,6 +442,7 @@ void Swc_VehicleState_OnEvent(uint8 event)
 #endif
     }
 
+#ifdef CVC_SAFE_STOP_AUTO_RECOVERY
     /* Latch the fault that caused SAFE_STOP (prevents flapping recovery) */
     if (next_state == CVC_STATE_SAFE_STOP)
     {
@@ -425,6 +458,7 @@ void Swc_VehicleState_OnEvent(uint8 event)
             case CVC_EVT_CAN_TIMEOUT_DUAL:   latch_idx = CVC_LATCH_IDX_CAN_DUAL;     break;
             case CVC_EVT_BATTERY_CRIT:       latch_idx = CVC_LATCH_IDX_BATTERY_CRIT; break;
             case CVC_EVT_THERMAL_STOP:       latch_idx = CVC_LATCH_IDX_THERMAL;      break;
+            case CVC_EVT_DRIVE_LOST:         latch_idx = CVC_LATCH_IDX_DRIVE_LOST;   break;
             default: break;
         }
         if (latch_idx != 0xFFu)
@@ -433,9 +467,21 @@ void Swc_VehicleState_OnEvent(uint8 event)
             fault_unlatch_count[latch_idx] = 0u;
         }
     }
+#endif
 
     /* Notify BswM of the new mode */
     (void)BswM_RequestMode(CVC_ECU_ID_CVC, state_to_bswm_mode[current_state]);
+}
+
+/** @brief  SD-09: fault bits of the FZC heartbeat, 0 unless it is fresh */
+static uint8 Vsm_ZoneFaultBits(void)
+{
+    uint8 bits = 0u;
+
+    if (Com_GetRxPduQuality(CVC_COM_RX_FZC_HEARTBEAT) == COM_SIGNAL_QUALITY_FRESH) {
+        (void)Com_ReceiveSignal(CVC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS, &bits);
+    }
+    return bits;
 }
 
 /**
@@ -476,6 +522,16 @@ static void Swc_VehicleState_ConfirmFault(
                 if ((fresh_val == 0u) && (faultIdx == CVC_FAULT_IDX_BRAKE))
                 {
                     (void)Com_ReceiveSignal(CVC_COM_SIG_BRAKE_FAULT_FAULT_TYPE, &fresh_val);
+                }
+                if ((faultIdx == CVC_FAULT_IDX_BRAKE) &&
+                    ((Vsm_ZoneFaultBits() & CVC_FZC_HB_FAULT_BRAKE) != 0u))
+                {
+                    fresh_val = 1u;
+                }
+                if ((faultIdx == CVC_FAULT_IDX_STEERING) &&
+                    ((Vsm_ZoneFaultBits() & CVC_FZC_HB_FAULT_STEER) != 0u))
+                {
+                    fresh_val = 1u;
                 }
                 if (fresh_val == 0u)
                 {
@@ -543,6 +599,8 @@ void Swc_VehicleState_MainFunction(void)
     uint32 derating        = 100u;
     uint32 lidar_status    = 0u;
     uint8  lidar_lost      = FALSE;
+    uint8  temp_lost       = FALSE;
+    uint8  zone_bits;
 
     if (initialized != TRUE)
     {
@@ -559,6 +617,10 @@ void Swc_VehicleState_MainFunction(void)
     (void)Rte_Read(CVC_SIG_STEERING_FAULT,   &steering_fault);
     (void)Rte_Read(CVC_SIG_SC_RELAY_KILL,   &sc_relay_kill);
     (void)Rte_Read(CVC_SIG_BATTERY_STATUS, &battery_status);
+    /* SD-31: Com writes the relay slot on every frame, so a late frame is overruled here too */
+    if (Swc_CvcCom_IsScSilent() != FALSE) {
+        sc_relay_kill = 0u;
+    }
     (void)Rte_Read(CVC_SIG_MOTOR_FAULT_RZC, &motor_fault_rzc);
     (void)Rte_Read(CVC_SIG_MOTOR_SPEED,    &motor_speed);
     (void)Rte_Read(CVC_SIG_TORQUE_REQUEST, &torque_request);
@@ -579,6 +641,15 @@ void Swc_VehicleState_MainFunction(void)
         last_derating = derating;
     } else {
         derating = last_derating;
+        temp_lost = TRUE;   /* SD-08 */
+    }
+
+    zone_bits = Vsm_ZoneFaultBits();
+    if (((zone_bits & CVC_FZC_HB_FAULT_BRAKE) != 0u) && (brake_fault == 0u)) {
+        brake_fault = 1u;
+    }
+    if (((zone_bits & CVC_FZC_HB_FAULT_STEER) != 0u) && (steering_fault == 0u)) {
+        steering_fault = 1u;
     }
 
     /* If Motor_Status PDU timed out, Com zeroed motor_fault_rzc to 0.
@@ -646,19 +717,27 @@ void Swc_VehicleState_MainFunction(void)
             (void)hb_ok; /* suppress unused warning if not used below */
         }
 
+#ifndef PLATFORM_HIL
+        /* SD-14: INIT waits while a fault is present or the relay is not reported closed by the SC */
+        if ((self_test_pass_pending == TRUE) && (init_hold_counter >= CVC_INIT_HOLD_CYCLES)
+            && ((estop_active != 0u) || (pedal_fault != 0u) || (brake_fault != 0u)
+                || (steering_fault != 0u) || (motor_fault_rzc != 0u) || (motor_cutoff != 0u)
+                || (battery_status == 0u) || (battery_status == 4u) || (derating == 0u)
+                || (sc_relay_kill == 0u)
+                || (Com_GetRxPduQuality(CVC_COM_RX_SC_STATUS) != COM_SIGNAL_QUALITY_FRESH)))
+        {
+            /* stay in INIT */
+        }
+        else
+#endif
         if ((self_test_pass_pending == TRUE)
             && (init_hold_counter >= CVC_INIT_HOLD_CYCLES)
-#ifdef PLATFORM_HIL
-            )  /* HIL: skip heartbeat guard — E2E SM timing jitter
-                * prevents stable VALID state. Heartbeat alive counters
-                * verified by CAN sniffer (ok counter incrementing). */
-#elif defined(SIL_DIAG)
-            && (sil_fzc_seen == TRUE)
-            && (sil_rzc_seen == TRUE))
-#else
-            && (fzc_comm == CVC_COMM_OK)
-            && (rzc_comm == CVC_COMM_OK))
+#ifdef SIL_DIAG
+            && (sil_fzc_seen == TRUE) && (sil_rzc_seen == TRUE)
+#elif !defined(PLATFORM_HIL)
+            && (fzc_comm == CVC_COMM_OK) && (rzc_comm == CVC_COMM_OK)
 #endif
+           )
         {
             self_test_pass_pending = FALSE;
             current_state = CVC_STATE_RUN;
@@ -708,7 +787,7 @@ void Swc_VehicleState_MainFunction(void)
     }
 #endif
 
-    /* CAN communication faults (debounced: 50 consecutive timeout cycles = 500ms)
+    /* CAN communication faults (debounced: 200ms in total with the Com deadline)
      * HIL: Skip — E2E alive counter jitter from gs_usb bridge causes false
      * COMM_TIMEOUT in Swc_Heartbeat. Physical heartbeats verified by
      * test_hil_heartbeat.py (6/6 pass). */
@@ -739,14 +818,6 @@ void Swc_VehicleState_MainFunction(void)
                 /* Single timeout outside RUN/DEGRADED — no transition
                  * defined for this state; no action required (MISRA 15.7) */
             }
-        }
-    }
-    else
-    {
-        /* Both comm OK — if in LIMP, signal CAN restored */
-        if (current_state == CVC_STATE_LIMP)
-        {
-            Swc_VehicleState_OnEvent(CVC_EVT_CAN_RESTORED);
         }
     }
 #endif /* !PLATFORM_HIL */
@@ -824,6 +895,11 @@ void Swc_VehicleState_MainFunction(void)
 #endif
 
 #ifndef PLATFORM_HIL
+    /* SD-08: without Motor_Temperature the motor protection is blind */
+    if ((current_state == CVC_STATE_RUN) && (post_init_grace_counter == 0u) && (temp_lost == TRUE))
+    {
+        Swc_VehicleState_OnEvent(CVC_EVT_THERMAL_WARN);
+    }
     if ((current_state == CVC_STATE_RUN) && (post_init_grace_counter == 0u) && (lidar_lost == TRUE))
     {
         Swc_VehicleState_OnEvent(CVC_EVT_LIDAR_FAULT);
@@ -895,6 +971,8 @@ void Swc_VehicleState_MainFunction(void)
         (motor_cutoff == 0u) &&
         (motor_fault_rzc == 0u) &&
         (brake_fault == 0u) &&
+        (steering_fault == 0u) &&
+        (temp_lost == FALSE) &&
         (battery_status == 2u) &&
         (derating != 75u) && (derating != 50u) && (derating != 0u) &&
         (lidar_lost == FALSE))
@@ -973,7 +1051,63 @@ void Swc_VehicleState_MainFunction(void)
 #endif
     }
 
-    /* ---- Step 5: SAFE_STOP recovery with fault latching ---- */
+#ifndef PLATFORM_HIL
+    /* SD-07: torque asked and motor off. The first cycle of a state is not counted */
+    if (current_state != drive_lost_state)
+    {
+        drive_lost_state = current_state;
+        drive_lost_count = 0u;
+    }
+    else if (((current_state == CVC_STATE_RUN) || (current_state == CVC_STATE_DEGRADED) ||
+              (current_state == CVC_STATE_LIMP)) && (post_init_grace_counter == 0u))
+    {
+        uint32 motor_enable = 1u;
+        (void)Rte_Read(CVC_SIG_MOTOR_CURRENT_MOTOR_ENABLE, &motor_enable);
+
+        if ((torque_request >= CVC_DRIVE_LOST_MIN_REQUEST) && (motor_enable == 0u) &&
+            (Com_GetRxPduQuality(CVC_COM_RX_MOTOR_CURRENT) == COM_SIGNAL_QUALITY_FRESH))
+        {
+            drive_lost_count++;
+        }
+        else
+        {
+            drive_lost_count = 0u;
+        }
+
+        if (drive_lost_count >= CVC_DRIVE_LOST_CYCLES)
+        {
+            uint8 r;
+            for (r = 0u; r < CVC_DRIVE_LOST_DTC_REPORTS; r++)
+            {
+                Dem_ReportErrorStatus(CVC_DTC_DRIVE_LOST, DEM_EVENT_STATUS_FAILED);
+            }
+            Swc_VehicleState_OnEvent(CVC_EVT_DRIVE_LOST);
+        }
+    }
+    else
+    {
+        drive_lost_count = 0u;
+    }
+#endif
+
+#ifndef CVC_SAFE_STOP_AUTO_RECOVERY
+    /* ---- Step 5: SD-12, SAFE_STOP ends only in SHUTDOWN, once the vehicle stands ---- */
+    if ((current_state == CVC_STATE_SAFE_STOP) && (motor_speed < CVC_STOPPED_SPEED_RPM) &&
+        (Com_GetRxPduQuality(CVC_COM_RX_MOTOR_STATUS) == COM_SIGNAL_QUALITY_FRESH))
+    {
+        stopped_count++;
+        if (stopped_count >= CVC_STOPPED_CYCLES)
+        {
+            stopped_count = 0u;
+            Swc_VehicleState_OnEvent(CVC_EVT_VEHICLE_STOPPED);
+        }
+    }
+    else
+    {
+        stopped_count = 0u;
+    }
+#else
+    /* ---- Step 5: demonstration build only: SAFE_STOP recovery with fault latching ---- */
     if (current_state == CVC_STATE_SAFE_STOP)
     {
         /* Map latch indices to their raw signal values.
@@ -988,7 +1122,8 @@ void Swc_VehicleState_MainFunction(void)
             ((fzc_comm == CVC_COMM_TIMEOUT) && (rzc_comm == CVC_COMM_TIMEOUT)) ? 1u : 0u,  /* CVC_LATCH_IDX_CAN_DUAL */
             (battery_status != 2u) ? 1u : 0u,  /* CVC_LATCH_IDX_BATTERY_CRIT — clear when NORMAL(2) */
             0u,                                /* CVC_LATCH_IDX_CREEP        */
-            (derating == 0u) ? 1u : 0u         /* CVC_LATCH_IDX_THERMAL      */
+            (derating == 0u) ? 1u : 0u,        /* CVC_LATCH_IDX_THERMAL      */
+            0u                                 /* CVC_LATCH_IDX_DRIVE_LOST   */
         };
 
         uint8 all_latches_clear = TRUE;
@@ -1057,6 +1192,7 @@ void Swc_VehicleState_MainFunction(void)
             safe_stop_clear_count = 0u;
         }
     }
+#endif
 
     /* ---- Step 6: Write current state to RTE ---- */
     (void)Rte_Write(CVC_SIG_VEHICLE_STATE, (uint32)current_state);

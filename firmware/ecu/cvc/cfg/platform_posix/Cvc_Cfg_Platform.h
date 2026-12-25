@@ -58,4 +58,7 @@
 #undef  CVC_CREEP_DEBOUNCE_TICKS
 #define CVC_CREEP_DEBOUNCE_TICKS       200u
 
+/** @brief  Demonstration build only: SAFE_STOP recovers by itself, nobody can cycle its ignition (SD-12) */
+#define CVC_SAFE_STOP_AUTO_RECOVERY
+
 #endif /* CVC_CFG_PLATFORM_H */

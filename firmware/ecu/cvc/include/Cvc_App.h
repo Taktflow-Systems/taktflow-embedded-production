@@ -137,6 +137,11 @@
 #define CVC_DTC_STEERING_FAULT_RX    26u
 #define CVC_DTC_ESTOP_ACTIVATED     CVC_DTC_ESTOP_FAULT
 #define CVC_DTC_NVM_CRC_FAIL        27u
+#define CVC_DTC_DRIVE_LOST          28u
+
+/* FZC_Heartbeat.FaultStatus bits (SD-09) */
+#define CVC_FZC_HB_FAULT_STEER    0x01u
+#define CVC_FZC_HB_FAULT_BRAKE    0x02u
 
 /* Self-test */
 #define CVC_SELF_TEST_PASS           1u
@@ -164,7 +169,8 @@
 #define CVC_EVT_THERMAL_LIMP        18u  /* motor derating 50 % */
 #define CVC_EVT_THERMAL_STOP        19u  /* motor derating 0 % */
 #define CVC_EVT_LIDAR_FAULT         20u  /* no usable distance from the FZC (TSR-021) */
-#define CVC_EVT_COUNT               21u
+#define CVC_EVT_DRIVE_LOST          21u  /* torque asked, the RZC reports the motor off (SD-07) */
+#define CVC_EVT_COUNT               22u
 
 /* Lidar_Distance (0x220) of the FZC: ObstacleZone from here on brakes, SensorStatus asks for DEGRADED */
 #define CVC_LIDAR_ZONE_BRAKING       2u
@@ -227,7 +233,8 @@
 #define CVC_LATCH_IDX_BATTERY_CRIT      7u
 #define CVC_LATCH_IDX_CREEP             8u
 #define CVC_LATCH_IDX_THERMAL           9u
-#define CVC_LATCH_COUNT                10u
+#define CVC_LATCH_IDX_DRIVE_LOST       10u
+#define CVC_LATCH_COUNT                11u
 
 /* Creep guard */
 #define CVC_CREEP_SPEED_THRESH      50u

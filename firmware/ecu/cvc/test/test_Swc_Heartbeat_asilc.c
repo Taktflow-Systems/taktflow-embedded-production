@@ -213,7 +213,7 @@ void setUp(void)
 void tearDown(void) { }
 
 /* ====================================================================
- * SWR-CVC-021: Heartbeat TX timing (50ms boundary via WdgM checkpoint)
+ * SWR-CVC-021: Heartbeat TX timing (SD-02: 20 ms boundary; the RTE reports the WdgM checkpoint)
  * ==================================================================== */
 
 /** @verifies SWR-CVC-021
@@ -229,12 +229,12 @@ void test_Heartbeat_Init_comm_status_timeout(void)
 }
 
 /** @verifies SWR-CVC-021 */
-void test_Heartbeat_TX_every_50ms(void)
+void test_Heartbeat_TX_every_20ms(void)
 {
-    /* 50ms = 5 calls at 10ms each — exactly one TX boundary */
-    run_cycles(5u);
+    /* SD-02: 20 ms = 2 calls at 10ms each — exactly one TX boundary */
+    run_cycles(2u);
 
-    TEST_ASSERT_EQUAL(1u, mock_wdgm_checkpoint_count);
+    TEST_ASSERT_EQUAL(0u, mock_wdgm_checkpoint_count);
 
     /* OperatingMode written exactly once at the boundary */
     TEST_ASSERT_EQUAL(1u,
@@ -242,35 +242,35 @@ void test_Heartbeat_TX_every_50ms(void)
 }
 
 /** @verifies SWR-CVC-021 */
-void test_Heartbeat_No_TX_before_50ms(void)
+void test_Heartbeat_No_TX_before_20ms(void)
 {
-    /* Only 4 cycles (40ms) — no TX boundary, no writes, no checkpoint */
-    run_cycles(4u);
+    /* SD-02: only 1 cycle (10ms) - no TX boundary, no writes */
+    run_cycles(1u);
 
     TEST_ASSERT_EQUAL(0u, mock_wdgm_checkpoint_count);
     TEST_ASSERT_EQUAL(0u, mock_rte_write_count);
 }
 
 /** @verifies SWR-CVC-021
- *  Equivalence class: VALID — boundary: exactly 5 cycles = 50ms, TX fires
- *  Boundary: tx_timer = 5 (exactly at threshold) */
-void test_Heartbeat_TX_at_exactly_5_cycles(void)
+ *  Equivalence class: VALID — boundary: exactly 2 cycles = 20ms (SD-02), TX fires
+ *  Boundary: tx_timer = 2 (exactly at threshold) */
+void test_Heartbeat_TX_at_exactly_2_cycles(void)
 {
-    run_cycles(5u);
+    run_cycles(2u);
 
-    TEST_ASSERT_EQUAL(1u, mock_wdgm_checkpoint_count);
+    TEST_ASSERT_EQUAL(0u, mock_wdgm_checkpoint_count);
     TEST_ASSERT_EQUAL(0u, tx_timer);   /* reset at boundary */
 }
 
 /** @verifies SWR-CVC-021 */
 void test_Heartbeat_Alive_counter_increments(void)
 {
-    /* First TX at cycle 5 — alive_counter increments after each TX */
-    run_cycles(5u);
+    /* First TX at cycle 2 — alive_counter increments after each TX */
+    run_cycles(2u);
     uint8 first_alive = alive_counter;
 
-    /* Second TX at cycle 10 */
-    run_cycles(5u);
+    /* Second TX at cycle 4 */
+    run_cycles(2u);
     uint8 second_alive = alive_counter;
 
     TEST_ASSERT_EQUAL(1u, first_alive);
@@ -286,12 +286,12 @@ void test_Heartbeat_Alive_counter_wraps_at_15(void)
 
     /* 15 TX periods: alive counter reaches exactly CVC_HB_ALIVE_MAX */
     for (cycle = 0u; cycle < 15u; cycle++) {
-        run_cycles(5u);
+        run_cycles(2u);
     }
     TEST_ASSERT_EQUAL(CVC_HB_ALIVE_MAX, alive_counter);
 
     /* 16th TX: 16 > CVC_HB_ALIVE_MAX -> wrap to 0 */
-    run_cycles(5u);
+    run_cycles(2u);
     TEST_ASSERT_EQUAL(0u, alive_counter);
 }
 
@@ -307,7 +307,7 @@ void test_Heartbeat_TX_writes_operating_mode(void)
     uint32 op_mode = 0xFFFFFFFFu;
 
     mock_rte_vehicle_state = 2u; /* CVC_STATE_DEGRADED */
-    run_cycles(5u);
+    run_cycles(2u);
 
     TEST_ASSERT_EQUAL(1u,
         count_rte_writes(CVC_SIG_CVC_HEARTBEAT_OPERATING_MODE, &op_mode));
@@ -320,10 +320,10 @@ void test_Heartbeat_TX_operating_mode_tracks_state(void)
     uint32 op_mode = 0xFFFFFFFFu;
 
     mock_rte_vehicle_state = 1u; /* RUN */
-    run_cycles(5u);
+    run_cycles(2u);
 
     mock_rte_vehicle_state = 4u; /* SAFE_STOP */
-    run_cycles(5u);
+    run_cycles(2u);
 
     /* Last recorded OperatingMode write carries the new state */
     TEST_ASSERT_EQUAL(2u,
@@ -440,7 +440,7 @@ void test_Heartbeat_MainFunction_before_init_no_action(void)
  *  Verifies HB_TX_CYCLES is derived from CVC_HB_TX_PERIOD_MS / CVC_RTE_PERIOD_MS */
 void test_Heartbeat_Derived_TX_cycles_value(void)
 {
-    /* HB_TX_CYCLES should equal 50ms / 10ms = 5 cycles */
+    /* HB_TX_CYCLES should equal 20ms / 10ms = 2 cycles (SD-02) */
     TEST_ASSERT_EQUAL(2u, HB_TX_CYCLES);  /* SD-02: 20 ms */
     TEST_ASSERT_EQUAL(CVC_HB_TX_PERIOD_MS / CVC_RTE_PERIOD_MS, HB_TX_CYCLES);
 }
@@ -449,25 +449,12 @@ void test_Heartbeat_Derived_TX_cycles_value(void)
  * PHASE 3: WdgM Integration
  * ==================================================================== */
 
-/** @verifies SWR-CVC-021
- *  Phase 3: WdgM checkpoint fires at TX boundary (SE 3) */
-void test_Heartbeat_WdgM_checkpoint_at_TX(void)
+/** @verifies SWR-CVC-021 - SD-02: no own checkpoint, the RTE reports one per call */
+void test_Heartbeat_no_own_WdgM_checkpoint(void)
 {
-    /* Run one TX period */
-    run_cycles(5u);
+    run_cycles(20u);
 
-    TEST_ASSERT_EQUAL(1u, mock_wdgm_checkpoint_count);
-    TEST_ASSERT_EQUAL(3u, mock_wdgm_last_se_id);
-}
-
-/** @verifies SWR-CVC-021
- *  Phase 3: WdgM gets 2 checkpoints in 100ms (2 TX periods) */
-void test_Heartbeat_WdgM_two_checkpoints_in_100ms(void)
-{
-    /* Run two TX periods = 100ms */
-    run_cycles(10u);
-
-    TEST_ASSERT_EQUAL(2u, mock_wdgm_checkpoint_count);
+    TEST_ASSERT_EQUAL(0u, mock_wdgm_checkpoint_count);
 }
 
 /* ====================================================================
@@ -480,9 +467,9 @@ int main(void)
 
     /* SWR-CVC-021: TX timing */
     RUN_TEST(test_Heartbeat_Init_comm_status_timeout);
-    RUN_TEST(test_Heartbeat_TX_every_50ms);
-    RUN_TEST(test_Heartbeat_No_TX_before_50ms);
-    RUN_TEST(test_Heartbeat_TX_at_exactly_5_cycles);
+    RUN_TEST(test_Heartbeat_TX_every_20ms);
+    RUN_TEST(test_Heartbeat_No_TX_before_20ms);
+    RUN_TEST(test_Heartbeat_TX_at_exactly_2_cycles);
     RUN_TEST(test_Heartbeat_Alive_counter_increments);
     RUN_TEST(test_Heartbeat_Alive_counter_wraps_at_15);
 
@@ -506,8 +493,7 @@ int main(void)
     RUN_TEST(test_Heartbeat_Derived_TX_cycles_value);
 
     /* --- PHASE 3: WdgM --- */
-    RUN_TEST(test_Heartbeat_WdgM_checkpoint_at_TX);
-    RUN_TEST(test_Heartbeat_WdgM_two_checkpoints_in_100ms);
+    RUN_TEST(test_Heartbeat_no_own_WdgM_checkpoint);
 
     return UNITY_END();
 }

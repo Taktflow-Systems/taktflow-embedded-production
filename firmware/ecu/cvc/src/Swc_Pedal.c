@@ -101,6 +101,9 @@ static uint16  Pedal_PrevTorque;
 /* Obstacle zone of the last valid Lidar_Distance */
 static uint32  Pedal_LastZone;
 
+/** SD-19: TRUE after a stop until the pedal was in its dead zone once */
+static uint8 Pedal_ReleaseNeeded;
+
 /* ==================================================================
  * Private Helper: Absolute difference of uint16 values
  * ================================================================== */
@@ -171,6 +174,9 @@ static uint16 Pedal_LookupTorque(uint16 position)
 
     return (uint16)interp;
 }
+
+/* Dead zone of the pedal in position units (0-1000) */
+#define PEDAL_DEADZONE_POSITION  ((uint16)(CVC_PEDAL_DEADZONE_PERCENT * 10u))
 
 /* ==================================================================
  * Private Helper: Apply Ramp Limit
@@ -325,6 +331,7 @@ void Swc_Pedal_Init(const Swc_Pedal_ConfigType* ConfigPtr)
     Pedal_LatchCounter  = 0u;
     Pedal_PrevTorque    = 0u;
     Pedal_LastZone      = 0u;
+    Pedal_ReleaseNeeded = FALSE;
 
     Pedal_Initialized   = TRUE;
 }
@@ -500,7 +507,14 @@ void Swc_Pedal_MainFunction(void)
         obstacle_zone = Pedal_LastZone;
     }
 
+    /* SD-19: the vehicle must not drive on by itself. A lidar fault arrives as the emergency zone */
     if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u)) {
+        Pedal_ReleaseNeeded = TRUE;
+    }
+    if ((new_fault == CVC_PEDAL_NO_FAULT) && (position < PEDAL_DEADZONE_POSITION)) {
+        Pedal_ReleaseNeeded = FALSE;
+    }
+    if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u) || (Pedal_ReleaseNeeded == TRUE)) {
         torque           = 0u;
         Pedal_PrevTorque = 0u;
     }

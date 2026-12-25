@@ -500,6 +500,7 @@ int main(void)
     Dem_SetDtcCode(CVC_DTC_BATT_UNDERVOLT,    0x00E401u);
     Dem_SetDtcCode(CVC_DTC_ESTOP_ACTIVATED,   0x00E101u);
     Dem_SetDtcCode(CVC_DTC_CREEP_FAULT,       0x00E204u);
+    Dem_SetDtcCode(CVC_DTC_DRIVE_LOST,        0x00E205u);
     CanSM_Init(&cansm_config);
     FiM_Init(&cvc_fim_config);
     Xcp_Init(&cvc_xcp_config);

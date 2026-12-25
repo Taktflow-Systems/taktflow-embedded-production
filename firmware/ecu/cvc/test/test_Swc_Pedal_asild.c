@@ -92,6 +92,7 @@ Com_SignalQualityType Com_GetRxPduQuality(uint16 RxPduId)
 #define CVC_PEDAL_STUCK_CYCLES        100u
 #define CVC_PEDAL_LATCH_CLEAR_CYCLES   50u
 #define CVC_PEDAL_RAMP_LIMIT            5u
+#define CVC_PEDAL_DEADZONE_PERCENT      5u
 #define CVC_PEDAL_MAX_RUN            1000u   /* 100% torque in RUN mode */
 #define CVC_PEDAL_MAX_DEGRADED        750u   /* 75% torque in DEGRADED */
 #define CVC_PEDAL_MAX_LIMP            300u   /* 30% torque in LIMP */
@@ -352,6 +353,7 @@ void test_Obstacle_zone_takes_the_torque(void)
 
     for (zone = 0u; zone <= 4u; zone++) {
         mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
+        run_cycles(0u, 0u, 1u);   /* SD-19: released once */
         run_cycles(8192u, 8192u, 250u);
         TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
 
@@ -390,19 +392,58 @@ void test_Obstacle_zone_survives_a_lost_message(void)
         TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
     }
     mock_lidar_quality = COM_SIGNAL_QUALITY_FRESH;
+    run_cycles(0u, 0u, 1u);   /* SD-19: released once */
     run_cycles(8192u, 8192u, 200u);
     TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
 }
 
-/** @verifies SG-007 — with the pedal held the torque returns over the ramp, not in one step */
+/** @verifies SG-007 - once the pedal was released, the torque returns over the ramp, not in one step */
 void test_Torque_ramps_after_obstacle(void)
 {
     run_cycles(8192u, 8192u, 250u);
     mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 2u;
     run_cycles(8192u, 8192u, 10u);
+    run_cycles(0u, 0u, 1u);   /* SD-19: released once */
     mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
     run_cycles(8192u, 8192u, 4u);
     TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] <= 2u);
+}
+
+/** @verifies SD-19 - the torque stays 0 after an obstacle or cutoff until the pedal was in its dead zone */
+void test_Torque_needs_release_after_stop(void)
+{
+    const uint16 reason[2] = { CVC_SIG_OBSTACLE_ZONE, CVC_SIG_MOTOR_CUTOFF };
+    uint8 i;
+
+    for (i = 0u; i < 2u; i++) {
+        run_cycles(8192u, 8192u, 250u);
+        mock_rte_signals[reason[i]] = 2u;
+        run_cycles(8192u, 8192u, 5u);
+        mock_rte_signals[reason[i]] = 0u;
+        run_cycles(8192u, 8192u, 300u);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+        run_cycles(0u, 0u, 1u);
+        run_cycles(8192u, 8192u, 250u);
+        TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+    }
+}
+
+/** @verifies SD-19 - a release during the stop counts, a new press during the stop takes it back */
+void test_Release_during_stop(void)
+{
+    run_cycles(8192u, 8192u, 250u);
+    mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 2u;
+    run_cycles(100u, 100u, 5u);   /* released, off the rail */
+    mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
+    run_cycles(8192u, 8192u, 250u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+
+    mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 2u;
+    run_cycles(100u, 100u, 5u);   /* released, off the rail */
+    run_cycles(8192u, 8192u, 5u);
+    mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
+    run_cycles(8192u, 8192u, 250u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
 }
 
 /* ==================================================================
@@ -1134,6 +1175,8 @@ int main(void)
     RUN_TEST(test_Cutoff_request_takes_the_torque);
     RUN_TEST(test_Torque_ramps_after_obstacle);
     RUN_TEST(test_Obstacle_zone_survives_a_lost_message);
+    RUN_TEST(test_Torque_needs_release_after_stop);
+    RUN_TEST(test_Release_during_stop);
     RUN_TEST(test_RTE_write_pedal_position_each_cycle);
     RUN_TEST(test_RTE_write_pedal_fault_each_cycle);
 

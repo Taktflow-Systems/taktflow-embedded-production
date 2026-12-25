@@ -130,4 +130,7 @@ Std_ReturnType Swc_CvcCom_GetRxStatus(uint8 rxIndex,
  */
 void Swc_CvcCom_BridgeRxToRte(void);
 
+/** @brief  SD-31: TRUE once SC_Status stood still for 300 ms, until the next init */
+uint8 Swc_CvcCom_IsScSilent(void);
+
 #endif /* SWC_CVCCOM_H */
