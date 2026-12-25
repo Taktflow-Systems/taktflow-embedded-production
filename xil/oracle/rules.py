@@ -1,0 +1,751 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Rule engine: judges built from data. It knows frames, signals and time, but no system under test.
+
+A signal is "Message.Signal" from a frame, or "truth.<key>" from a truth event of the plant."""
+
+from __future__ import annotations
+
+import operator
+from collections import deque
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from xil.contract import Event, Frame, Status, Verdict
+
+TRUTH = "truth."
+TEST_SOURCE = "test"
+_FOREVER = 1 << 62
+
+
+class RuleError(ValueError):
+    """A rule or an expectation is wrong; the message names the rule and the key."""
+
+
+@dataclass(frozen=True)
+class MessageInfo:
+    name: str
+    id: int
+    sender: str
+    period_ms: int = 0
+    cyclic: bool = False
+    e2e_id: int | None = None
+
+
+@dataclass(frozen=True)
+class TransitionTable:
+    labels: Mapping[int, str]
+    edges: frozenset[tuple[int, int]]
+
+
+@dataclass(frozen=True)
+class Context:
+    """What the rules may refer to. labels: signal -> {value name: value}."""
+
+    messages: Mapping[str, MessageInfo]
+    signals: frozenset[str]
+    labels: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
+    tables: Mapping[str, TransitionTable] = field(default_factory=dict)
+
+    def signal(self, name: Any, where: str) -> str:
+        if name not in self.signals:
+            raise RuleError(f"{where}: unknown signal {name!r}")
+        return name
+
+    def message(self, name: Any, where: str) -> MessageInfo:
+        if name not in self.messages:
+            raise RuleError(f"{where}: unknown message {name!r}")
+        return self.messages[name]
+
+    def value(self, signal: str, raw: Any, where: str) -> float:
+        if isinstance(raw, str):
+            if raw not in self.labels.get(signal, {}):
+                raise RuleError(f"{where}: {signal} has no value named {raw!r}")
+            return self.labels[signal][raw]
+        if not isinstance(raw, (int, float)):
+            raise RuleError(f"{where}: {raw!r} is not a number")
+        return raw
+
+
+def check_keys(table: Any, required: set[str], optional: set[str], where: str) -> Mapping[str, Any]:
+    """Strict reading: a missing or unknown key is an error."""
+    if not isinstance(table, Mapping):
+        raise RuleError(f"{where} must be a table")
+    unknown, missing = sorted(set(table) - required - optional), sorted(required - set(table))
+    if unknown or missing:
+        raise RuleError(f"{where}: unknown key(s) {unknown}, missing key(s) {missing}")
+    return table
+
+
+def sample(item: Frame | Event, signals: Mapping[str, float] | None, keys: Sequence[str],
+           values: dict[str, float]) -> bool:
+    """Copy the watched signals of this item into values; True when at least one was there."""
+    if isinstance(item, Frame):
+        source, prefix = signals, 0
+    elif item.kind == "truth":
+        source, prefix = item.data, len(TRUTH)
+    else:
+        return False
+    hit = False
+    for key in keys:
+        if prefix and not key.startswith(TRUTH):
+            continue
+        value = source.get(key[prefix:]) if source else None
+        if value is not None:
+            values[key] = value
+            hit = True
+    return hit
+
+
+def from_test(item: Frame | Event) -> bool:
+    return isinstance(item, Frame) and item.src == TEST_SOURCE
+
+
+_OPERATORS: dict[str, Callable[[float, Any], bool]] = {
+    "eq": operator.eq, "ne": operator.ne, "gt": operator.gt, "ge": operator.ge, "lt": operator.lt, "le": operator.le,
+    "in": lambda value, wanted: value in wanted, "abs_gt": lambda value, limit: abs(value) > limit,
+    "abs_le": lambda value, limit: abs(value) <= limit}
+
+
+class Condition:
+    """{signal, <operator>} or {any: [condition, ...]}. eval gives None while nothing is known."""
+
+    def __init__(self, spec: Any, ctx: Context, where: str):
+        if isinstance(spec, Mapping) and "any" in spec:
+            check_keys(spec, {"any"}, set(), where)
+            self.parts = [Condition(part, ctx, where) for part in spec["any"]]
+            self.watch: tuple[str, ...] = tuple(dict.fromkeys(key for part in self.parts for key in part.watch))
+            return
+        check_keys(spec, {"signal"}, set(_OPERATORS), where)
+        names = [key for key in spec if key != "signal"]
+        if len(names) != 1:
+            raise RuleError(f"{where}: needs exactly one of {sorted(_OPERATORS)}")
+        self.parts = []
+        self.key = ctx.signal(spec["signal"], where)
+        self.test = _OPERATORS[names[0]]
+        raw = spec[names[0]]
+        self.wanted = ([ctx.value(self.key, item, where) for item in raw] if names[0] == "in"
+                       else ctx.value(self.key, raw, where))
+        self.watch = (self.key,)
+
+    def eval(self, values: Mapping[str, float]) -> bool | None:
+        if self.parts:
+            results = [part.eval(values) for part in self.parts]
+            return True if True in results else None if None in results else False
+        value = values.get(self.key)
+        return None if value is None else self.test(value, self.wanted)
+
+
+class Excuser:
+    """Frames a bus or node stimulus may disturb are not held against the sender."""
+
+    def __init__(self, ctx: Context, restart_ms: int = 1000):
+        self.messages, self.restart_us = ctx.messages, restart_ms * 1000
+        self.until: dict[str, int] = {}
+
+    def feed(self, item: Frame | Event) -> None:
+        if not isinstance(item, Event) or item.kind != "stimulus":
+            return
+        action = str(item.data.get("action", ""))
+        args, for_us = item.data.get("args") or {}, int(item.data.get("for_ms") or 0) * 1000
+        for name in self._affected(action, args):
+            period = self.messages[name].period_ms * 1000
+            if action == "node.restart":
+                end = item.t_us + self.restart_us
+            else:
+                end = item.t_us + for_us + 2 * period if for_us else _FOREVER
+            self.until[name] = max(end, self.until.get(name, 0))
+
+    def _affected(self, action: str, args: Mapping[str, Any]) -> list[str]:
+        if action.startswith("node."):
+            node = str(args.get("node", "")).lower()
+            return [name for name, info in self.messages.items() if info.sender.lower() == node]
+        if not action.startswith("bus.") or action == "bus.inject":
+            return []
+        wanted = args.get("id", args.get("message"))
+        if wanted is None or action == "bus.flood":
+            return list(self.messages)
+        if isinstance(wanted, str) and wanted in self.messages:
+            return [wanted]
+        number = int(wanted, 0) if isinstance(wanted, str) else int(wanted)
+        return [name for name, info in self.messages.items() if info.id == number]
+
+    def __call__(self, message: str, t_us: int) -> bool:
+        return t_us < self.until.get(message, 0)
+
+
+class Rule:
+    """One judge. A subclass names its own keys and gets them already checked."""
+
+    REQUIRED: set[str] = set()
+    OPTIONAL: set[str] = set()
+
+    def __init__(self, spec: Mapping[str, Any], ctx: Context):
+        where = f"rule {spec.get('id')!r}"
+        check_keys(spec, {"id", "kind", "requirement", "why"} | self.REQUIRED, self.OPTIONAL, where)
+        self.name, self.requirement, self.why = spec["id"], spec["requirement"], spec["why"]
+        self.setup(spec, ctx, where)
+
+    def setup(self, spec: Mapping[str, Any], ctx: Context, where: str) -> None:
+        raise NotImplementedError
+
+    def verdict(self, status: Status, t_us: int, message: str, detail: str = "",
+                evidence: Mapping[str, Any] | None = None) -> Verdict:
+        signature = ":".join(part for part in (self.name, detail) if part) if status is Status.FAIL else ""
+        return Verdict(self.name, status, t_us, message, signature, self.requirement, dict(evidence or {}))
+
+
+class Transition(Rule):
+    """A state signal changes only along the edges of its table."""
+
+    REQUIRED = {"signal", "table"}
+    OPTIONAL = {"extra_edges"}
+
+    def setup(self, spec, ctx, where):
+        self.key = ctx.signal(spec["signal"], where)
+        self.message = self.key.split(".")[0]
+        if spec["table"] not in ctx.tables:
+            raise RuleError(f"{where}: unknown table {spec['table']!r}")
+        table = ctx.tables[spec["table"]]
+        extra = {(ctx.value(self.key, a, where), ctx.value(self.key, b, where))
+                 for a, b in spec.get("extra_edges", [])}
+        self.labels, self.edges = table.labels, table.edges | extra
+        self.excused = Excuser(ctx)
+        self.values: dict[str, float] = {}
+        self.previous, self.changes, self.seen = None, 0, False
+        self.bad: dict[str, Verdict] = {}
+
+    def feed(self, item, signals):
+        self.excused.feed(item)
+        if from_test(item) or not sample(item, signals, (self.key,), self.values):
+            return
+        if self.excused(self.message, item.t_us):
+            self.previous = None
+            return
+        value, self.seen = int(self.values[self.key]), True
+        previous, self.previous = self.previous, value
+        if previous is not None and value != previous:
+            self.changes += 1
+        unknown = value not in self.labels
+        if unknown or (previous is not None and value != previous and (previous, value) not in self.edges):
+            edge = f"{self.labels.get(previous, previous)}>{self.labels.get(value, value)}"
+            detail = f"value {value}" if unknown else edge
+            self.bad.setdefault(detail, self.verdict(Status.FAIL, item.t_us, f"{self.key} went {edge}", detail,
+                                                     {"from": previous, "to": value}))
+
+    def finish(self, t_us):
+        if self.bad:
+            return list(self.bad.values())
+        if not self.seen:
+            return [self.verdict(Status.INCONCLUSIVE, t_us, f"{self.key} never seen")]
+        if not self.changes:
+            return [self.verdict(Status.NOT_APPLICABLE, t_us, f"{self.key} never changed")]
+        return [self.verdict(Status.PASS, t_us, f"{self.changes} changes, all allowed")]
+
+
+class ForbiddenWhile(Rule):
+    """While one condition holds, another must hold too, after a settling time."""
+
+    REQUIRED = {"while", "require", "settle_ms"}
+
+    def setup(self, spec, ctx, where):
+        self.trigger = Condition(spec["while"], ctx, where)
+        self.require = Condition(spec["require"], ctx, where)
+        self.settle_us = spec["settle_ms"] * 1000
+        self.values: dict[str, float] = {}
+        self.since, self.bad = None, None
+        self.entered, self.checked, self.sampled = 0, 0, False
+
+    def feed(self, item, signals):
+        if from_test(item):
+            return
+        t = item.t_us
+        if sample(item, signals, self.trigger.watch, self.values):
+            holds = self.trigger.eval(self.values)
+            if holds and self.since is None:
+                self.since, self.entered, self.sampled = t, self.entered + 1, False
+            elif holds is False:
+                self.since = None
+        if not sample(item, signals, self.require.watch, self.values):
+            return
+        if self.since is None or t - self.since <= self.settle_us:
+            return
+        result = self.require.eval(self.values)
+        if result is None:
+            return
+        self.checked, self.sampled = self.checked + 1, True
+        if not result and self.bad is None:
+            evidence = dict(self.values, held_since_us=self.since)
+            self.bad = self.verdict(Status.FAIL, t, f"forbidden {self.settle_us // 1000} ms after the condition began",
+                                    evidence=evidence)
+
+    def finish(self, t_us):
+        if self.bad:
+            return [self.bad]
+        if self.checked and not (self.since is not None and not self.sampled):
+            return [self.verdict(Status.PASS, t_us, f"held in {self.checked} samples", evidence=self.values)]
+        if not self.entered and all(key in self.values for key in self.trigger.watch):
+            return [self.verdict(Status.NOT_APPLICABLE, t_us, "the condition never came")]
+        return [self.verdict(Status.INCONCLUSIVE, t_us, "not observed after the settling time", evidence=self.values)]
+
+
+class _Tracked:
+    """A condition with the instant of its last change, so it can be asked about the past."""
+
+    def __init__(self, condition: Condition):
+        self.condition, self.value, self.since = condition, False, 0
+
+    def update(self, values: Mapping[str, float], t_us: int) -> None:
+        value = bool(self.condition.eval(values))
+        if value != self.value:
+            self.value, self.since = value, t_us
+
+    def at(self, t_us: int) -> bool:
+        return self.value if self.since <= t_us else not self.value
+
+
+class _WhenTrigger:
+    """A condition that becomes true and stays so for hold_ms; the obligation starts when it became true."""
+
+    def __init__(self, spec, ctx, where):
+        check_keys(spec, {"when"}, {"hold_ms"}, where)
+        self.condition = Condition(spec["when"], ctx, where)
+        self.hold_us, self.watch = spec.get("hold_ms", 0) * 1000, self.condition.watch
+        self.values: dict[str, float] = {}
+        self.since, self.fired = None, False
+
+    def poll(self, item, signals) -> int | None:
+        if sample(item, signals, self.watch, self.values):
+            if self.condition.eval(self.values):
+                self.since = item.t_us if self.since is None else self.since
+            else:
+                self.since, self.fired = None, False
+        if self.since is None or self.fired or item.t_us - self.since < self.hold_us:
+            return None
+        self.fired = True
+        return self.since
+
+
+class _LossTrigger:
+    """A message seen before stays away for longer than missing_ms; the obligation starts at its last frame."""
+
+    def __init__(self, spec, ctx, where):
+        check_keys(spec, {"loss", "missing_ms"}, set(), where)
+        info = ctx.message(spec["loss"], where)
+        self.id, self.period_us = info.id, info.period_ms * 1000
+        self.missing_us, self.last, self.fired = spec["missing_ms"] * 1000, None, False
+
+    def poll(self, item, signals) -> int | None:
+        if isinstance(item, Frame) and item.id == self.id and not from_test(item):
+            self.last, self.fired = item.t_us, False
+        if self.last is None or self.fired or item.t_us - self.last <= self.missing_us:
+            return None
+        self.fired = True
+        return self.last
+
+    def undecided(self, t_us: int) -> int | None:
+        """The start of a silence too short to count when the run ended."""
+        silent = self.last is not None and not self.fired and t_us - self.last > 1.5 * self.period_us
+        return self.last if silent else None
+
+
+class _MessageTrigger:
+    """Every frame of an event message."""
+
+    def __init__(self, spec, ctx, where):
+        check_keys(spec, {"message"}, set(), where)
+        self.id = ctx.message(spec["message"], where).id
+
+    def poll(self, item, signals) -> int | None:
+        return item.t_us if isinstance(item, Frame) and item.id == self.id else None
+
+
+class _StimulusTrigger:
+    """A stimulus of the scenario; `with` must be among its arguments."""
+
+    def __init__(self, spec, ctx, where):
+        check_keys(spec, {"stimulus"}, {"with"}, where)
+        self.action, self.args = spec["stimulus"], spec.get("with", {})
+
+    def poll(self, item, signals) -> int | None:
+        if not isinstance(item, Event) or item.kind != "stimulus" or item.data.get("action") != self.action:
+            return None
+        args = item.data.get("args") or {}
+        return item.t_us if all(args.get(key) == value for key, value in self.args.items()) else None
+
+
+_TRIGGERS = {"when": _WhenTrigger, "loss": _LossTrigger, "message": _MessageTrigger, "stimulus": _StimulusTrigger}
+
+
+def _trigger(spec: Any, ctx: Context, where: str):
+    kinds = [key for key in _TRIGGERS if isinstance(spec, Mapping) and key in spec]
+    if len(kinds) != 1:
+        raise RuleError(f"{where}: trigger needs exactly one of {sorted(_TRIGGERS)}")
+    return _TRIGGERS[kinds[0]](spec, ctx, where)
+
+
+class Reaction(Rule):
+    """After a trigger the response must hold within the limit. A trigger that finds it holding is not judged."""
+
+    REQUIRED = {"trigger", "response", "limit_ms"}
+    OPTIONAL = {"armed_when"}
+
+    def setup(self, spec, ctx, where):
+        self.trigger = _trigger(spec["trigger"], ctx, where)
+        self.response = _Tracked(Condition(spec["response"], ctx, where))
+        self.armed = _Tracked(Condition(spec["armed_when"], ctx, where)) if "armed_when" in spec else None
+        self.limit_us = spec["limit_ms"] * 1000
+        self.values: dict[str, float] = {}
+        self.pending, self.bad = None, None
+        self.answered, self.worst_us, self.answerable = 0, 0, False
+
+    def feed(self, item, signals):
+        t = item.t_us
+        if self.pending is not None and t > self.pending + self.limit_us:
+            self._resolve(t)
+        if not from_test(item) and sample(item, signals, self.response.condition.watch, self.values):
+            self.answerable = True
+            self.response.update(self.values, t)
+        if self.armed and sample(item, signals, self.armed.condition.watch, self.values):
+            self.armed.update(self.values, t)
+        start = self.trigger.poll(item, signals)
+        if start is not None and self.pending is None:
+            self._open(start)
+        if self.pending is not None:
+            self._resolve(t)
+
+    def _open(self, start: int) -> None:
+        already = self.response.value and self.response.since < start
+        if not already and (self.armed is None or self.armed.at(start)):
+            self.pending = start
+
+    def _open_silence(self, t_us: int) -> bool:
+        start = self.trigger.undecided(t_us) if isinstance(self.trigger, _LossTrigger) else None
+        return start is not None and not self.response.value and (self.armed is None or self.armed.at(start))
+
+    def _resolve(self, t_us: int) -> None:
+        deadline = self.pending + self.limit_us
+        if self.response.value and self.response.since <= deadline:
+            self.answered += 1
+            self.worst_us = max(self.worst_us, self.response.since - self.pending)
+        elif t_us <= deadline:
+            return
+        elif self.answerable and self.bad is None:
+            evidence = dict(self.values, trigger_us=self.pending, limit_ms=self.limit_us // 1000,
+                            response_us=self.response.since if self.response.value else None)
+            self.bad = self.verdict(Status.FAIL, t_us, f"no response within {self.limit_us // 1000} ms",
+                                    evidence=evidence)
+        self.pending = None
+
+    def finish(self, t_us):
+        self.feed(Event(t_us, "log", "end", {}), None)
+        if self.bad:
+            return [self.bad]
+        if self.pending is not None or self._open_silence(t_us):
+            return [self.verdict(Status.INCONCLUSIVE, t_us, "the run ended before the limit", evidence=self.values)]
+        if self.answered:
+            worst = self.worst_us / 1000
+            return [self.verdict(Status.PASS, t_us, f"{self.answered} reactions, the slowest after {worst} ms",
+                                 evidence={"worst_ms": worst})]
+        if not self.answerable:
+            return [self.verdict(Status.INCONCLUSIVE, t_us, "the response signals were never seen")]
+        return [self.verdict(Status.NOT_APPLICABLE, t_us, "the trigger never came while armed")]
+
+
+class Agreement(Rule):
+    """A claimed signal stays within a tolerance of the truth; the truth of the last delay_ms counts."""
+
+    REQUIRED = {"claim", "truth", "tolerance", "delay_ms"}
+    OPTIONAL = {"tolerance_pct", "startup_ms", "abs_truth", "armed_when"}
+
+    def setup(self, spec, ctx, where):
+        self.claim = ctx.signal(spec["claim"], where)
+        self.truth = ctx.signal(spec["truth"], where)
+        self.tolerance, self.share = spec["tolerance"], spec.get("tolerance_pct", 0) / 100
+        self.delay_us, self.startup_us = spec["delay_ms"] * 1000, spec.get("startup_ms", 0) * 1000
+        self.absolute = spec.get("abs_truth", False)
+        self.armed_when = Condition(spec["armed_when"], ctx, where) if "armed_when" in spec else None
+        self.values: dict[str, float] = {}
+        self.history: deque[tuple[int, float]] = deque()
+        self.armed, self.checked, self.bad = self.armed_when is None, 0, None
+
+    def feed(self, item, signals):
+        t = item.t_us
+        if sample(item, signals, (self.truth,), self.values):
+            value = self.values[self.truth]
+            self.history.append((t, abs(value) if self.absolute else value))
+            while len(self.history) > 1 and self.history[1][0] <= t - self.delay_us:
+                self.history.popleft()
+            if not self.armed and self.armed_when.eval(self.values):
+                self.armed = True
+        if from_test(item) or not sample(item, signals, (self.claim,), self.values):
+            return
+        if t < self.startup_us or not self.history:
+            return
+        claim = self.values[self.claim]
+        low, high = min(value for _, value in self.history), max(value for _, value in self.history)
+        tolerance = max(self.tolerance, self.share * max(abs(low), abs(high)))
+        self.checked += 1
+        if not low - tolerance <= claim <= high + tolerance and self.bad is None:
+            self.bad = self.verdict(Status.FAIL, t, f"{self.claim} is {claim}, truth {low} to {high}",
+                                    evidence={self.claim: claim, self.truth: [low, high], "tolerance": tolerance})
+
+    def finish(self, t_us):
+        if self.bad:
+            return [self.bad]
+        if not self.checked:
+            return [self.verdict(Status.INCONCLUSIVE, t_us, "claim and truth were never seen together")]
+        if not self.armed:
+            return [self.verdict(Status.NOT_APPLICABLE, t_us, "the truth never left its idle value")]
+        return [self.verdict(Status.PASS, t_us, f"{self.checked} claims agreed", evidence=self.values)]
+
+
+class PerMessage(Rule):
+    """A rule over many messages: one failure for each bad message, otherwise one summary."""
+
+    OPTIONAL = {"ignore"}
+
+    def setup(self, spec, ctx, where):
+        for name in spec.get("ignore", []):
+            ctx.message(name, where)
+        self.messages = {info.id: info for name, info in ctx.messages.items()
+                         if name not in spec.get("ignore", []) and self.selects(info)}
+        self.excused = Excuser(ctx)
+        self.judged: set[str] = set()
+        self.bad: dict[str, Verdict] = {}
+
+    def selects(self, info: MessageInfo) -> bool:
+        return True
+
+    def feed(self, item, signals):
+        if isinstance(item, Event):
+            self.excused.feed(item)
+        elif not from_test(item) and item.id in self.messages:
+            self.check(item, self.messages[item.id])
+
+    def check(self, frame: Frame, info: MessageInfo) -> None:
+        raise NotImplementedError
+
+    def fail(self, name: str, t_us: int, message: str, evidence: Mapping[str, Any]) -> None:
+        if name not in self.bad:
+            self.bad[name] = self.verdict(Status.FAIL, t_us, f"{name}: {message}", name, evidence)
+
+    def finish(self, t_us):
+        if self.bad:
+            return list(self.bad.values())
+        if not self.judged:
+            return [self.verdict(Status.INCONCLUSIVE, t_us, "no frame to judge")]
+        unseen = sorted(info.name for info in self.messages.values() if info.name not in self.judged)
+        return [self.verdict(Status.PASS, t_us, f"{len(self.judged)} messages correct, {len(unseen)} not judged",
+                             evidence={"not_judged": unseen})]
+
+
+class CycleTime(PerMessage):
+    """Each cyclic message keeps its period, measured frame by frame after its start-up."""
+
+    REQUIRED = {"tolerance_pct", "slack_ms", "startup_ms"}
+
+    def setup(self, spec, ctx, where):
+        super().setup(spec, ctx, where)
+        self.share, self.slack_us = spec["tolerance_pct"] / 100, spec["slack_ms"] * 1000
+        self.startup_us = spec["startup_ms"] * 1000
+        self.first: dict[str, int] = {}
+        self.last: dict[str, int] = {}
+
+    def selects(self, info):
+        return info.cyclic and info.period_ms > 0
+
+    def _bounds(self, info: MessageInfo) -> tuple[float, float]:
+        period = info.period_ms * 1000
+        return period * (1 - self.share) - self.slack_us, period * (1 + self.share) + self.slack_us
+
+    def check(self, frame, info):
+        name, t = info.name, frame.t_us
+        first, last = self.first.setdefault(name, t), self.last.get(name)
+        self.last[name] = t
+        if last is None or last < first + self.startup_us or self.excused(name, t):
+            return
+        low, high = self._bounds(info)
+        self.judged.add(name)
+        if not low <= t - last <= high:
+            self.fail(name, t, f"interval {(t - last) / 1000} ms, period {info.period_ms} ms",
+                      {"interval_us": t - last, "period_ms": info.period_ms})
+
+    def finish(self, t_us):
+        for info in self.messages.values():
+            last = self.last.get(info.name)
+            if last is None or self.excused(info.name, t_us) or t_us < self.first[info.name] + self.startup_us:
+                continue
+            if t_us - last > self._bounds(info)[1]:
+                self.judged.add(info.name)
+                self.fail(info.name, t_us, f"stopped, silent for {(t_us - last) / 1000} ms",
+                          {"last_us": last, "period_ms": info.period_ms})
+        return super().finish(t_us)
+
+
+def _crc_table(poly: int) -> tuple[int, ...]:
+    table = []
+    for byte in range(256):
+        crc = byte
+        for _ in range(8):
+            crc = ((crc << 1) ^ poly) & 0xFF if crc & 0x80 else (crc << 1) & 0xFF
+        table.append(crc)
+    return tuple(table)
+
+
+def crc8(data: bytes, table: tuple[int, ...], init: int, xor_out: int) -> int:
+    crc = init
+    for byte in data:
+        crc = table[crc ^ byte]
+    return crc ^ xor_out
+
+
+class EndToEnd(PerMessage):
+    """Byte 0 holds counter (high bits) and data id, one byte a CRC-8 over the payload after it and the data id."""
+
+    REQUIRED = {"poly", "init", "xor_out", "crc_byte", "data_from", "counter_shift", "counter_bits"}
+
+    def setup(self, spec, ctx, where):
+        super().setup(spec, ctx, where)
+        self.table = _crc_table(spec["poly"])
+        self.init, self.xor_out = spec["init"], spec["xor_out"]
+        self.crc_byte, self.start = spec["crc_byte"], spec["data_from"]
+        self.shift, self.mask = spec["counter_shift"], (1 << spec["counter_bits"]) - 1
+        self.counters: dict[str, int] = {}
+
+    def selects(self, info):
+        return info.e2e_id is not None
+
+    def check(self, frame, info):
+        name, data = info.name, frame.data
+        if self.excused(name, frame.t_us):
+            self.counters.pop(name, None)
+            return
+        self.judged.add(name)
+        if len(data) <= max(self.crc_byte, self.start):
+            self.fail(name, frame.t_us, f"frame of {len(data)} bytes", {"data": data.hex()})
+            return
+        counter = (data[0] >> self.shift) & self.mask
+        previous = self.counters.get(name)
+        self.counters[name] = counter
+        expected = crc8(data[self.start:] + bytes([info.e2e_id]), self.table, self.init, self.xor_out)
+        evidence = {"data": data.hex(), "previous_counter": previous}
+        if data[0] & ((1 << self.shift) - 1) != info.e2e_id:
+            self.fail(name, frame.t_us, "wrong data id", evidence)
+        elif data[self.crc_byte] != expected:
+            self.fail(name, frame.t_us, "wrong checksum", evidence)
+        elif previous is not None and counter != (previous + 1) & self.mask:
+            self.fail(name, frame.t_us, "alive counter did not step by one", evidence)
+
+
+class Sender(PerMessage):
+    """A frame comes from the node the network description names, when the bus can tell the sender."""
+
+    heard = False
+
+    def check(self, frame, info):
+        self.heard = True
+        if not frame.src:
+            return
+        self.judged.add(info.name)
+        if frame.src.lower() != info.sender.lower():
+            self.fail(info.name, frame.t_us, f"sent by {frame.src}, belongs to {info.sender}",
+                      {"src": frame.src, "sender": info.sender})
+
+    def finish(self, t_us):
+        if self.heard and not self.judged:
+            return [self.verdict(Status.NOT_APPLICABLE, t_us, "no frame named its sender")]
+        return super().finish(t_us)
+
+
+KINDS: dict[str, type[Rule]] = {"transition": Transition, "forbidden_while": ForbiddenWhile, "reaction": Reaction,
+                                "agreement": Agreement, "cycle_time": CycleTime, "e2e": EndToEnd, "sender": Sender}
+
+
+def build_rules(specs: Sequence[Mapping[str, Any]], ctx: Context) -> list[Rule]:
+    """Fresh judges for one run."""
+    rules, names = [], set()
+    for spec in specs:
+        if not isinstance(spec, Mapping) or spec.get("kind") not in KINDS:
+            raise RuleError(f"rule {spec!r}: kind must be one of {sorted(KINDS)}")
+        rule = KINDS[spec["kind"]](spec, ctx)
+        if rule.name in names:
+            raise RuleError(f"rule {rule.name!r} is defined twice")
+        names.add(rule.name)
+        rules.append(rule)
+    return rules
+
+
+Observe = Callable[[Frame | Event, Mapping[str, float] | None], "tuple[bool, Any] | None"]
+
+
+class Seen:
+    """Passes when a matching observation comes. Counting starts at after_ms, or anew at every stimulus."""
+
+    def __init__(self, name: str, label: str, observe: Observe, after_ms: int | None = 0, within_ms: int | None = None):
+        self.name, self.label, self.observe = name, label, observe
+        self.fixed = after_ms is not None
+        self.base_us = (after_ms or 0) * 1000
+        self.within_us = None if within_ms is None else within_ms * 1000
+        self.hit, self.observed, self.last = None, False, None
+
+    def feed(self, item, signals):
+        if not self.fixed and isinstance(item, Event) and item.kind == "stimulus":
+            self.base_us, self.hit, self.observed = item.t_us, None, False
+        result = None if from_test(item) or item.t_us < self.base_us else self.observe(item, signals)
+        if result is None:
+            return
+        matched, self.last = result
+        in_time = self.within_us is None or item.t_us <= self.base_us + self.within_us
+        self.observed = True
+        if matched and in_time and self.hit is None:
+            self.hit = item.t_us
+
+    def finish(self, t_us):
+        evidence = {"from_us": self.base_us, "last": self.last, "seen_us": self.hit}
+        if self.hit is not None:
+            return [Verdict(self.name, Status.PASS, self.hit, f"{self.label} seen", evidence=evidence)]
+        waiting = self.within_us is not None and t_us < self.base_us + self.within_us
+        if not self.observed or waiting:
+            return [Verdict(self.name, Status.INCONCLUSIVE, t_us, f"{self.label}: could not be observed",
+                            evidence=evidence)]
+        return [Verdict(self.name, Status.FAIL, t_us, f"{self.label} not seen", f"{self.name}:{self.label}",
+                        evidence=evidence)]
+
+
+class Held:
+    """Fails at the first bad observation in the window; passes only when the whole window was observed."""
+
+    def __init__(self, name: str, label: str, observe: Observe, from_ms: int = 0, to_ms: int | None = None):
+        self.name, self.label, self.observe = name, label, observe
+        self.from_us, self.to_us = from_ms * 1000, None if to_ms is None else to_ms * 1000
+        self.observed, self.bad, self.last = False, None, None
+
+    def feed(self, item, signals):
+        t = item.t_us
+        if t < self.from_us or (self.to_us is not None and t > self.to_us) or from_test(item):
+            return
+        result = self.observe(item, signals)
+        if result is None:
+            return
+        good, self.last = result
+        self.observed = True
+        if not good and self.bad is None:
+            self.bad = Verdict(self.name, Status.FAIL, t, f"{self.label}: broken by {self.last}",
+                               f"{self.name}:{self.label}", evidence={"value": self.last, "t_us": t})
+
+    def finish(self, t_us):
+        if self.bad:
+            return [self.bad]
+        complete = self.observed and (self.to_us is None or t_us >= self.to_us)
+        status = Status.PASS if complete else Status.INCONCLUSIVE
+        message = f"{self.label} held" if complete else f"{self.label}: window not fully observed"
+        return [Verdict(self.name, status, t_us, message, evidence={"last": self.last})]
+
+
+def observe_signal(key: str, test: Callable[[float], bool]) -> Observe:
+    def observe(item, signals):
+        values: dict[str, float] = {}
+        return (test(values[key]), values[key]) if sample(item, signals, (key,), values) else None
+
+    return observe

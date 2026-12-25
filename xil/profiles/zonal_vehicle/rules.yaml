@@ -1,0 +1,206 @@
+schema: xil.rules/1
+
+# Signals of the plant's truth events, usable as truth.<key>.
+truth: [speed_mps, position_m, motor_rpm, motor_current_ma, motor_temp_c, battery_mv, steer_deg, brake_pct,
+        relay_closed, obstacle_m, drive_torque_nm]
+
+expectations:
+  state_signal: Vehicle_State.Mode
+  dtc_signal: DTC_Broadcast.Number
+
+# Limits: safety-goals.md 5.1 (approved concept). analysis_ms: ftti-complete.md; pipeline_ms: step1_validate_dbc.py
+conflicts:
+  - {subject: unintended steering (Steering_Status in the pipeline), requirement: SG-003,
+     concept_ms: 100, analysis_ms: 50, pipeline_ms: 200, used_ms: 100}
+  - {subject: loss of braking (Brake_Command in the pipeline), requirement: SG-004,
+     concept_ms: 50, analysis_ms: 50, pipeline_ms: 100, used_ms: 50}
+  - {subject: emergency stop (SG-011 in the analysis), requirement: SG-008,
+     concept_ms: 100, analysis_ms: 20, pipeline_ms: 100, used_ms: 100}
+  - {subject: loss of a heartbeat, requirement: SG-008,
+     concept_ms: 100, analysis_ms: 100, pipeline_ms: 500, used_ms: 100}
+  - {subject: motor overcurrent (SG-005 in the analysis; Motor_Current), requirement: SG-006,
+     concept_ms: 500, analysis_ms: 200, pipeline_ms: 1000, used_ms: 500}
+  - {subject: motor overtemperature (SG-005 in the analysis; Motor_Temperature), requirement: SG-006,
+     concept_ms: 500, analysis_ms: 200, pipeline_ms: 1000, used_ms: 500}
+
+rules:
+  - id: state_transitions
+    kind: transition
+    requirement: SSR-CVC-016
+    why: The vehicle state changes only as the table of the CVC allows, plus the recovery the code does outside it.
+    signal: Vehicle_State.Mode
+    table: vehicle_state
+    extra_edges: [[SAFE_STOP, INIT]]
+
+  - id: no_torque_in_safe_state
+    kind: forbidden_while
+    requirement: SG-001
+    why: SAFE_STOP and SHUTDOWN mean motor off; after the 50 ms of SG-001 the motor must not be driven.
+    while: {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
+    require: {signal: truth.drive_torque_nm, abs_le: 0.01}
+    settle_ms: 50
+
+  - id: no_torque_with_open_relay
+    kind: forbidden_while
+    requirement: SG-008
+    why: The kill relay removes actuator power; 10 ms release time (SG-008 budget) and one 10 ms plant period.
+    while: {signal: truth.relay_closed, eq: 0}
+    require: {signal: truth.drive_torque_nm, abs_le: 0.01}
+    settle_ms: 20
+
+  - id: cvc_heartbeat_loss
+    kind: reaction
+    requirement: SG-008
+    why: >-
+      The Safety Controller declares the loss after SC_HB_TIMEOUT_TICKS (100 ms) and confirms for SC_HB_CONFIRM_TICKS
+      (30 ms): 130 ms after the last heartbeat at the earliest, above the 100 ms of SG-008. The limit stays.
+    trigger: {loss: CVC_Heartbeat, missing_ms: 100}
+    armed_when: &operating {signal: Vehicle_State.Mode, in: [RUN, DEGRADED, LIMP]}
+    response: &safe
+      any:
+        - {signal: truth.relay_closed, eq: 0}
+        - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
+    limit_ms: 100
+
+  - id: fzc_heartbeat_loss
+    kind: reaction
+    requirement: SG-008
+    why: >-
+      Safe state within 100 ms of the last FZC heartbeat. SC: 100 ms timeout plus 30 ms confirmation is 130 ms, so only
+      the CVC's own timeout can meet the limit. The limit stays.
+    trigger: {loss: FZC_Heartbeat, missing_ms: 100}
+    armed_when: *operating
+    response: *safe
+    limit_ms: 100
+
+  - id: rzc_heartbeat_loss
+    kind: reaction
+    requirement: SG-008
+    why: >-
+      Safe state within 100 ms of the last RZC heartbeat. SC: 100 ms timeout plus 30 ms confirmation is 130 ms, so only
+      the CVC's own timeout can meet the limit. The limit stays.
+    trigger: {loss: RZC_Heartbeat, missing_ms: 100}
+    armed_when: *operating
+    response: *safe
+    limit_ms: 100
+
+  - id: emergency_stop_request
+    kind: reaction
+    requirement: SG-008
+    why: An actuated emergency stop must reach the safe state within the 100 ms of SG-008.
+    trigger: {stimulus: driver.estop, with: {active: true}}
+    armed_when: *operating
+    response: *safe
+    limit_ms: 100
+
+  - id: emergency_stop_broadcast
+    kind: reaction
+    requirement: SG-008
+    why: Once the CVC broadcasts an active emergency stop the safe state follows within the 100 ms of SG-008.
+    trigger: {when: {signal: EStop_Broadcast.Active, eq: 1}}
+    armed_when: *operating
+    response: *safe
+    limit_ms: 100
+
+  - id: overcurrent_cutoff
+    kind: reaction
+    requirement: SG-006
+    why: SM-002 cuts the motor above 25 A held for more than 10 ms; SG-006 allows 500 ms from the onset.
+    trigger: {when: {signal: truth.motor_current_ma, gt: 25000}, hold_ms: 10}
+    armed_when: &driven {signal: truth.drive_torque_nm, abs_gt: 0.01}
+    response: &motor_off {signal: truth.drive_torque_nm, abs_le: 0.01}
+    limit_ms: 500
+
+  - id: overtemperature_cutoff
+    kind: reaction
+    requirement: SG-006
+    why: From 100 degrees C the derating of the RZC is 0 percent; SG-006 allows 500 ms.
+    trigger: {when: {signal: truth.motor_temp_c, ge: 100}}
+    armed_when: *driven
+    response: *motor_off
+    limit_ms: 500
+
+  - id: steering_fault_reaction
+    kind: reaction
+    requirement: SG-003
+    why: >-
+      A steering fault the FZC reports leads to the safe state within 100 ms. Counted from the report, so the FZC's own
+      detection time (FZC_STEER_PLAUS_DEBOUNCE 5 cycles) is not included.
+    trigger: {when: {signal: Steering_Status.SteerFaultStatus, ne: 0}}
+    armed_when: *operating
+    response: *safe
+    limit_ms: 100
+
+  - id: brake_fault_reaction
+    kind: reaction
+    requirement: SG-004
+    why: >-
+      A brake fault the FZC reports leads to the safe state within 50 ms. The CVC confirms fault events
+      (CVC_FAULT_CONFIRM_THRESHOLD 3 cycles of 10 ms = 30 ms), so 20 ms are left for transport and reaction.
+    trigger: {when: {signal: Brake_Status.BrakeFaultStatus, ne: 0}}
+    armed_when: *operating
+    response: *safe
+    limit_ms: 50
+
+  - id: brake_fault_event_reaction
+    kind: reaction
+    requirement: SG-004
+    why: The Brake_Fault event leads to the safe state within the 50 ms of SG-004.
+    trigger: {message: Brake_Fault}
+    armed_when: *operating
+    response: *safe
+    limit_ms: 50
+
+  - id: relay_status_agrees
+    kind: agreement
+    requirement: SG-008
+    why: SC_Status must tell the true relay state within one 100 ms period and two plant periods.
+    claim: SC_Status.RelayEnergized
+    truth: truth.relay_closed
+    tolerance: 0
+    delay_ms: 120
+    startup_ms: 1000
+
+  - id: motor_speed_agrees
+    kind: agreement
+    requirement: SG-002
+    why: The loss of drive is detected from the RZC's speed; it may lag 500 ms and be off by 100 rpm or 10 percent.
+    claim: Motor_Status.MotorSpeed_RPM
+    truth: truth.motor_rpm
+    abs_truth: true
+    tolerance: 100
+    tolerance_pct: 10
+    delay_ms: 500
+    startup_ms: 1000
+    armed_when: {signal: truth.motor_rpm, abs_gt: 100}
+
+  - id: cycle_time
+    kind: cycle_time
+    requirement: FSR-014
+    why: >-
+      Receivers time their supervision from the periods of the DBC. The DBC gives no tolerance: 20 percent and 2 ms
+      for scheduling and arbitration.
+    tolerance_pct: 20
+    slack_ms: 2
+    startup_ms: 1000
+    ignore: [FZC_Virtual_Sensors, RZC_Virtual_Sensors]
+
+  - id: e2e_protection
+    kind: e2e
+    requirement: FSR-013
+    why: Every message with an E2E data id carries it, a CRC-8 SAE J1850 and an alive counter that steps by one.
+    poly: 0x1D
+    init: 0xFF
+    xor_out: 0xFF
+    crc_byte: 1
+    data_from: 2
+    counter_shift: 4
+    counter_bits: 4
+
+  - id: frame_sender
+    kind: sender
+    requirement: FSR-013
+    why: >-
+      A node that sends another node's frame defeats its supervision. DTC_Broadcast is left out: every ECU sends it
+      and names itself in ECU_Source. The virtual sensor frames come from the test side.
+    ignore: [DTC_Broadcast, FZC_Virtual_Sensors, RZC_Virtual_Sensors]
