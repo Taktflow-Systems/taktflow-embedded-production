@@ -4316,7 +4316,7 @@
                         <TRANSMISSION-MODE-TRUE-TIMING>
                           <CYCLIC-TIMING>
                             <TIME-PERIOD>
-                              <VALUE>0.1</VALUE>
+                              <VALUE>0.01</VALUE>
                             </TIME-PERIOD>
                           </CYCLIC-TIMING>
                         </TRANSMISSION-MODE-TRUE-TIMING>
@@ -10518,7 +10518,7 @@
                         <SD GID="ASIL">C</SD>
                         <SD GID="SATISFIES">SG-006</SD>
                         <SD GID="CAN_ID">0x301</SD>
-                        <SD GID="CYCLE_MS">100</SD>
+                        <SD GID="CYCLE_MS">10</SD>
                         <SD GID="I-PDU-PATH">/Taktflow/Communication/IPdus/Motor_Current</SD>
                       </SDG>
                     </SDGS>

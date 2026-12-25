@@ -620,7 +620,7 @@ static const Com_TxPduConfigType rzc_tx_pdu_config[] = {
     /* pduId,                      dlc, cycleMs, txMode,              e2eProt, dataId, cntBit, crcBit */
     { RZC_COM_TX_RZC_HEARTBEAT,     4u,    50u, COM_TX_MODE_PERIODIC, TRUE ,  4u,  4u,  8u },   /* CAN 0x012 @satisfies SG-008 */
     { RZC_COM_TX_MOTOR_STATUS,     8u,   100u, COM_TX_MODE_PERIODIC, TRUE , 14u,  4u,  8u },   /* CAN 0x300 @satisfies SG-002,SG-006 */
-    { RZC_COM_TX_MOTOR_CURRENT,     8u,   100u, COM_TX_MODE_PERIODIC, TRUE , 15u,  4u,  8u },   /* CAN 0x301 @satisfies SG-006 */
+    { RZC_COM_TX_MOTOR_CURRENT,     8u,    10u, COM_TX_MODE_PERIODIC, TRUE , 15u,  4u,  8u },   /* CAN 0x301 @satisfies SG-006 */
     { RZC_COM_TX_MOTOR_TEMPERATURE,     8u,   100u, COM_TX_MODE_PERIODIC, TRUE ,  0u,  4u,  8u },   /* CAN 0x302 @satisfies SG-006 */
     { RZC_COM_TX_BATTERY_STATUS,     6u,  1000u, COM_TX_MODE_PERIODIC, TRUE ,  0u,  4u,  8u },   /* CAN 0x303 */
     { RZC_COM_TX_DTC_BROADCAST,     8u,     0u, COM_TX_MODE_DIRECT  , FALSE,  0u,  0u,  8u },   /* CAN 0x500 */
