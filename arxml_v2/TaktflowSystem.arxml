@@ -7937,28 +7937,35 @@
                     <LOWER-LIMIT>0</LOWER-LIMIT>
                     <UPPER-LIMIT>0</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>PWM_mismatch</VT>
+                      <VT>none</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>1</LOWER-LIMIT>
                     <UPPER-LIMIT>1</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>servo_stuck</VT>
+                      <VT>PWM_mismatch</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>2</LOWER-LIMIT>
                     <UPPER-LIMIT>2</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>overcurrent</VT>
+                      <VT>command_timeout</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>3</LOWER-LIMIT>
                     <UPPER-LIMIT>3</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>timeout</VT>
+                      <VT>latched</VT>
+                    </COMPU-CONST>
+                  </COMPU-SCALE>
+                  <COMPU-SCALE>
+                    <LOWER-LIMIT>4</LOWER-LIMIT>
+                    <UPPER-LIMIT>4</UPPER-LIMIT>
+                    <COMPU-CONST>
+                      <VT>oscillation</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                 </COMPU-SCALES>
@@ -7995,19 +8002,26 @@
                     <LOWER-LIMIT>0</LOWER-LIMIT>
                     <UPPER-LIMIT>0</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>motor_cutoff</VT>
+                      <VT>none</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>1</LOWER-LIMIT>
                     <UPPER-LIMIT>1</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>speed_reduce</VT>
+                      <VT>motor_cutoff</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>2</LOWER-LIMIT>
                     <UPPER-LIMIT>2</UPPER-LIMIT>
+                    <COMPU-CONST>
+                      <VT>speed_reduce</VT>
+                    </COMPU-CONST>
+                  </COMPU-SCALE>
+                  <COMPU-SCALE>
+                    <LOWER-LIMIT>3</LOWER-LIMIT>
+                    <UPPER-LIMIT>3</UPPER-LIMIT>
                     <COMPU-CONST>
                       <VT>e_stop_fwd</VT>
                     </COMPU-CONST>
@@ -8060,28 +8074,64 @@
                     <LOWER-LIMIT>0</LOWER-LIMIT>
                     <UPPER-LIMIT>0</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>emergency</VT>
+                      <VT>clear</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>1</LOWER-LIMIT>
                     <UPPER-LIMIT>1</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>braking</VT>
+                      <VT>warning</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>2</LOWER-LIMIT>
                     <UPPER-LIMIT>2</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>warning</VT>
+                      <VT>braking</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                   <COMPU-SCALE>
                     <LOWER-LIMIT>3</LOWER-LIMIT>
                     <UPPER-LIMIT>3</UPPER-LIMIT>
                     <COMPU-CONST>
-                      <VT>clear</VT>
+                      <VT>emergency</VT>
+                    </COMPU-CONST>
+                  </COMPU-SCALE>
+                  <COMPU-SCALE>
+                    <LOWER-LIMIT>4</LOWER-LIMIT>
+                    <UPPER-LIMIT>4</UPPER-LIMIT>
+                    <COMPU-CONST>
+                      <VT>sensor_fault</VT>
+                    </COMPU-CONST>
+                  </COMPU-SCALE>
+                </COMPU-SCALES>
+              </COMPU-INTERNAL-TO-PHYS>
+            </COMPU-METHOD>
+            <COMPU-METHOD>
+              <SHORT-NAME>CM_Lidar_Distance_SensorStatus</SHORT-NAME>
+              <CATEGORY>TEXTTABLE</CATEGORY>
+              <COMPU-INTERNAL-TO-PHYS>
+                <COMPU-SCALES>
+                  <COMPU-SCALE>
+                    <LOWER-LIMIT>0</LOWER-LIMIT>
+                    <UPPER-LIMIT>0</UPPER-LIMIT>
+                    <COMPU-CONST>
+                      <VT>ok</VT>
+                    </COMPU-CONST>
+                  </COMPU-SCALE>
+                  <COMPU-SCALE>
+                    <LOWER-LIMIT>1</LOWER-LIMIT>
+                    <UPPER-LIMIT>1</UPPER-LIMIT>
+                    <COMPU-CONST>
+                      <VT>fault</VT>
+                    </COMPU-CONST>
+                  </COMPU-SCALE>
+                  <COMPU-SCALE>
+                    <LOWER-LIMIT>2</LOWER-LIMIT>
+                    <UPPER-LIMIT>2</UPPER-LIMIT>
+                    <COMPU-CONST>
+                      <VT>degrade_request</VT>
                     </COMPU-CONST>
                   </COMPU-SCALE>
                 </COMPU-SCALES>

@@ -45,6 +45,7 @@ extern void Swc_Brake_MainFunction(void);
 extern void Swc_Lidar_MainFunction(void);
 extern void Swc_FzcSafety_MainFunction(void);
 extern void Swc_Buzzer_MainFunction(void);
+extern void Swc_FzcCom_TransmitSchedule(void);
 extern void Can_MainFunction_BusOff(void);
 extern void Swc_FzcCanMonitor_Check(void);
 extern void Com_MainFunction_Tx(void);
@@ -64,7 +65,7 @@ void Os_Task_Fzc_1ms(void)
 }
 
 /**
- * @brief   10 ms period-group task (12 runnables)
+ * @brief   10 ms period-group task (13 runnables)
  * @note    Activated by schedule table OS_TABLE_FZC_10MS at every
  *          counter tick with tick % 10 == 0.
  */
@@ -86,6 +87,7 @@ void Os_Task_Fzc_10ms(void)
     (void)WdgM_CheckpointReached(0x04u);
     Swc_Buzzer_MainFunction();
     (void)WdgM_CheckpointReached(0x05u);
+    Swc_FzcCom_TransmitSchedule();
     Can_MainFunction_BusOff();
     Swc_FzcCanMonitor_Check();
     Com_MainFunction_Tx();

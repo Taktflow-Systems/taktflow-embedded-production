@@ -18,6 +18,6 @@
  * They MUST be consistent across all translation units that include Rte.h.
  */
 #define RTE_MAX_SIGNALS    207u
-#define RTE_MAX_RUNNABLES  14u
+#define RTE_MAX_RUNNABLES  15u
 
 #endif /* RTE_PBCFG_H */
