@@ -216,10 +216,9 @@ class World:
         """Code edges, where the programs of the running world carry them."""
         if "edges" not in self.engine.capabilities:
             return frozenset()
-        from xil.engine.lockstep.edges import features
 
         try:
-            return features(self.engine.edges())
+            return self.engine.edge_features()
         except RuntimeError:  # the engine has ended itself: a failed world has no edges to show
             return frozenset()
 

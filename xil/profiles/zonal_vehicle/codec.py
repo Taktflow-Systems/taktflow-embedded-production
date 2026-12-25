@@ -38,6 +38,9 @@ class Codec:
                                                        for signal in message.signals})
                           for message in database().messages}
 
+    def __deepcopy__(self, memo: dict[int, Any]) -> "Codec":
+        return self  # nothing here changes after the start, and a copy takes 45 ms
+
     def decode(self, frame: Frame) -> Mapping[str, float] | None:
         """None for an identifier the DBC does not have and for data too short for its signals."""
         entry = self._messages.get(frame.id)

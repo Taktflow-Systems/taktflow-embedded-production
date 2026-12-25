@@ -7,6 +7,7 @@ import random
 import pytest
 
 from xil import registry
+from xil.engine.lockstep import edges
 from xil.contract import Event, Status, Unsupported
 from xil.explore.campaign import Campaign
 from xil.explore.mutate import Mutator
@@ -44,6 +45,9 @@ class EdgedEngine(ToyEngine):
         counts = bytearray(256)
         counts[self.s["duty"]] = 1
         return {"ctl": bytes(counts)}
+
+    def edge_features(self):
+        return edges.features(self.edges())
 
 
 def scenario(*steps, duration_ms=1000, seed=1, expect=()):

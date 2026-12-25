@@ -254,6 +254,10 @@ class LockstepEngine:
         self._kept(snapshot)
         self._states.pop(snapshot).destroy()
 
+    def edge_features(self) -> frozenset[str]:
+        """The code edges as coverage features."""
+        return edges.features(self.edges())
+
     def edges(self) -> dict[str, bytes]:
         """Hit counts (up to 255) of each code edge since the start, per node whose program carries edges."""
         self._running()
