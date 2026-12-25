@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Own frames as Linux SocketCAN returns them (CAN_RAW_RECV_OWN_MSGS, CAN_RAW_LOOPBACK, msg_flags), and the reset cause."""
 
 from __future__ import annotations
