@@ -541,7 +541,7 @@ class PerMessage(Rule):
 
 
 class CycleTime(PerMessage):
-    """Each cyclic message keeps its period, measured frame by frame after its start-up."""
+    """Each cyclic message appears and keeps its period. A "world" event names the nodes; without one all count."""
 
     REQUIRED = {"tolerance_pct", "slack_ms", "startup_ms"}
 
@@ -551,6 +551,12 @@ class CycleTime(PerMessage):
         self.startup_us = spec["startup_ms"] * 1000
         self.first: dict[str, int] = {}
         self.last: dict[str, int] = {}
+        self.nodes: frozenset[str] | None = None
+
+    def feed(self, item, signals):
+        if isinstance(item, Event) and item.kind == "world":
+            self.nodes = frozenset(str(node).lower() for node in item.data.get("nodes", ()))
+        super().feed(item, signals)
 
     def selects(self, info):
         return info.cyclic and info.period_ms > 0
@@ -571,7 +577,24 @@ class CycleTime(PerMessage):
             self.fail(name, t, f"interval {(t - last) / 1000} ms, period {info.period_ms} ms",
                       {"interval_us": t - last, "period_ms": info.period_ms})
 
+    def _never_seen(self, info: MessageInfo, t_us: int) -> list[Verdict]:
+        """A verdict of its own unless it fails: a message that never came must not hide in the summary."""
+        if self.nodes is not None and info.sender.lower() not in self.nodes:
+            why = f"its sender {info.sender or '(none)'} is not in this world"
+            return [self.verdict(Status.NOT_APPLICABLE, t_us, f"{info.name}: never seen, {why}")]
+        if self.excused(info.name, t_us):
+            why = "it or its sender is stopped by the scenario"
+            return [self.verdict(Status.NOT_APPLICABLE, t_us, f"{info.name}: never seen, {why}")]
+        if t_us <= self.startup_us + self._bounds(info)[1]:
+            return [self.verdict(Status.INCONCLUSIVE, t_us, f"{info.name}: never seen, the run is too short")]
+        self.judged.add(info.name)
+        self.fail(info.name, t_us, f"never seen in {t_us / 1000:g} ms, period {info.period_ms} ms",
+                  {"period_ms": info.period_ms})
+        return []
+
     def finish(self, t_us):
+        absent = [verdict for info in self.messages.values() if info.name not in self.first
+                  for verdict in self._never_seen(info, t_us)]
         for info in self.messages.values():
             last = self.last.get(info.name)
             if last is None or self.excused(info.name, t_us) or t_us < self.first[info.name] + self.startup_us:
@@ -580,7 +603,7 @@ class CycleTime(PerMessage):
                 self.judged.add(info.name)
                 self.fail(info.name, t_us, f"stopped, silent for {(t_us - last) / 1000} ms",
                           {"last_us": last, "period_ms": info.period_ms})
-        return super().finish(t_us)
+        return [*super().finish(t_us), *absent]
 
 
 def _crc_table(poly: int) -> tuple[int, ...]:

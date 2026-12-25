@@ -72,6 +72,16 @@ def protected(message, count, step_ms=10, src=None, start_ms=0):
     return out
 
 
+CYCLIC = [info for name, info in CTX.messages.items()
+          if info.cyclic and info.period_ms and name not in SPECS["cycle_time"].get("ignore", [])]
+
+
+def all_cyclic(end_ms, without=(), start_ms=0):
+    """Every cyclic message of the vehicle on its own period."""
+    return [frame(t, info.name) for info in CYCLIC if info.name not in without
+            for t in range(start_ms, end_ms, info.period_ms)]
+
+
 def reaction_streams(spec):
     """Pass, fail and open streams of a reaction rule, derived from its trigger."""
     trigger, limit = spec["trigger"], spec["limit_ms"]
@@ -128,8 +138,9 @@ def other_streams(name):
                 NA: (speed(still, 0), 1300)}
     if name == "cycle_time":
         beat = every(50, 2000, lambda t: frame(t, "CVC_Heartbeat"))
+        rest = all_cyclic(2000, without=("CVC_Heartbeat",))
         gap = beat[:30] + beat[32:]
-        return {PASS: (beat, 2000), FAIL: (gap, 2000), OPEN: (beat[:5], 250)}
+        return {PASS: (rest + beat, 2000), FAIL: (rest + gap, 2000), OPEN: (beat[:5], 250)}
     if name == "e2e_protection":
         good = protected("Vehicle_State", 20)
         return {PASS: (good, 200), FAIL: (good[:5] + good[6:], 200), OPEN: ([], 200)}
@@ -205,12 +216,52 @@ def test_frames_a_stimulus_disturbs_are_excused(action, args):
     holed = good[:5] + good[8:]
     assert rule("e2e_protection", holed, 200) is FAIL
     assert rule("e2e_protection", holed + [stimulus(45, action, for_ms=40, **args)], 200) is PASS
-    assert rule("cycle_time", every(50, 2000, lambda t: frame(t, "CVC_Heartbeat"))[:30]
-                + [stimulus(1400, "node.kill", node="cvc")], 2000) is not FAIL
+    until_kill = [pair for pair in all_cyclic(2000) if pair[0].t_us < 1_400_000 or pair[0].src != "cvc"]
+    assert rule("cycle_time", until_kill + [stimulus(1400, "node.kill", node="cvc")], 2000) is not FAIL
 
 
 def test_a_message_that_stops_fails_the_cycle_time():
     assert rule("cycle_time", every(50, 1500, lambda t: frame(t, "CVC_Heartbeat")), 2000) is FAIL
+
+
+def world(*nodes):
+    return Event(0, "world", "w", {"nodes": list(nodes)}), None
+
+
+NODES = sorted({info.sender.lower() for info in CYCLIC})
+
+
+def cycle_verdicts(items, end_ms):
+    return play(build_rules([SPECS["cycle_time"]], CTX)[0], items, end_ms)
+
+
+@pytest.mark.parametrize("known", [[], [world(*NODES)]], ids=["nodes-unknown", "nodes-known"])
+def test_a_cyclic_message_that_never_appears_fails_and_is_named(known):
+    items = known + all_cyclic(4000, without=("Motor_Current",))
+    verdicts = cycle_verdicts(items, 4000)
+    assert [(v.status, v.signature) for v in verdicts] == [(FAIL, "cycle_time:Motor_Current")]
+    assert "never seen" in verdicts[0].message
+
+
+@pytest.mark.parametrize("extra", [[world(*[n for n in NODES if n != "rzc"])],
+                                   [world(*NODES), stimulus(0, "node.kill", node="rzc")]], ids=["absent", "killed"])
+def test_a_sender_that_is_absent_or_killed_is_not_applicable_and_named(extra):
+    silent = [info.name for info in CYCLIC if info.sender.lower() == "rzc"]
+    verdicts = cycle_verdicts(extra + all_cyclic(4000, without=silent), 4000)
+    assert {v.status for v in verdicts} == {PASS, NA}
+    named = " ".join(v.message for v in verdicts if v.status is NA)
+    assert all(name in named for name in silent)
+
+
+def test_a_run_too_short_to_see_a_message_stays_open_and_names_it():
+    verdicts = cycle_verdicts(all_cyclic(1001, without=("Motor_Current",)) + [world(*NODES)], 1001)
+    assert FAIL not in {v.status for v in verdicts}
+    assert any(v.status is OPEN and "Motor_Current" in v.message for v in verdicts)
+
+
+def test_a_message_only_the_test_side_sends_has_not_appeared():
+    items = all_cyclic(4000, without=("Motor_Current",)) + [frame(10, "Motor_Current", src="test")]
+    assert rule("cycle_time", items, 4000) is FAIL
 
 
 def test_the_checksum_is_the_one_of_the_encoder_and_the_safety_controller():
