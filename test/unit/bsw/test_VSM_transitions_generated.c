@@ -5,7 +5,7 @@
  *
  * @verifies SWR-CVC-009, SWR-CVC-010, SWR-CVC-011, SWR-CVC-012, SWR-CVC-013
  *
- * @details Tests EVERY cell in the 6x17 transition table (102 tests total).
+ * @details Tests EVERY cell of the 6x22 transition table; the last five events are one test.
  *          For valid transitions: verifies the new state matches the table.
  *          For invalid transitions: verifies state does NOT change.
  *
@@ -59,7 +59,12 @@
 #define CVC_EVT_BATTERY_WARN       14u
 #define CVC_EVT_BATTERY_CRIT       15u
 #define CVC_EVT_CREEP_FAULT        16u
-#define CVC_EVT_COUNT              17u
+#define CVC_EVT_THERMAL_WARN       17u
+#define CVC_EVT_THERMAL_LIMP       18u
+#define CVC_EVT_THERMAL_STOP       19u
+#define CVC_EVT_LIDAR_FAULT        20u
+#define CVC_EVT_DRIVE_LOST         21u
+#define CVC_EVT_COUNT              22u
 #define CVC_STATE_INVALID          0xFFu
 
 /* Fault latching (from Cvc_App.h) */
@@ -198,6 +203,9 @@ Std_ReturnType WdgM_CheckpointReached(WdgM_SupervisedEntityIdType SEId)
 /* Heartbeat stub — Swc_VehicleState.c calls this on CAN_RESTORED */
 void Swc_Heartbeat_ResetCommStatus(void) {}
 
+/* SD-31: SC_Status is heard; its silence is tested with the CVC unit tests */
+boolean Swc_CvcCom_IsScSilent(void) { return FALSE; }
+
 /* ==================================================================
  * 5. Include the source under test.
  *    All headers it #includes are already satisfied by include guards.
@@ -254,7 +262,8 @@ static void force_state(uint8 target)
     }
 
     if (target == CVC_STATE_LIMP) {
-        Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);
+        Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);   /* -> DEGRADED (SD-13) */
+        Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);   /* -> LIMP */
         return;
     }
 
@@ -515,11 +524,12 @@ void test_RUN_BATTERY_WARN_to_DEGRADED(void)
     TEST_ASSERT_EQUAL(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
 }
 
-void test_RUN_BATTERY_CRIT_to_LIMP(void)
+void test_RUN_BATTERY_CRIT_to_DEGRADED(void)
 {
+    /* SD-13: LIMP follows in the next cycle */
     force_state(CVC_STATE_RUN);
     Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);
-    TEST_ASSERT_EQUAL(CVC_STATE_LIMP, Swc_VehicleState_GetState());
+    TEST_ASSERT_EQUAL(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
 }
 
 void test_RUN_CREEP_FAULT_to_SAFE_STOP(void)
@@ -684,11 +694,12 @@ void test_LIMP_PEDAL_FAULT_DUAL_to_SAFE_STOP(void)
     TEST_ASSERT_EQUAL(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
 }
 
-void test_LIMP_CAN_TIMEOUT_SINGLE_invalid(void)
+void test_LIMP_CAN_TIMEOUT_SINGLE_to_SAFE_STOP(void)
 {
+    /* SD-33 */
     force_state(CVC_STATE_LIMP);
     Swc_VehicleState_OnEvent(CVC_EVT_CAN_TIMEOUT_SINGLE);
-    TEST_ASSERT_EQUAL(CVC_STATE_LIMP, Swc_VehicleState_GetState());
+    TEST_ASSERT_EQUAL(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
 }
 
 void test_LIMP_CAN_TIMEOUT_DUAL_to_SAFE_STOP(void)
@@ -712,18 +723,20 @@ void test_LIMP_SC_KILL_to_SHUTDOWN(void)
     TEST_ASSERT_EQUAL(CVC_STATE_SHUTDOWN, Swc_VehicleState_GetState());
 }
 
-void test_LIMP_FAULT_CLEARED_to_RUN(void)
+void test_LIMP_FAULT_CLEARED_invalid(void)
 {
+    /* SD-13: held until a restart */
     force_state(CVC_STATE_LIMP);
     Swc_VehicleState_OnEvent(CVC_EVT_FAULT_CLEARED);
-    TEST_ASSERT_EQUAL(CVC_STATE_RUN, Swc_VehicleState_GetState());
+    TEST_ASSERT_EQUAL(CVC_STATE_LIMP, Swc_VehicleState_GetState());
 }
 
-void test_LIMP_CAN_RESTORED_to_DEGRADED(void)
+void test_LIMP_CAN_RESTORED_invalid(void)
 {
+    /* SD-13: held until a restart */
     force_state(CVC_STATE_LIMP);
     Swc_VehicleState_OnEvent(CVC_EVT_CAN_RESTORED);
-    TEST_ASSERT_EQUAL(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    TEST_ASSERT_EQUAL(CVC_STATE_LIMP, Swc_VehicleState_GetState());
 }
 
 void test_LIMP_VEHICLE_STOPPED_invalid(void)
@@ -1070,12 +1083,43 @@ void test_Init_resets_to_INIT_state(void)
 }
 
 /* ==================================================================
+ * Later events: thermal, lidar, drive lost (one row per event)
+ * ================================================================== */
+
+void test_later_events_every_state(void)
+{
+    static const struct { uint8 event; uint8 to[CVC_STATE_COUNT]; } row[] = {
+        { CVC_EVT_THERMAL_WARN, { CVC_STATE_INIT, CVC_STATE_DEGRADED, CVC_STATE_DEGRADED, CVC_STATE_LIMP,
+                                  CVC_STATE_SAFE_STOP, CVC_STATE_SHUTDOWN } },
+        { CVC_EVT_THERMAL_LIMP, { CVC_STATE_INIT, CVC_STATE_DEGRADED, CVC_STATE_LIMP, CVC_STATE_LIMP,
+                                  CVC_STATE_SAFE_STOP, CVC_STATE_SHUTDOWN } },
+        { CVC_EVT_THERMAL_STOP, { CVC_STATE_INIT, CVC_STATE_SAFE_STOP, CVC_STATE_SAFE_STOP, CVC_STATE_SAFE_STOP,
+                                  CVC_STATE_SAFE_STOP, CVC_STATE_SHUTDOWN } },
+        { CVC_EVT_LIDAR_FAULT,  { CVC_STATE_INIT, CVC_STATE_DEGRADED, CVC_STATE_DEGRADED, CVC_STATE_LIMP,
+                                  CVC_STATE_SAFE_STOP, CVC_STATE_SHUTDOWN } },
+        { CVC_EVT_DRIVE_LOST,   { CVC_STATE_INIT, CVC_STATE_SAFE_STOP, CVC_STATE_SAFE_STOP, CVC_STATE_SAFE_STOP,
+                                  CVC_STATE_SAFE_STOP, CVC_STATE_SHUTDOWN } },
+    };
+    uint8 r;
+    uint8 state;
+
+    for (r = 0u; r < (uint8)(sizeof(row) / sizeof(row[0])); r++) {
+        for (state = CVC_STATE_INIT; state < CVC_STATE_COUNT; state++) {
+            force_state(state);
+            Swc_VehicleState_OnEvent(row[r].event);
+            TEST_ASSERT_EQUAL(row[r].to[state], Swc_VehicleState_GetState());
+        }
+    }
+}
+
+/* ==================================================================
  * Unity test runner
  * ================================================================== */
 
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_later_events_every_state);
 
     /* Row 0: INIT (17 tests) */
     RUN_TEST(test_INIT_SELF_TEST_PASS_deferred);
@@ -1112,7 +1156,7 @@ int main(void)
     RUN_TEST(test_RUN_BRAKE_FAULT_to_SAFE_STOP);
     RUN_TEST(test_RUN_STEERING_FAULT_to_SAFE_STOP);
     RUN_TEST(test_RUN_BATTERY_WARN_to_DEGRADED);
-    RUN_TEST(test_RUN_BATTERY_CRIT_to_LIMP);
+    RUN_TEST(test_RUN_BATTERY_CRIT_to_DEGRADED);
     RUN_TEST(test_RUN_CREEP_FAULT_to_SAFE_STOP);
 
     /* Row 2: DEGRADED (17 tests) */
@@ -1139,12 +1183,12 @@ int main(void)
     RUN_TEST(test_LIMP_SELF_TEST_FAIL_invalid);
     RUN_TEST(test_LIMP_PEDAL_FAULT_SINGLE_invalid);
     RUN_TEST(test_LIMP_PEDAL_FAULT_DUAL_to_SAFE_STOP);
-    RUN_TEST(test_LIMP_CAN_TIMEOUT_SINGLE_invalid);
+    RUN_TEST(test_LIMP_CAN_TIMEOUT_SINGLE_to_SAFE_STOP);
     RUN_TEST(test_LIMP_CAN_TIMEOUT_DUAL_to_SAFE_STOP);
     RUN_TEST(test_LIMP_ESTOP_to_SAFE_STOP);
     RUN_TEST(test_LIMP_SC_KILL_to_SHUTDOWN);
-    RUN_TEST(test_LIMP_FAULT_CLEARED_to_RUN);
-    RUN_TEST(test_LIMP_CAN_RESTORED_to_DEGRADED);
+    RUN_TEST(test_LIMP_FAULT_CLEARED_invalid);
+    RUN_TEST(test_LIMP_CAN_RESTORED_invalid);
     RUN_TEST(test_LIMP_VEHICLE_STOPPED_invalid);
     RUN_TEST(test_LIMP_MOTOR_CUTOFF_to_SAFE_STOP);
     RUN_TEST(test_LIMP_BRAKE_FAULT_to_SAFE_STOP);

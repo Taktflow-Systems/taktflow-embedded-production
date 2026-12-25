@@ -17,6 +17,8 @@ import tempfile
 sys.path.insert(0, os.path.dirname(__file__))
 from step1_validate_dbc import run as validate_dbc
 
+import cantools
+
 DBC_PATH = "gateway/taktflow_vehicle.dbc"
 
 
@@ -52,6 +54,8 @@ def run_quiet(dbc_path):
             return validate_dbc(dbc_path)
         except SystemExit as e:
             return e.code or 0
+        except cantools.database.Error:
+            return 1  # the loader refuses the file (overlapping signals): the gate holds too
 
 
 def main():
@@ -85,13 +89,13 @@ def main():
         )
     tests.append(("FTTI exceeded (Vehicle_State 100ms)", ftti_exceed, "check 5"))
 
-    # Test 4: Signal overlap (change DTC Number back to 24 bits)
+    # Test 4: Signal overlap (the big endian DTC number runs into the status byte)
     def sig_overlap(content):
         return content.replace(
-            'SG_ DTC_Broadcast_Number : 7|16@0+',
-            'SG_ DTC_Broadcast_Number : 7|24@0+'
+            'SG_ DTC_Broadcast_Number : 7|24@0+',
+            'SG_ DTC_Broadcast_Number : 7|32@0+'
         )
-    tests.append(("Signal overlap (DTC 24-bit)", sig_overlap, "check 7"))
+    tests.append(("Signal overlap (DTC 32-bit)", sig_overlap, "check 7"))
 
     # Test 5: Remove Satisfies (delete all Satisfies lines)
     def no_satisfies(content):

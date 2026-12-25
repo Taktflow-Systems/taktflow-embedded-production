@@ -82,7 +82,7 @@ def parse_signal_config_table(cfg_c_path: Path) -> list:
     signals = []
     # Match: { 14u,   16u,     4u, COM_UINT8, CVC_COM_TX_VEHICLE_STATE, ...
     pattern = re.compile(
-        r"\{\s*(\d+)u\s*,\s*(\d+)u\s*,\s*(\d+)u\s*,\s*(COM_\w+)\s*,"
+        r"\{\s*(\d+)u\s*,\s*(COM_BITPOS_MSB\()?(\d+)u\)?\s*,\s*(\d+)u\s*,\s*(COM_\w+)\s*,"
         r"\s*(CVC_COM_(?:TX|RX)_\w+)\s*,"
     )
     with open(cfg_c_path, "r") as f:
@@ -90,14 +90,15 @@ def parse_signal_config_table(cfg_c_path: Path) -> list:
             m = pattern.search(line)
             if m:
                 sig_id = int(m.group(1))
-                bit_pos = int(m.group(2))
-                bit_size = int(m.group(3))
-                type_str = m.group(4)
-                pdu_define = m.group(5)
+                bit_pos = int(m.group(3))
+                bit_size = int(m.group(4))
+                type_str = m.group(5)
+                pdu_define = m.group(6)
                 is_tx = "_TX_" in pdu_define
                 signals.append({
                     "id": sig_id,
                     "bitPos": bit_pos,
+                    "msbFirst": m.group(2) is not None,
                     "bitSize": bit_size,
                     "type_str": type_str,
                     "pdu_define": pdu_define,
@@ -199,7 +200,7 @@ def main():
             if is_e2e_signal(sig.name):
                 continue
             # Skip 64-bit signals (XCP/UDS data blobs)
-            if sig.length > 16:
+            if sig.length > 24:
                 continue
 
             # Determine if TX or RX from CVC perspective
@@ -343,7 +344,16 @@ def main():
                 lines.append(f"    TEST_ASSERT_EQUAL_UINT8(E_OK, ret);")
                 lines.append("")
 
-                if bit_size <= 8:
+                if cfg["msbFirst"]:
+                    assert bit_pos % 8 == 7 and bit_size % 8 == 0, f"{sig.name}: big endian and not whole bytes"
+                    count = bit_size // 8
+                    lines.append(f"    /* {bit_size}-bit signal, most significant byte first, bytes {byte_offset}-{byte_offset + count - 1} */")
+                    for n in range(count):
+                        byte = (raw_for_check >> (8 * (count - 1 - n))) & 0xFF
+                        lines.append(f"    TEST_ASSERT_EQUAL_HEX8(0x{byte:02X}u, com_tx_pdu_buf[{pdu_define}][{byte_offset + n}]);")
+                    lines.append(f"    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[{pdu_define}][{byte_offset + count}]);")
+
+                elif bit_size <= 8:
                     if bit_size == 8:
                         # Full byte
                         lines.append(f"    /* Full-byte signal at byte {byte_offset} */")
