@@ -53,10 +53,10 @@ P5; the bench last. The critical path is XP-10, XP-12, XP-20, XP-32, XP-33.
 | XP-23 | Import the 58 existing scenarios. | BUILT, reviewed, findings answered (`docs/platform/reviews/vehicle-profile.md`) |
 | XP-30 | Keep runs, replay them and compare them. | BUILT, independent review pending (XP-70) |
 | XP-31 | Generate, select and shrink scenarios. | BUILT, independent review pending (XP-70) |
-| XP-32 | Run the campaign as a service and every night. | PARTLY: command line and campaign work; the nightly workflow and the container have never run |
+| XP-32 | Run the campaign as a service and every night. | BUILT: the workflow passes on a hosted runner (push), the container runs a campaign in podman; the schedule starts on `main` |
 | XP-33 | Run the first real campaign and triage what it finds. | OPEN |
-| XP-34 | Let the explorer use branching and code edges. | OPEN |
-| XP-35 | Keep an endless campaign within its disk space. | OPEN |
+| XP-34 | Let the explorer use branching and code edges. | BUILT: +4 to 17 % coverage per CPU hour; review pending (XP-70) |
+| XP-35 | Keep an endless campaign within its disk space. | BUILT, review pending (XP-70) |
 | XP-40 | Show campaigns, coverage, findings, live worlds and replays. | BUILT, independent review pending (XP-70) |
 | XP-41 | Feed the existing telemetry stack. | BUILT, proven end to end with the same images in podman; the compose file itself was not run |
 | XP-50 | Step a Godot world in lockstep. | BUILT: the vehicle drives in Godot under the real ECU programs with equal hashes; never run with a window; review pending (XP-70) |
@@ -348,7 +348,7 @@ The platform chooses the next test.
 ### XP-32
 
 - **Goal**: Run the campaign as a service and every night.
-- **Status**: PARTLY: command line and campaign work; the nightly workflow and the container have never run
+- **Status**: BUILT: the workflow passes on a hosted runner (push), the container runs a campaign in podman; the schedule starts on `main`
 - **Inputs**: XP-10; XP-20; XP-31
 - **Deliverables**:
   - `xil/__main__.py`: `run`, `explore`, `replay`, `compare`, `shrink`, `import`, `console`, `doctor`
@@ -379,7 +379,7 @@ The platform chooses the next test.
 ### XP-34
 
 - **Goal**: Let the explorer use branching and code edges.
-- **Status**: OPEN
+- **Status**: BUILT: +4 to 17 % coverage per CPU hour; review pending (XP-70)
 - **Inputs**: XP-13, XP-14, XP-31
 - **Deliverables**:
   - `xil/world.py`: branch of a whole world (plant, judges, features, hash)
@@ -393,7 +393,7 @@ The platform chooses the next test.
 ### XP-35
 
 - **Goal**: Keep an endless campaign within its disk space.
-- **Status**: OPEN
+- **Status**: BUILT, review pending (XP-70)
 - **Inputs**: XP-30, XP-31
 - **Deliverables**:
   - `xil/record/store.py`, `xil/explore/campaign.py`: size limit that keeps one full trace per finding
