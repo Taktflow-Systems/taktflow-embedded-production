@@ -192,8 +192,12 @@ class TestPduRCfgFunctionalAddressing:
         assert self._destination(content, "UDS_FUNC_REQUEST") == "PDUR_DEST_CANTP"
         assert self._destination(content, "UDS_PHYS_REQ_TCU") == "PDUR_DEST_CANTP"
 
+    def test_the_zone_ecus_process_the_functional_address(self, pdur_files):
+        for ecu_name in ("cvc", "fzc", "rzc"):  # SWR-CVC-033, SWR-FZC-030
+            assert self._destination(pdur_files[ecu_name]["PduR_Cfg.c"], "UDS_FUNC_REQUEST") == "PDUR_DEST_CANTP"
+
     def test_ecus_without_the_key_keep_their_route(self, pdur_files):
-        for ecu_name in ("cvc", "fzc", "rzc", "bcm", "icu"):
+        for ecu_name in ("bcm", "icu"):
             content = pdur_files[ecu_name]["PduR_Cfg.c"]
             if "UDS_FUNC_REQUEST" in content:
                 assert self._destination(content, "UDS_FUNC_REQUEST") == "PDUR_DEST_COM"

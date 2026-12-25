@@ -1413,6 +1413,9 @@ class ArxmlReader:
                 # RX PDUs have cycle_ms=0 (receiver side) — look up TX cycle from DBC
                 tx_cycle_ms = self._dbc_cycle_map.get(pdu.name, pdu.cycle_ms)
                 if tx_cycle_ms <= 0:
+                    # Event message: no cycle to derive from, but a window of 0 drops every second good frame.
+                    pdu.e2e_sm_window_valid = pdu.e2e_sm_window_valid or 3
+                    pdu.e2e_sm_window_invalid = pdu.e2e_sm_window_invalid or 3
                     continue
 
                 # MaxDeltaCounter: how many RX polls fit in one TX cycle + margin

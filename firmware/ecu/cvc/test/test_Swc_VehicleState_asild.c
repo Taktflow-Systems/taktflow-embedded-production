@@ -1376,27 +1376,14 @@ void test_brake_fault_com_disagrees_no_transition(void)
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
 }
 
-/** @verifies SWR-CVC-010 — Brake fault confirms against the 0x201
- *  Brake_Status.BrakeFaultStatus shadow, NOT the 0x210 Brake_Fault event
- *  shadow (which stays 0 in SIL — DIRECT frame is never periodic) */
-void test_brake_fault_confirms_against_0x201_shadow(void)
+/** @verifies SWR-CVC-010 — The 0x210 event confirms the fault before the 50 ms status 0x201 shows it (SG-004) */
+void test_brake_fault_confirms_against_0x210_event(void)
 {
-    /* Get to RUN */
     get_to_run();
 
-    /* RTE=1 and the 0x210 FaultType shadow=1, but the 0x201 status
-     * shadow=0 — confirmation must FAIL (source reads the 0x201 shadow) */
     mock_rte_signals[CVC_SIG_BRAKE_FAULT] = 1u;
     mock_com_rx_values[CVC_COM_SIG_BRAKE_FAULT_FAULT_TYPE] = 1u;
     mock_com_rx_values[CVC_COM_SIG_BRAKE_STATUS_BRAKE_FAULT_STATUS] = 0u;
-    Swc_VehicleState_MainFunction();
-    Swc_VehicleState_MainFunction();
-    Swc_VehicleState_MainFunction();
-
-    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
-
-    /* Now the 0x201 shadow agrees -> confirmed after 3 cycles -> SAFE_STOP */
-    mock_com_rx_values[CVC_COM_SIG_BRAKE_STATUS_BRAKE_FAULT_STATUS] = 1u;
     Swc_VehicleState_MainFunction();
     Swc_VehicleState_MainFunction();
     Swc_VehicleState_MainFunction();
@@ -1731,7 +1718,7 @@ int main(void)
     RUN_TEST(test_brake_fault_confirmed_after_threshold);
     RUN_TEST(test_brake_fault_clears_before_threshold);
     RUN_TEST(test_brake_fault_com_disagrees_no_transition);
-    RUN_TEST(test_brake_fault_confirms_against_0x201_shadow);
+    RUN_TEST(test_brake_fault_confirms_against_0x210_event);
     RUN_TEST(test_motor_status_timeout_blocks_fault_clear);
     RUN_TEST(test_motor_cutoff_confirmed_after_threshold);
     RUN_TEST(test_motor_cutoff_com_disagrees_no_transition);
