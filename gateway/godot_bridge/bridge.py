@@ -250,8 +250,8 @@ class CarBridge:
 
         # DTC broadcast (0x500)
         elif aid == 0x500 and len(d) >= 4:
-            dtc_code = struct.unpack_from("<H", d, 2)[0]
-            dtc_hex = f"0x{dtc_code:04X}"
+            dtc_code = int.from_bytes(d[0:3], "big")  # SD-26: 24 bit code, bytes 0-2
+            dtc_hex = f"0x{dtc_code:06X}"
             if dtc_hex not in self.active_dtcs:
                 self.active_dtcs.append(dtc_hex)
                 print(f"[Car {self.car_index}] DTC: {dtc_hex}")

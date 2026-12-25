@@ -36,6 +36,7 @@ Std_ReturnType PduR_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr)
 static uint8 mock_nvm_write_called;
 static uint8 mock_nvm_read_called;
 static uint32 mock_nvm_write_total;
+static Std_ReturnType mock_nvm_write_result;
 static uint8  mock_nvm_block[NVM_BLOCK_SIZE];  /* what the storage holds */
 
 Std_ReturnType NvM_WriteBlock(NvM_BlockIdType BlockId, const void* NvM_SrcPtr)
@@ -44,7 +45,7 @@ Std_ReturnType NvM_WriteBlock(NvM_BlockIdType BlockId, const void* NvM_SrcPtr)
     (void)memcpy(mock_nvm_block, NvM_SrcPtr, sizeof(mock_nvm_block));
     mock_nvm_write_called++;
     mock_nvm_write_total++;
-    return E_OK;
+    return mock_nvm_write_result;
 }
 
 Std_ReturnType NvM_ReadBlock(NvM_BlockIdType BlockId, void* NvM_DstPtr)
@@ -62,6 +63,7 @@ void setUp(void)
     mock_nvm_write_called = 0u;
     mock_nvm_read_called = 0u;
     mock_nvm_write_total = 0u;
+    mock_nvm_write_result = E_OK;
     (void)memset(mock_nvm_block, 0, sizeof(mock_nvm_block));
     uint8 i;
     for (i = 0u; i < 8u; i++) {
@@ -428,9 +430,9 @@ void test_Dem_MainFunction_broadcasts_confirmed_dtc(void)
 
     TEST_ASSERT_TRUE(mock_pdur_called > 0u);
     TEST_ASSERT_EQUAL_HEX16(0x500u, mock_pdur_last_id);
-    /* DBC: DTC_Broadcast_Number is the low 16 bit of the code, high byte first, in bytes 0-1 */
-    TEST_ASSERT_EQUAL_HEX8(0x01u, mock_pdur_last_data[0]);
-    TEST_ASSERT_EQUAL_HEX8(0x00u, mock_pdur_last_data[1]);
+    /* SD-26: DTC_Broadcast_Number is the 24 bit code in bytes 0-2, high byte first */
+    TEST_ASSERT_EQUAL_HEX8(0xC0u, mock_pdur_last_data[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x01u, mock_pdur_last_data[1]);
     TEST_ASSERT_EQUAL_HEX8(0x00u, mock_pdur_last_data[2]);
 }
 
@@ -513,6 +515,37 @@ static void restart(void)
 {
     Dem_Init(NULL_PTR);
     Dem_SetBroadcastPduId(0x500u);
+}
+
+/** @verifies SWR-BSW-018 : SD-26, a cleared count does not return after a restart */
+void test_clear_is_stored(void)
+{
+    report(DEM_EVENT_STATUS_FAILED, 3u);
+    Dem_MainFunction();
+    mock_nvm_write_total = 0u;
+
+    TEST_ASSERT_EQUAL(E_OK, Dem_ClearAllDTCs());
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_nvm_write_total);
+
+    restart();
+    TEST_ASSERT_EQUAL_UINT32(0u, occurrences());
+}
+
+/** @verifies SWR-BSW-018 : SD-26, nothing stored changes, nothing is written */
+void test_clear_without_counts_does_not_write(void)
+{
+    TEST_ASSERT_EQUAL(E_OK, Dem_ClearAllDTCs());
+    report(DEM_EVENT_STATUS_FAILED, 1u);  /* pending only: no count yet */
+    TEST_ASSERT_EQUAL(E_OK, Dem_ClearAllDTCs());
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_nvm_write_total);
+}
+
+/** @verifies SWR-BSW-018 : a clear that could not be stored is not reported as done */
+void test_clear_reports_a_failed_write(void)
+{
+    report(DEM_EVENT_STATUS_FAILED, 3u);
+    mock_nvm_write_result = E_NOT_OK;
+    TEST_ASSERT_EQUAL(E_NOT_OK, Dem_ClearAllDTCs());
 }
 
 /** @verifies SWR-BSW-018 : a fault reported every 10 ms is one occurrence, broadcast and stored once */
@@ -660,6 +693,9 @@ int main(void)
     RUN_TEST(test_fault_present_after_clear_is_broadcast_again);
     RUN_TEST(test_flickering_fault_stops_writing_at_255);
     RUN_TEST(test_saturated_count_is_broadcast_once_after_restart);
+    RUN_TEST(test_clear_is_stored);
+    RUN_TEST(test_clear_without_counts_does_not_write);
+    RUN_TEST(test_clear_reports_a_failed_write);
 
     return UNITY_END();
 }

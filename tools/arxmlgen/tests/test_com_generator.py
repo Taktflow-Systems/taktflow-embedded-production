@@ -330,3 +330,25 @@ class TestBusOffOrder:
                               ("cvc", "Swc_CanMonitor_MainFunction")):
             prio = {r.name: r.priority for swc in load_model.ecus[name].swcs for r in swc.runnables}
             assert prio["Can_MainFunction_BusOff"] > prio[monitor], name
+
+class TestComCfgByteOrder:
+    """SD-26: a Motorola signal such as DTC_Broadcast_Number is marked for Com."""
+
+    def test_only_motorola_signals_are_marked(self, generated_files, load_model):
+        marked = 0
+        for name, output in generated_files.items():
+            ecu = load_model.ecus[name]
+            motorola = {
+                sig.name.lower()
+                for pdu in ecu.tx_pdus + ecu.rx_pdus
+                for sig in pdu.signals
+                if sig.byte_order == "big_endian"
+            }
+            text = "".join(output.values()) if isinstance(output, dict) else str(output)
+            for line in text.splitlines():
+                found = re.search(r"&sig_(?:tx|rx)_(\w+),", line)
+                if not found:
+                    continue
+                assert ("COM_BITPOS_MSB(" in line) == (found.group(1) in motorola), line
+                marked += "COM_BITPOS_MSB(" in line
+        assert marked > 0

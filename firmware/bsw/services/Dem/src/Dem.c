@@ -78,6 +78,15 @@ static uint8 dem_ecu_id;
 /* CanIf TX PDU ID for DTC broadcast (set via Dem_SetBroadcastPduId) */
 static PduIdType dem_broadcast_pdu_id;
 
+/* Writes the event memory; a temp buffer because NVM_BLOCK_SIZE exceeds sizeof(dem_events) */
+static Std_ReturnType dem_store(void)
+{
+    uint8 nvm_wr[NVM_BLOCK_SIZE];
+    (void)memset(nvm_wr, 0u, sizeof(nvm_wr));
+    (void)memcpy(nvm_wr, dem_events, sizeof(dem_events));
+    return NvM_WriteBlock(DEM_NVM_BLOCK_ID, (const void*)nvm_wr);
+}
+
 /* ---- API Implementation ---- */
 
 void Dem_Init(const void* ConfigPtr)
@@ -223,9 +232,14 @@ Std_ReturnType Dem_GetOccurrenceCounter(Dem_EventIdType EventId, uint32* CountPt
 Std_ReturnType Dem_ClearAllDTCs(void)
 {
     uint8 i;
+    boolean stored_changes = FALSE;
 
     SchM_Enter_Dem_DEM_EXCLUSIVE_AREA_0();
     for (i = 0u; i < DEM_MAX_EVENTS; i++) {
+        /* Only the counts survive a restart, see Dem_Init */
+        if (dem_events[i].occurrenceCounter != 0u) {
+            stored_changes = TRUE;
+        }
         dem_events[i].debounceCounter   = 0;
         dem_events[i].statusByte        = 0u;
         dem_events[i].occurrenceCounter = 0u;
@@ -234,7 +248,8 @@ Std_ReturnType Dem_ClearAllDTCs(void)
     }
     SchM_Exit_Dem_DEM_EXCLUSIVE_AREA_0();
 
-    return E_OK;
+    /* SD-26: without this the old counts return after a restart */
+    return (stored_changes == TRUE) ? dem_store() : E_OK;
 }
 
 /* ==================================================================
@@ -298,21 +313,10 @@ void Dem_MainFunction(void)
                 continue;  /* Skip unmapped event IDs */
             }
 
-            /* Pack DTC_Broadcast frame — DBC layout (little-endian):
-             *   Byte 0-1: DTC_Broadcast_Number (16 bit, high byte first, bit 7|16@0+)
-             *   Byte 3:   DTC_Broadcast_Status (8-bit, bit 24|8)
-             *   Byte 4:   DTC_Broadcast_ECU_Source (8-bit, bit 32|8)
-             *   Byte 5:   DTC_Broadcast_OccurrenceCount (8-bit, bit 40|8)
-             *   Byte 6:   DTC_Broadcast_FreezeFrame0 (8-bit, bit 48|8)
-             *   Byte 7:   DTC_Broadcast_FreezeFrame1 (8-bit, bit 56|8)
-             * DTC code is 24-bit UDS but DBC Number field is 16-bit.
-             * Lower 16 bits, high byte first. */
-            {
-                uint16 dtc_16 = (uint16)(dtc_code & 0xFFFFu);
-                pdu_data[0] = (uint8)((dtc_16 >> 8u) & 0xFFu);  /* DTC high byte */
-                pdu_data[1] = (uint8)(dtc_16 & 0xFFu);           /* DTC low byte */
-            }
-            pdu_data[2] = 0x00u;                                    /* Reserved */
+            /* DTC_Broadcast (SD-26): bytes 0-2 code, high byte first; 3 status; 4 ECU; 5 count; 6-7 freeze frame */
+            pdu_data[0] = (uint8)((dtc_code >> 16u) & 0xFFu);
+            pdu_data[1] = (uint8)((dtc_code >> 8u) & 0xFFu);
+            pdu_data[2] = (uint8)(dtc_code & 0xFFu);
             pdu_data[3] = dem_events[i].statusByte;              /* Status */
             pdu_data[4] = dem_ecu_id;                               /* ECU source */
             pdu_data[5] = (uint8)(dem_events[i].occurrenceCounter & 0xFFu);
@@ -348,15 +352,8 @@ void Dem_MainFunction(void)
                 }
             }
 
-            /* Persist to NvM (outside critical section).
-             * Use temp buffer to avoid writing adjacent BSS into NvM
-             * (NVM_BLOCK_SIZE > sizeof(dem_events)). */
-            {
-                uint8 nvm_wr[NVM_BLOCK_SIZE];
-                (void)memset(nvm_wr, 0u, sizeof(nvm_wr));
-                (void)memcpy(nvm_wr, dem_events, sizeof(dem_events));
-                (void)NvM_WriteBlock(DEM_NVM_BLOCK_ID, (const void*)nvm_wr);
-            }
+            /* Persist to NvM (outside critical section) */
+            (void)dem_store();
         } else {
             SchM_Exit_Dem_DEM_EXCLUSIVE_AREA_0();
         }

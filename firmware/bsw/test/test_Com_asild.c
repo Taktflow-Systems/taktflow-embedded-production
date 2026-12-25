@@ -92,6 +92,71 @@ void setUp(void)
 
 void tearDown(void) { }
 
+/* SD-26: DTC_Broadcast_Number is a 24 bit Motorola signal (7|24@0+) */
+static uint32 sig_dtc_buf;
+static uint16 sig_msb16_buf;
+static uint8  sig_msb8_buf;
+static uint8  sig_status_buf;
+
+static const Com_SignalConfigType msb_signals[] = {
+    { 0u, COM_BITPOS_MSB(7u),  24u, COM_UINT32, 0u, &sig_dtc_buf,    COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
+    { 1u, 24u,                  8u, COM_UINT8,  0u, &sig_status_buf, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
+    { 2u, COM_BITPOS_MSB(39u), 16u, COM_UINT16, 0u, &sig_msb16_buf,  COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
+    { 3u, COM_BITPOS_MSB(51u),  8u, COM_UINT8,  0u, &sig_msb8_buf,   COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
+};
+
+static void init_msb_signals(void)
+{
+    test_config.signalConfig = msb_signals;
+    test_config.signalCount  = 4u;
+    Com_Init(&test_config);
+}
+
+/** @verifies SWR-BSW-016 */
+void test_Com_RxIndication_msb_first_signals(void)
+{
+    uint8 data[8] = {0xC2u, 0x0Au, 0x5Bu, 0x09u, 0x12u, 0x34u, 0x0Au, 0xB0u};
+    PduInfoType pdu = {data, 8u};
+    uint32 dtc = 0u;
+    uint16 wide = 0u;
+    uint8 narrow = 0u;
+    uint8 status = 0u;
+
+    init_msb_signals();
+    Com_RxIndication(0u, &pdu);
+
+    (void)Com_ReceiveSignal(0u, &dtc);
+    (void)Com_ReceiveSignal(1u, &status);
+    (void)Com_ReceiveSignal(2u, &wide);
+    (void)Com_ReceiveSignal(3u, &narrow);
+    TEST_ASSERT_EQUAL_HEX32(0xC20A5Bu, dtc);
+    TEST_ASSERT_EQUAL_HEX8(0x09u, status);
+    TEST_ASSERT_EQUAL_HEX16(0x1234u, wide);
+    TEST_ASSERT_EQUAL_HEX8(0xABu, narrow);  /* low nibble of byte 6, high nibble of byte 7 */
+}
+
+/** @verifies SWR-BSW-015 */
+void test_Com_SendSignal_msb_first_signals(void)
+{
+    uint32 dtc = 0xC20A5Bu;
+    uint16 wide = 0x1234u;
+    uint8 narrow = 0xABu;
+
+    init_msb_signals();
+    (void)Com_SendSignal(0u, &dtc);
+    (void)Com_SendSignal(2u, &wide);
+    (void)Com_SendSignal(3u, &narrow);
+
+    TEST_ASSERT_EQUAL_HEX8(0xC2u, com_tx_pdu_buf[0][0]);
+    TEST_ASSERT_EQUAL_HEX8(0x0Au, com_tx_pdu_buf[0][1]);
+    TEST_ASSERT_EQUAL_HEX8(0x5Bu, com_tx_pdu_buf[0][2]);
+    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[0][3]);
+    TEST_ASSERT_EQUAL_HEX8(0x12u, com_tx_pdu_buf[0][4]);
+    TEST_ASSERT_EQUAL_HEX8(0x34u, com_tx_pdu_buf[0][5]);
+    TEST_ASSERT_EQUAL_HEX8(0x0Au, com_tx_pdu_buf[0][6]);
+    TEST_ASSERT_EQUAL_HEX8(0xB0u, com_tx_pdu_buf[0][7]);
+}
+
 /* Past the start-up delay (500 ms at 10 ms) and one PDU cycle */
 static void run_tx_past_startup(void)
 {
@@ -422,6 +487,8 @@ int main(void)
     RUN_TEST(test_Com_RxTimeout_zeros_shadow_buffers);
     RUN_TEST(test_Com_RxTimeout_reset_by_indication);
     RUN_TEST(test_Com_MultipleSignals_same_pdu);
+    RUN_TEST(test_Com_RxIndication_msb_first_signals);
+    RUN_TEST(test_Com_SendSignal_msb_first_signals);
 
     return UNITY_END();
 }

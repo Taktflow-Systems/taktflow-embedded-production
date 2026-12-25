@@ -242,7 +242,7 @@ class ArxmlReader:
             self._fail(
                 "ARXML111",
                 "%s '%s'" % (element_name, object_path),
-                "construct is unsupported by the generated C communication model",
+                "construct is unsupported by the arxmlgen C communication model",
                 element=elem,
             )
 
@@ -256,7 +256,8 @@ class ArxmlReader:
         self._fail(
             "ARXML102",
             "ARXML reference '%s'" % target,
-            "%d unresolved reference(s) prevent C generation" % len(errors),
+            "%s does not resolve; %d unresolved reference(s) prevent C generation"
+            % (element.element_name, len(errors)),
             element=element,
         )
 

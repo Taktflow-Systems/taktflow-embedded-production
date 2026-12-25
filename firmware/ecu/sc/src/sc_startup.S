@@ -592,26 +592,28 @@ _esmCcmErrorsClear_:
 /* --- _memInit_: hardware RAM initialization --- */
     .global _memInit_
 _memInit_:
+    @ r0-r3 and r12 only: a C caller keeps r4-r11, and a push would be wiped by the RAM init
     movw r2, #:lower16:sc_reset_sysesr   @ the RAM init clears the kept cause: carry it over in r3
     movt r2, #:upper16:sc_reset_sysesr
     ldr r3, [r2]
-    ldr r12, .LMINITGCR
-    mov r4, #0xA
-    str r4, [r12]
-    ldr r11, .LMSIENA
-    mov r4, #0x1
-    str r4, [r11]
-    ldr r6, .LMEMTIMEOUT
+    ldr r0, .LMINITGCR
+    mov r1, #0xA
+    str r1, [r0]
+    ldr r0, .LMSIENA
+    mov r1, #0x1
+    str r1, [r0]
+    ldr r12, .LMEMTIMEOUT
+    ldr r0, .LMSTCGSTAT
 .Lmloop:
-    subs r6, r6, #1
+    subs r12, r12, #1
     beq .Lmskip
-    ldr r5, .LMSTCGSTAT
-    ldr r4, [r5]
-    tst r4, #0x100
+    ldr r1, [r0]
+    tst r1, #0x100
     beq .Lmloop
 .Lmskip:
-    mov r4, #5
-    str r4, [r12]
+    ldr r0, .LMINITGCR
+    mov r1, #5
+    str r1, [r0]
     str r3, [r2]
     bx  lr
 

@@ -20,6 +20,7 @@ static const PduR_RoutingTableType test_routing[] = {
     { 1u, PDUR_DEST_COM, 1u },   /* RxPdu 1 -> Com PDU 1 */
     { 2u, PDUR_DEST_COM, 2u },   /* RxPdu 2 -> Com PDU 2 */
     { 3u, PDUR_DEST_DCM, 0u },   /* RxPdu 3 -> Dcm PDU 0 */
+    { 4u, PDUR_DEST_XCP, 2u },   /* RxPdu 4 -> Xcp PDU 2 */
 };
 
 /* ==================================================================
@@ -94,6 +95,16 @@ void CanTp_RxIndication(PduIdType RxPduId, const PduInfoType* PduInfoPtr)
     mock_cantp_rx_count++;
 }
 
+static PduIdType  mock_xcp_rx_pdu_id;
+static uint8      mock_xcp_rx_count;
+
+void Xcp_RxIndication(PduIdType RxPduId, const PduInfoType* PduInfoPtr)
+{
+    (void)PduInfoPtr;
+    mock_xcp_rx_pdu_id = RxPduId;
+    mock_xcp_rx_count++;
+}
+
 /* ==================================================================
  * Test fixtures
  * ================================================================== */
@@ -112,9 +123,11 @@ void setUp(void)
     mock_dcm_rx_pdu_id = 0xFFu;
     mock_cantp_rx_count = 0u;
     mock_cantp_rx_pdu_id = 0xFFu;
+    mock_xcp_rx_count = 0u;
+    mock_xcp_rx_pdu_id = 0xFFu;
 
     pdur_cfg.routingTable = test_routing;
-    pdur_cfg.routingCount = 4u;
+    pdur_cfg.routingCount = 5u;
 
     PduR_Init(&pdur_cfg);
 }
@@ -124,6 +137,19 @@ void tearDown(void) { }
 /* ==================================================================
  * SWR-BSW-013: PduR Routing
  * ================================================================== */
+
+/** @verifies SWR-BSW-013 */
+void test_PduR_RxIndication_routes_to_xcp(void)
+{
+    uint8 data[] = {0xFFu, 0x00u};
+    PduInfoType pdu = { data, 2u };
+
+    PduR_CanIfRxIndication(4u, &pdu);
+
+    TEST_ASSERT_EQUAL_UINT8(1u, mock_xcp_rx_count);
+    TEST_ASSERT_EQUAL(2u, mock_xcp_rx_pdu_id);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_com_rx_count);
+}
 
 /** @verifies SWR-BSW-013 */
 void test_PduR_RxIndication_routes_to_com(void)
@@ -319,6 +345,7 @@ int main(void)
     UNITY_BEGIN();
 
     RUN_TEST(test_PduR_RxIndication_routes_to_com);
+    RUN_TEST(test_PduR_RxIndication_routes_to_xcp);
     RUN_TEST(test_PduR_RxIndication_routes_to_dcm);
     RUN_TEST(test_PduR_RxIndication_unknown_pdu_ignored);
     RUN_TEST(test_PduR_Transmit_routes_to_canif);

@@ -106,6 +106,51 @@ static uint8 com_get_byte_offset(uint8 bitPosition)
     return bitPosition / 8u;
 }
 
+/* Motorola bit order: down from the start bit inside a byte, then bit 7 of the next byte */
+static void com_pack_msb_first(const Com_SignalConfigType* sig, uint8* pdu, uint32 value)
+{
+    uint8 start = sig->BitPosition & (uint8)~COM_BITPOS_MSB_FIRST;
+    uint8 byte = start / 8u;
+    uint8 bit  = start % 8u;
+    uint8 left = sig->BitSize;
+
+    while ((left > 0u) && (byte < COM_PDU_SIZE)) {
+        left--;
+        if (((value >> left) & 1u) != 0u) {
+            pdu[byte] |= (uint8)(1u << bit);
+        } else {
+            pdu[byte] &= (uint8)~(1u << bit);
+        }
+        if (bit == 0u) {
+            bit = 7u;
+            byte++;
+        } else {
+            bit--;
+        }
+    }
+}
+
+static uint32 com_unpack_msb_first(const Com_SignalConfigType* sig, const uint8* pdu)
+{
+    uint8 start = sig->BitPosition & (uint8)~COM_BITPOS_MSB_FIRST;
+    uint8 byte = start / 8u;
+    uint8 bit  = start % 8u;
+    uint8 left = sig->BitSize;
+    uint32 value = 0u;
+
+    while ((left > 0u) && (byte < COM_PDU_SIZE)) {
+        left--;
+        value = (value << 1u) | (uint32)((pdu[byte] >> bit) & 1u);
+        if (bit == 0u) {
+            bit = 7u;
+            byte++;
+        } else {
+            bit--;
+        }
+    }
+    return value;
+}
+
 /**
  * @brief  Pack a 32-bit value into a TX PDU buffer at the signal's bit position
  * @param  sig     Signal config (bit position, size, PDU ID)
@@ -121,7 +166,9 @@ static void com_pack_signal_to_pdu(const Com_SignalConfigType* sig, uint32 value
         return;
     }
 
-    if ((sig->BitSize == 8u) && (shift == 0u)) {
+    if ((sig->BitPosition & COM_BITPOS_MSB_FIRST) != 0u) {
+        com_pack_msb_first(sig, com_tx_pdu_buf[pdu_id], value);
+    } else if ((sig->BitSize == 8u) && (shift == 0u)) {
         com_tx_pdu_buf[pdu_id][byte_offset] = (uint8)value;
     } else if ((sig->BitSize + shift) <= 8u) {
         uint8 mask = (uint8)((1u << sig->BitSize) - 1u);
@@ -158,6 +205,9 @@ static void com_clear_signal(const Com_SignalConfigType* sig)
     case COM_SINT16:
         *((sint16*)sig->ShadowBuffer) = 0;
         break;
+    case COM_UINT32:
+        *((uint32*)sig->ShadowBuffer) = 0u;
+        break;
     default:
         break;
     }
@@ -177,12 +227,9 @@ static uint32 com_safe_value(const Com_SignalConfigType* sig)
     return 0u;
 }
 
-static void com_apply_safe_value(const Com_SignalConfigType* sig)
+static void com_store_shadow(const Com_SignalConfigType* sig, uint32 value)
 {
-    uint32 value = com_safe_value(sig);
-
-    com_clear_signal(sig);
-    if ((value == 0u) || (sig->ShadowBuffer == NULL_PTR)) {
+    if (sig->ShadowBuffer == NULL_PTR) {
         return;
     }
     switch (sig->Type) {
@@ -196,9 +243,17 @@ static void com_apply_safe_value(const Com_SignalConfigType* sig)
     case COM_SINT16:
         *((sint16*)sig->ShadowBuffer) = (sint16)value;
         break;
+    case COM_UINT32:
+        *((uint32*)sig->ShadowBuffer) = value;
+        break;
     default:
         break;
     }
+}
+
+static void com_apply_safe_value(const Com_SignalConfigType* sig)
+{
+    com_store_shadow(sig, com_safe_value(sig));
 }
 
 /* ---- API Implementation ---- */
@@ -332,7 +387,17 @@ Std_ReturnType Com_SendSignal(Com_SignalIdType SignalId, const void* SignalDataP
         {
             uint8 shift = sig->BitPosition % 8u;
 
-            if ((sig->BitSize == 8u) && (shift == 0u)) {
+            if ((sig->BitPosition & COM_BITPOS_MSB_FIRST) != 0u) {
+                uint32 value;
+                if (sig->Type == COM_UINT32) {
+                    value = *((const uint32*)SignalDataPtr);
+                } else if ((sig->Type == COM_UINT16) || (sig->Type == COM_SINT16)) {
+                    value = *((const uint16*)SignalDataPtr);
+                } else {
+                    value = *((const uint8*)SignalDataPtr);
+                }
+                com_pack_msb_first(sig, com_tx_pdu_buf[sig->PduId], value);
+            } else if ((sig->BitSize == 8u) && (shift == 0u)) {
                 /* Byte-aligned 8-bit signal: direct write */
                 com_tx_pdu_buf[sig->PduId][byte_offset] = *((const uint8*)SignalDataPtr);
             } else if ((sig->BitSize + shift) <= 8u) {
@@ -581,7 +646,10 @@ void Com_RxIndication(PduIdType ComRxPduId, const PduInfoType* PduInfoPtr)
             uint8 byte_offset = com_get_byte_offset(sig->BitPosition);
             uint32 rte_val = 0u;
 
-            if (sig->BitSize <= 8u) {
+            if ((sig->BitPosition & COM_BITPOS_MSB_FIRST) != 0u) {
+                rte_val = com_unpack_msb_first(sig, com_rx_pdu_buf[ComRxPduId]);
+                com_store_shadow(sig, rte_val);
+            } else if (sig->BitSize <= 8u) {
                 uint8 raw = com_rx_pdu_buf[ComRxPduId][byte_offset];
                 uint8 v;
                 if (sig->BitSize == 8u) {

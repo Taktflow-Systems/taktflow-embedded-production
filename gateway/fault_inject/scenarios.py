@@ -161,7 +161,7 @@ def _battery_frame(voltage_mv: int, soc_pct: int, level: int) -> bytes:
 def _dtc_frame(dtc_code: int, ecu_source: int, occurrence: int = 1) -> bytes:
     """Build a DTC_Broadcast frame (8 bytes, no E2E)."""
     return _encoder.encode("DTC_Broadcast", {
-        "DTC_Broadcast_Number": dtc_code & 0xFFFF,
+        "DTC_Broadcast_Number": dtc_code & 0xFFFFFF,
         "DTC_Broadcast_Status": 0x01,  # active
         "DTC_Broadcast_ECU_Source": ecu_source & 0xFF,
         "DTC_Broadcast_OccurrenceCount": min(255, occurrence),
