@@ -220,6 +220,20 @@ void dcan1_transmit(uint8 mbIndex, const uint8* data, uint8 dlc)
 }
 
 /* ==================================================================
+ * Mock: dcan1_get_diag_request (HAL RX, UDS request mailbox)
+ * ================================================================== */
+
+static uint8 mock_diag_calls;
+
+boolean dcan1_get_diag_request(uint8* data, uint8* dlc)
+{
+    mock_diag_calls++;
+    data[0] = 0x3Eu;
+    *dlc = 8u;
+    return TRUE;
+}
+
+/* ==================================================================
  * Include source under test
  * ================================================================== */
 
@@ -246,6 +260,7 @@ void setUp(void)
     uint8 i;
     uint8 j;
 
+    mock_diag_calls = 0u;
     mock_dcan_ctl     = 0u;
     mock_dcan_btr     = 0u;
     mock_dcan_test    = 0u;
@@ -610,6 +625,26 @@ void test_CAN_Receive_estop_clears(void)
  * Test runner
  * ================================================================== */
 
+/* Diagnostic request: only forwarded to the HAL once CAN is initialised */
+void test_CAN_GetDiagRequest_before_init_returns_false(void)
+{
+    uint8 data[8] = {0u};
+    uint8 dlc = 0u;
+    can_initialized = FALSE;
+    TEST_ASSERT_FALSE(SC_CAN_GetDiagRequest(data, &dlc));
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_diag_calls);
+}
+
+void test_CAN_GetDiagRequest_reads_the_request_mailbox(void)
+{
+    uint8 data[8] = {0u};
+    uint8 dlc = 0u;
+    SC_CAN_Init();
+    TEST_ASSERT_TRUE(SC_CAN_GetDiagRequest(data, &dlc));
+    TEST_ASSERT_EQUAL_HEX8(0x3Eu, data[0]);
+    TEST_ASSERT_EQUAL_UINT8(8u, dlc);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -651,6 +686,9 @@ int main(void)
     RUN_TEST(test_CAN_Receive_estop_inactive);
     RUN_TEST(test_CAN_Receive_estop_not_updated_on_e2e_fail);
     RUN_TEST(test_CAN_Receive_estop_clears);
+
+    RUN_TEST(test_CAN_GetDiagRequest_before_init_returns_false);
+    RUN_TEST(test_CAN_GetDiagRequest_reads_the_request_mailbox);
 
     return UNITY_END();
 }
