@@ -43,6 +43,14 @@ class Manifest:
     def bindings(self) -> dict[str, str]:
         return {node.name: node.binding.value for node in self.nodes}
 
+    def to_dict(self) -> dict[str, Any]:
+        """The manifest as its file would say it, without the folder it came from."""
+        nodes = {node.name: {"binding": node.binding.value, "buses": dict(node.buses), "options": dict(node.options)}
+                 for node in self.nodes}
+        return {"schema": SCHEMA, "name": self.name, "profile": self.profile,
+                "engine": {"kind": self.engine, "options": dict(self.engine_options)},
+                "plant": {"kind": self.plant, "options": dict(self.plant_options)}, "nodes": nodes}
+
 
 def _table(raw: Any, allowed: set[str], where: str) -> Mapping[str, Any]:
     if not isinstance(raw, Mapping):
@@ -132,12 +140,13 @@ class World:
         self._features = self.profile.features()
         self._judges = [NodeAlive(scenario), *self.profile.oracles(scenario.expect)]
         self._started = time.perf_counter()
-        info = {"scenario": scenario.to_dict(), "scenario_id": scenario.id, "world": self.manifest.name,
-                "bindings": self.manifest.bindings, "engine": self.manifest.engine, "plant": self.manifest.plant}
-        for sink in self.sinks:
-            sink.begin(info)
         self.plant.reset(scenario.seed)
         self.engine.start(self.manifest.nodes, list(self.profile.probes()), scenario.seed)
+        info = {"scenario": scenario.to_dict(), "scenario_id": scenario.id, "world": self.manifest.name,
+                "manifest": self.manifest.to_dict(), "programs": dict(getattr(self.engine, "programs", {})),
+                "reproducible": "clock.virtual" in self.engine.capabilities}
+        for sink in self.sinks:
+            sink.begin(info)
 
     def _emit(self, items: Iterable[Frame | Event]) -> None:
         for item in items:
@@ -163,7 +172,9 @@ class World:
             if self._next_plant_us <= self.now_us:
                 values = self.plant.step(self.now_us, self.profile.actuators(self.engine))
                 self.profile.sensors(self.engine, self.now_us, values)
-                self._emit([Event(self.now_us, "truth", "plant", dict(self.plant.truth()))])
+                truth = dict(self.plant.truth())
+                if truth:
+                    self._emit([Event(self.now_us, "truth", "plant", truth)])
                 self._next_plant_us += self.plant.period_us
                 continue
             target = min(until_us, self._next_plant_us)
@@ -172,10 +183,10 @@ class World:
 
     def finish(self, scenario: Scenario) -> RunResult:
         verdicts = [verdict for judge in self._judges for verdict in judge.finish(self.now_us)]
-        return self._result(scenario, verdicts)
+        return self._result(scenario, verdicts, overall(verdicts))
 
-    def _result(self, scenario: Scenario, verdicts: list[Verdict]) -> RunResult:
-        result = RunResult(scenario.id, self.manifest.name, overall(verdicts), tuple(verdicts),
+    def _result(self, scenario: Scenario, verdicts: list[Verdict], status: Status) -> RunResult:
+        result = RunResult(scenario.id, self.manifest.name, status, tuple(verdicts),
                            self._features.finish(), self._hash.hexdigest()[:32], self.now_us,
                            time.perf_counter() - self._started, "clock.virtual" in self.engine.capabilities,
                            {"name": scenario.name, "bindings": self.manifest.bindings})
@@ -196,7 +207,13 @@ class World:
                 self.apply(step.stimulus)
             self.advance(scenario.duration_ms * 1000)
         except Unsupported as exc:
-            return self._result(scenario, [Verdict("capability", Status.NOT_APPLICABLE, self.now_us, str(exc))])
+            verdict = Verdict("capability", Status.NOT_APPLICABLE, self.now_us, str(exc))
+            return self._result(scenario, [verdict], Status.NOT_APPLICABLE)
+        except Exception as exc:
+            text = f"{type(exc).__name__}: {exc}"
+            verdict = Verdict("world", Status.FAIL, self.now_us, text, f"world:{type(exc).__name__}")
+            self._result(scenario, [verdict], Status.FAIL)  # the sinks keep what was seen, the caller gets the error
+            raise
         return self.finish(scenario)
 
     def close(self) -> None:

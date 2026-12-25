@@ -95,3 +95,14 @@ def test_verdicts_combine_to_the_worst():
     assert overall(made(Status.PASS, Status.INCONCLUSIVE)) is Status.INCONCLUSIVE
     assert overall(made(Status.PASS, Status.NOT_APPLICABLE)) is Status.PASS
     assert overall(made(Status.NOT_APPLICABLE)) is Status.INCONCLUSIVE
+
+
+def test_an_action_refused_in_the_middle_of_a_run_makes_the_run_not_applicable():
+    raw = {**BASE, "steps": [{"at_ms": 300, "do": "node.kill", "with": {"node": "ctl"}}]}
+    result = run(raw)
+    assert result.status is Status.NOT_APPLICABLE and result.simulated_us == 300_000
+
+
+def test_the_manifest_survives_its_dictionary():
+    manifest = manifest_from_dict(toy_manifest(True))
+    assert manifest_from_dict(manifest.to_dict()) == manifest
