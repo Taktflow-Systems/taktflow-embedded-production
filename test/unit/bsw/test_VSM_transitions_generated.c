@@ -180,6 +180,12 @@ Std_ReturnType Com_SendSignal(Com_SignalIdType SignalId,
     return E_OK;
 }
 
+Com_SignalQualityType Com_GetRxPduQuality(PduIdType RxPduId)
+{
+    (void)RxPduId;
+    return COM_SIGNAL_QUALITY_FRESH;
+}
+
 /* ==================================================================
  * 4. Stubs for other functions declared in headers but not needed.
  *    Prevents linker errors from Rte.h pulling in WdgM / IoHwAb.

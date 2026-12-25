@@ -264,7 +264,7 @@ void test_Dem_SetEcuId_appears_in_broadcast(void)
 void test_Dem_MainFunction_broadcasts_dtc(void)
 {
     Dem_SetBroadcastPduId(5u);
-    Dem_SetDtcCode(0u, 0xC00100u);
+    Dem_SetDtcCode(0u, 0xC0A1B2u);
 
     Dem_ReportErrorStatus(0u, DEM_EVENT_STATUS_FAILED);
     Dem_ReportErrorStatus(0u, DEM_EVENT_STATUS_FAILED);
@@ -273,9 +273,9 @@ void test_Dem_MainFunction_broadcasts_dtc(void)
     Dem_MainFunction();
 
     TEST_ASSERT_EQUAL_UINT8(1u, mock_pdur_tx_count);
-    /* Bytes 0-2: DTC code 0xC00100 */
-    TEST_ASSERT_EQUAL_HEX8(0xC0u, mock_pdur_last_data[0]);
-    TEST_ASSERT_EQUAL_HEX8(0x01u, mock_pdur_last_data[1]);
+    /* DBC DTC_Broadcast_Number: low 16 bits of the DTC, big-endian; byte 2 reserved */
+    TEST_ASSERT_EQUAL_HEX8(0xA1u, mock_pdur_last_data[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xB2u, mock_pdur_last_data[1]);
     TEST_ASSERT_EQUAL_HEX8(0x00u, mock_pdur_last_data[2]);
 }
 
