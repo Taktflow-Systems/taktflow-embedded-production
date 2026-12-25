@@ -86,8 +86,11 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
          * VSM already transitioned to DEGRADED in the same 10ms cycle). */
         uint8 mode = Swc_VehicleState_GetState();
         (void)Com_SendSignal(CVC_COM_SIG_CVC_HEARTBEAT_ECU_ID, &ecu_id);
+        (void)Rte_Write(CVC_SIG_CVC_HEARTBEAT_ECU_ID, (uint32)ecu_id);
         (void)Com_SendSignal(CVC_COM_SIG_CVC_HEARTBEAT_OPERATING_MODE, &mode);
     }
+
+    /* Com reloads every TX signal from its RTE slot: a value passed only to Com_SendSignal is lost. */
 
     /* ---- TX: 0x100 Vehicle State (E2E protected, cyclic) ---- */
     {
@@ -139,6 +142,7 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
             (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_MODE, &vs_mode);
             (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_FAULT_MASK, &faultMask);
             (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT, &tl8);
+            (void)Rte_Write(CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT, (uint32)tl8);
         }
     }
 
@@ -163,7 +167,9 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
             CVCCOM_DIAG("TX brake=%u vs=%u", (unsigned)tx_brake, (unsigned)vs);
         }
         (void)Com_SendSignal(CVC_COM_SIG_STEER_COMMAND_STEER_ANGLE_CMD, &tx_steer);
+        (void)Rte_Write(CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD, (uint32)tx_steer);
         (void)Com_SendSignal(CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD, &tx_brake);
+        (void)Rte_Write(CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD, (uint32)tx_brake);
     }
 
     /* Bridge E-Stop broadcast — always update signals (PERIODIC PDU).
@@ -176,6 +182,7 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
         estop_active = (estop_val != 0u) ? 1u : 0u;
         (void)Com_SendSignal(CVC_COM_SIG_ESTOP_BROADCAST_ACTIVE, &estop_active);
         (void)Com_SendSignal(CVC_COM_SIG_ESTOP_BROADCAST_SOURCE, &estop_source);
+        (void)Rte_Write(CVC_SIG_ESTOP_BROADCAST_SOURCE, (uint32)estop_source);
     }
 
     /* Bridge Body_Control_Cmd (0x350, PERIODIC 100ms, QM)

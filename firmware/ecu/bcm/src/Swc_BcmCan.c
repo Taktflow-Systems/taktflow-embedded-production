@@ -113,6 +113,8 @@ static uint32 real_get_tick_ms(void)
 #ifndef BCM_CAN_ID_ESTOP
 #define BCM_CAN_ID_ESTOP            0x001u
 #endif
+/** Compare the 11-bit identifier; extended and remote flags must be clear */
+#define BCM_CAN_FILTER_MASK         0xC00007FFu
 #ifndef BCM_STATE_TIMEOUT_MS
 #define BCM_STATE_TIMEOUT_MS        500u
 #endif
@@ -229,15 +231,17 @@ Std_ReturnType BCM_CAN_Init(void)
         }
 
         /* Step 3: Set CAN ID filters for 0x100, 0x350, 0x001 */
-        uint32 filter_ids[3];
-        filter_ids[0] = BCM_CAN_ID_VEHICLE_STATE;
-        filter_ids[1] = BCM_CAN_ID_BODY_CMD;
-        filter_ids[2] = BCM_CAN_ID_ESTOP;
+        /* (identifier, mask) pairs; the mask also requires a standard data frame */
+        const uint32 filters[6] = {
+            BCM_CAN_ID_VEHICLE_STATE, BCM_CAN_FILTER_MASK,
+            BCM_CAN_ID_BODY_CMD,      BCM_CAN_FILTER_MASK,
+            BCM_CAN_ID_ESTOP,         BCM_CAN_FILTER_MASK,
+        };
 
         /* cppcheck-suppress misra-c2012-17.3
          * setsockopt() is declared in <sys/socket.h> included above;
          * cppcheck cannot resolve POSIX system headers in its analysis. */
-        if (POSIX_SETSOCKOPT(fd, 101, 1, filter_ids, 24u) < 0) {
+        if (POSIX_SETSOCKOPT(fd, 101, 1, filters, (uint32)sizeof(filters)) < 0) {
             (void)POSIX_USLEEP(BCM_CAN_RETRY_DELAY_US);
             continue;
         }

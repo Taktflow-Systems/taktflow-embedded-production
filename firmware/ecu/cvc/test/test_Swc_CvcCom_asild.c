@@ -69,6 +69,12 @@ typedef uint8           Std_ReturnType;
 /* Heartbeat alive counter RTE mirrors — generated values from Cvc_Cfg.h */
 #define CVC_SIG_FZC_HEARTBEAT_E_2_E_ALIVE_COUNTER    73u
 #define CVC_SIG_RZC_HEARTBEAT_E_2_E_ALIVE_COUNTER   130u
+/* RTE slots Com transmits from (generated values from Cvc_Cfg.h) */
+#define CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD    31u
+#define CVC_SIG_CVC_HEARTBEAT_ECU_ID             54u
+#define CVC_SIG_ESTOP_BROADCAST_SOURCE           72u
+#define CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD   150u
+#define CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT      189u
 #define CVC_COMM_OK                0u
 #define CVC_COMM_TIMEOUT           1u
 
@@ -338,6 +344,41 @@ void test_TX_steer_center_in_safe_stop(void)
     TEST_ASSERT_EQUAL_INT16(0, mock_com_sent_steer_s16);
 }
 
+/* Com_MainFunction_Tx reloads each signal from its RTE slot: only what the slot holds reaches the bus */
+
+/** @verifies SWR-CVC-011, SWR-SC-007 -- the torque byte of 0x100 reaches the bus */
+void test_TX_torque_byte_is_in_the_slot_com_sends(void)
+{
+    mock_rte_signals[CVC_SIG_TORQUE_REQUEST] = 40u;
+
+    Swc_CvcCom_TransmitSchedule(0u);
+
+    TEST_ASSERT_EQUAL_UINT32(40u, mock_rte_signals[CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT]);
+}
+
+/** @verifies SWR-CVC-017 -- the safe-state brake command reaches the bus */
+void test_TX_safe_brake_is_in_the_slot_com_sends(void)
+{
+    mock_vehicle_state = CVC_STATE_SAFE_STOP;
+
+    Swc_CvcCom_TransmitSchedule(0u);
+
+    TEST_ASSERT_EQUAL_UINT32(CVC_SAFE_BRAKE_CMD,
+        mock_rte_signals[CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD]);
+}
+
+/** @verifies SWR-CVC-017, SWR-CVC-019, SWR-CVC-020 -- centre steering, E-stop source, ECU id */
+void test_TX_constants_are_in_the_slots_com_sends(void)
+{
+    mock_rte_signals[CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD] = 0x55u;
+
+    Swc_CvcCom_TransmitSchedule(0u);
+
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD]);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[CVC_SIG_ESTOP_BROADCAST_SOURCE]);
+    TEST_ASSERT_EQUAL_UINT32(CVC_ECU_ID_CVC, mock_rte_signals[CVC_SIG_CVC_HEARTBEAT_ECU_ID]);
+}
+
 /* ==================================================================
  * SWR-CVC-017: E-Stop broadcast + Body_Control_Cmd bridging
  * ================================================================== */
@@ -523,6 +564,9 @@ int main(void)
     /* SWR-CVC-017: E-stop / body control bridging + robustness */
     RUN_TEST(test_TX_estop_bridge_active);
     RUN_TEST(test_TX_estop_bridge_inactive);
+    RUN_TEST(test_TX_torque_byte_is_in_the_slot_com_sends);
+    RUN_TEST(test_TX_safe_brake_is_in_the_slot_com_sends);
+    RUN_TEST(test_TX_constants_are_in_the_slots_com_sends);
     RUN_TEST(test_TX_body_control_signals_refreshed);
     RUN_TEST(test_CvcCom_transmit_schedule_large_time);
     RUN_TEST(test_TX_before_init_no_send);

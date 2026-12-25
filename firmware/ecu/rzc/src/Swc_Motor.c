@@ -13,7 +13,7 @@
  *           3.  If SAFE_STOP -> force torque to 0
  *           4.  Apply mode-based torque limiting (RUN/DEGRADED/LIMP)
  *           5.  Apply thermal derating
- *           6.  Command timeout detection (10 cycles = 100ms at 10ms period)
+ *           6.  Command timeout: no valid command for 100ms (Com reception status)
  *           7.  Determine direction from torque sign
  *           8.  Dead-time sequencing on direction change
  *           9.  Shoot-through protection (software check)
@@ -41,6 +41,7 @@
 #include <stdio.h>
 #endif
 #include "Rte.h"
+#include "Com.h"
 #include "Dem.h"
 
 /* ==================================================================
@@ -49,6 +50,9 @@
 
 /** Command timeout threshold in cycles: 100ms / 10ms = 10 cycles */
 #define MOTOR_CMD_TIMEOUT_CYCLES   10u
+
+/** Cycles of those that pass before Com reports TIMED_OUT (30 ms deadline of Torque_Request) */
+#define MOTOR_CMD_COM_DEADLINE_CYCLES  3u
 
 /* ==================================================================
  * Module State (all static file-scope -- ASIL D: no dynamic memory)
@@ -90,8 +94,11 @@ static uint8   Motor_DeadtimeActive;
 /** Previous torque command value (for new-command detection) */
 static sint16  Motor_PrevTorqueCmd;
 
-/** Previous torque command raw uint32 (for timeout comparison) */
-static uint32  Motor_PrevTorqueCmdRaw;
+/** E2E alive counter of the last command seen: a change is a new valid message */
+static uint32  Motor_CmdAlive;
+
+/** A command was received since start-up: only then can it be lost */
+static uint8   Motor_CmdSeen;
 
 /* ==================================================================
  * Private Helper: Absolute value of sint16
@@ -176,7 +183,8 @@ void Swc_Motor_Init(void)
     Motor_RecoveryCount      = 0u;
     Motor_DeadtimeActive     = FALSE;
     Motor_PrevTorqueCmd      = 0;
-    Motor_PrevTorqueCmdRaw   = 0u;
+    Motor_CmdAlive           = 0u;
+    Motor_CmdSeen            = FALSE;
 
     /* Ensure motor outputs are in safe state on init */
     Motor_DisableOutputs();
@@ -208,6 +216,7 @@ void Swc_Motor_MainFunction(void)
     uint16 duty_hw;
     uint8  enable_motor;
     uint8  new_cmd_received;
+    uint32 cmd_alive;
 
     /* ----------------------------------------------------------
      * Guard: not initialized -> safe state
@@ -291,22 +300,20 @@ void Swc_Motor_MainFunction(void)
      * ---------------------------------------------------------- */
     derated_torque = (sint16)(((sint32)limited_torque * (sint32)derating_pct) / (sint32)100);
 
-    /* ----------------------------------------------------------
-     * Step 6: Command timeout detection
-     *         If torque command unchanged for 10 cycles -> timeout
-     *         After timeout, require 5 valid (changed) commands
-     * ---------------------------------------------------------- */
+    /* Step 6 (SWR-RZC-016): no valid Torque_Request for 100ms -> timeout, judged by
+     * Com's reception status. A steady value is not a lost command. */
     new_cmd_received = FALSE;
 
-    if ((rte_torque_raw != Motor_PrevTorqueCmdRaw) || (rte_torque_raw == 0u)) {
-        /* Value changed → CVC is alive.
-         * Zero torque → intentional idle; don't flag CVC loss even if
-         * the value stays at 0 for many cycles (motor is safely off). */
-        new_cmd_received   = TRUE;
-        Motor_PrevTorqueCmdRaw = rte_torque_raw;
+    if (Com_GetRxPduQuality(RZC_COM_RX_TORQUE_REQUEST) == COM_SIGNAL_QUALITY_FRESH) {
+        cmd_alive = 0u;
+        (void)Rte_Read(RZC_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER, &cmd_alive);
+        new_cmd_received       = (cmd_alive != Motor_CmdAlive) ? TRUE : FALSE;
+        Motor_CmdAlive         = cmd_alive;
+        Motor_CmdSeen          = TRUE;
         Motor_CmdTimeoutCycles = 0u;
     } else {
-        if (Motor_CmdTimeoutCycles < 0xFFFFu) {
+        Motor_RecoveryCount = 0u;   /* recovery needs consecutive valid commands */
+        if ((Motor_CmdSeen == TRUE) && (Motor_CmdTimeoutCycles < 0xFFFFu)) {
             Motor_CmdTimeoutCycles++;
         }
     }
@@ -315,7 +322,7 @@ void Swc_Motor_MainFunction(void)
 
     if (Motor_CmdTimedOut == FALSE) {
         /* Check for timeout condition */
-        if (Motor_CmdTimeoutCycles >= MOTOR_CMD_TIMEOUT_CYCLES) {
+        if (Motor_CmdTimeoutCycles >= (MOTOR_CMD_TIMEOUT_CYCLES - MOTOR_CMD_COM_DEADLINE_CYCLES)) {
             Motor_CmdTimedOut = TRUE;
             Motor_RecoveryCount = 0u;
 

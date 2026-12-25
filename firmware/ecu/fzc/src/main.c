@@ -42,6 +42,8 @@
 #include "CanTp.h"
 #include "Dcm.h"
 #include "Rte.h"
+#include "Pwm.h"
+#include "Dio.h"
 #include "IoHwAb.h"
 #include "Spi.h"
 #include "Uart.h"
@@ -159,13 +161,25 @@ static const Adc_ConfigType adc_config = {
     .resolution = 12u,
 };
 
+/** PWM driver configuration */
+static const Pwm_ChannelConfigType pwm_channels[] = {
+    { .frequency = 50u, .defaultDuty = 0u, .polarity = PWM_HIGH, .idleState = PWM_LOW },  /* Ch 0: not used */
+    { .frequency = 50u, .defaultDuty = 0u, .polarity = PWM_HIGH, .idleState = PWM_LOW },  /* Ch 1: steering servo */
+    { .frequency = 50u, .defaultDuty = 0u, .polarity = PWM_HIGH, .idleState = PWM_LOW },  /* Ch 2: brake servo */
+};
+
+static const Pwm_ConfigType pwm_config = {
+    .numChannels = 3u,
+    .channels    = pwm_channels,
+};
+
 /** IoHwAb channel mapping for FZC */
 static const IoHwAb_ConfigType iohwab_config = {
     .SteeringSpiChannel   = 0u,   /* SPI1 for AS5048A angle sensor */
     .SteeringCsChannel    = 0u,   /* CS pin for AS5048A            */
     .SteeringSpiSequence  = 0u,
-    .SteeringServoPwmCh   = 0u,   /* TIM2_CH1 (PA0) steering servo */
-    .BrakeServoPwmCh      = 1u,   /* TIM2_CH2 (PA1) brake servo    */
+    .SteeringServoPwmCh   = 1u,   /* TIM2_CH1 (PA0) steering servo */
+    .BrakeServoPwmCh      = 2u,   /* TIM2_CH2 (PA1) brake servo    */
     .BrakePositionAdcGroup = 3u,  /* ADC group 3: brake potentiometer feedback */
     .EStopDioChannel      = 2u,
     .BuzzerDioChannel     = 8u,   /* PB8 buzzer output             */
@@ -215,12 +229,13 @@ static const Swc_Lidar_ConfigType lidar_config = {
 
 /** WdgM supervised entity configuration */
 static const WdgM_SupervisedEntityConfigType wdgm_se_config[] = {
-    { 0u, 1u, 1u, 3u },   /* SE 0: Swc_Steering    — ASIL D, 3 failures tolerated */
-    { 1u, 1u, 1u, 3u },   /* SE 1: Swc_Brake       — ASIL D */
-    { 2u, 1u, 1u, 3u },   /* SE 2: Swc_Lidar       — ASIL C */
-    { 3u, 1u, 1u, 3u },   /* SE 3: Swc_Heartbeat   — ASIL C */
-    { 4u, 1u, 1u, 3u },   /* SE 4: Swc_FzcSafety   — ASIL D */
-    { 5u, 1u, 1u, 5u },   /* SE 5: Swc_Buzzer      — QM/ASIL B, more tolerant */
+    /* id, min, max checkpoints per 100 ms cycle (100 ms / runnable period), failed cycles tolerated */
+    { 0u, 9u, 11u, 3u },   /* SE 0: Swc_Steering, 10 ms */
+    { 1u, 9u, 11u, 3u },   /* SE 1: Swc_Brake, 10 ms */
+    { 2u, 9u, 11u, 3u },   /* SE 2: Swc_Lidar, 10 ms */
+    { 3u, 1u, 3u, 3u },   /* SE 3: Swc_Heartbeat, 50 ms */
+    { 4u, 9u, 11u, 3u },   /* SE 4: Swc_FzcSafety, 10 ms */
+    { 5u, 9u, 11u, 5u },   /* SE 5: Swc_Buzzer, 10 ms */
 };
 
 static const WdgM_ConfigType wdgm_config = {
@@ -508,6 +523,8 @@ int main(void)
     Dcm_Init(&fzc_dcm_config);
     Spi_Init(&spi_config);
     Adc_Init(&adc_config);
+    Pwm_Init(&pwm_config);   /* without these two the drivers refuse every output write */
+    Dio_Init();
     IoHwAb_Init(&iohwab_config);
     Uart_Init(&uart_config);   /* UART for TFMini-S lidar */
     Rte_Init(&fzc_rte_config);

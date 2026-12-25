@@ -223,11 +223,12 @@ static const Swc_Pedal_ConfigType pedal_config = {
 
 /** WdgM supervised entity configuration */
 static const WdgM_SupervisedEntityConfigType wdgm_se_config[] = {
-    { 0u, 1u, 1u, 3u },   /* SE 0: Swc_Pedal         — 1 checkpoint/cycle, 3 failures tolerated */
-    { 1u, 1u, 1u, 3u },   /* SE 1: Swc_VehicleState  */
-    { 2u, 1u, 1u, 3u },   /* SE 2: Swc_EStop         */
-    { 3u, 1u, 3u, 3u },   /* SE 3: Swc_Heartbeat     — 1-3 checkpoints per 100ms WdgM cycle */
-    { 4u, 1u, 1u, 5u },   /* SE 4: Swc_Dashboard     — more tolerant (QM) */
+    /* id, min, max checkpoints per 100 ms cycle (100 ms / runnable period), failed cycles tolerated */
+    { 0u, 9u, 11u, 3u },   /* SE 0: Swc_Pedal, 10 ms */
+    { 1u, 9u, 11u, 3u },   /* SE 1: Swc_VehicleState, 10 ms */
+    { 2u, 9u, 11u, 3u },   /* SE 2: Swc_EStop, 10 ms */
+    { 3u, 1u, 3u, 3u },   /* SE 3: Swc_Heartbeat, 50 ms and its own checkpoint at TX */
+    { 4u, 9u, 11u, 5u },   /* SE 4: Swc_Dashboard, 10 ms (QM) */
 };
 
 static const WdgM_ConfigType wdgm_config = {

@@ -47,6 +47,26 @@ typedef uint8           boolean;
 #define WDGM_H
 #define IOHWAB_H
 #define CAN_H
+#define COM_H
+
+/* Reception status (from Com.h and Rzc_Cfg.h) */
+typedef enum {
+    COM_SIGNAL_QUALITY_FRESH     = 0u,
+    COM_SIGNAL_QUALITY_E2E_FAIL  = 1u,
+    COM_SIGNAL_QUALITY_TIMED_OUT = 2u
+} Com_SignalQualityType;
+#define RZC_COM_RX_CVC_HEARTBEAT     1u
+#define RZC_COM_RX_FZC_HEARTBEAT     2u
+#define RZC_COM_RX_VEHICLE_STATE     7u
+#define RZC_COM_RX_TORQUE_REQUEST    8u
+
+/* One PDU that is still received within its deadline, or none */
+static uint8 mock_fresh_pdu;
+
+Com_SignalQualityType Com_GetRxPduQuality(uint8 RxPduId)
+{
+    return (RxPduId == mock_fresh_pdu) ? COM_SIGNAL_QUALITY_FRESH : COM_SIGNAL_QUALITY_TIMED_OUT;
+}
 
 /* ==================================================================
  * Signal IDs (from Rzc_Cfg.h -- redefined locally for test isolation)
@@ -281,6 +301,7 @@ void setUp(void)
     /* Reset CAN mock */
     mock_can_bus_off    = CAN_ERRORSTATE_ACTIVE;
     mock_can_silence_ms = 0u;
+    mock_fresh_pdu      = 0xFFu;
 
     Swc_RzcSafety_Init();
 }
@@ -422,6 +443,21 @@ void test_CAN_silence_disables_motor(void)
                             mock_dio_states[RZC_MOTOR_R_EN_CHANNEL]);
     TEST_ASSERT_EQUAL_UINT8(DIO_LEVEL_LOW,
                             mock_dio_states[RZC_MOTOR_L_EN_CHANNEL]);
+}
+
+/** @verifies SWR-RZC-024 -- any one message received in time means the bus is not silent */
+void test_Reception_keeps_CAN_loss_away(void)
+{
+    const uint8 pdus[] = { RZC_COM_RX_CVC_HEARTBEAT, RZC_COM_RX_FZC_HEARTBEAT,
+                           RZC_COM_RX_VEHICLE_STATE, RZC_COM_RX_TORQUE_REQUEST };
+    uint8 i;
+
+    for (i = 0u; i < (uint8)sizeof(pdus); i++) {
+        Swc_RzcSafety_Init();
+        mock_fresh_pdu = pdus[i];
+        run_cycles(100u);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK]);
+    }
 }
 
 /** @verifies SWR-RZC-024 -- After CAN loss, motor stays disabled (latch) */
@@ -641,6 +677,7 @@ int main(void)
     RUN_TEST(test_CAN_silence_latches_without_notify_rx);
 
     /* Hardened tests — boundary values, fault injection */
+    RUN_TEST(test_Reception_keeps_CAN_loss_away);
     RUN_TEST(test_All_faults_simultaneously);
     RUN_TEST(test_No_faults_zero_mask);
     RUN_TEST(test_CAN_silence_exactly_19_no_disable);

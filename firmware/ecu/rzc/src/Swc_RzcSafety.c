@@ -44,6 +44,7 @@
  * ================================================================== */
 
 #include "Can.h"
+#include "Com.h"
 
 /* ==================================================================
  * Constants
@@ -89,6 +90,24 @@ static uint8   Safety_CanLossLatched;     /* Once set, stays set until power cyc
 static uint8   Safety_CanSilenceCounter;  /* Incremented each cycle, reset by NotifyCanRx */
 static uint16  Safety_CanErrWarnCounter;  /* Incremented while in error warning state */
 static uint8   Safety_WdgFailLatched;     /* Edge-report RZC_DTC_WATCHDOG_FAIL once per entry */
+
+/* ---- Private Helper: reception ---- */
+
+/** TRUE while one periodic message of another ECU is inside its receive deadline */
+static boolean Safety_IsBusAlive(void)
+{
+    static const uint8 periodic[] = { RZC_COM_RX_CVC_HEARTBEAT, RZC_COM_RX_FZC_HEARTBEAT,
+                                      RZC_COM_RX_VEHICLE_STATE, RZC_COM_RX_TORQUE_REQUEST };
+    boolean alive = FALSE;
+    uint8 i;
+
+    for (i = 0u; i < (uint8)sizeof(periodic); i++) {
+        if (Com_GetRxPduQuality(periodic[i]) == COM_SIGNAL_QUALITY_FRESH) {
+            alive = TRUE;
+        }
+    }
+    return alive;
+}
 
 /* ==================================================================
  * API: Swc_RzcSafety_Init
@@ -192,6 +211,9 @@ void Swc_RzcSafety_MainFunction(void)
     }
 
     /* 3b. CAN silence detection (no new RX for 200ms) */
+    if (Safety_IsBusAlive() == TRUE) {
+        Safety_CanSilenceCounter = 0u;
+    }
     Safety_CanSilenceCounter++;
     if (Safety_CanSilenceCounter >= CAN_SILENCE_CYCLES) {
         can_fault = TRUE;
