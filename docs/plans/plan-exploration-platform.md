@@ -66,7 +66,8 @@ P5; the bench last. The critical path is XP-10, XP-12, XP-20, XP-32, XP-33.
 | XP-62 | Read the same probes over XCP. | BUILT, independent review pending (XP-70) |
 | XP-63 | Measure the distance between two worlds. | OPEN |
 | XP-64 | Run the first campaign on the bench. | BLOCKED (bench not assembled) |
-| XP-65 | Decide on an emulated target. | OPEN |
+| XP-65 | Decide on an emulated target. | DONE: yes for CVC, FZC and RZC in Renode, no for the SC |
+| XP-66 | Run the real STM32 images as a world. | OPEN |
 | XP-70 | Have everything reviewed by someone who did not write it. | OPEN |
 | XP-71 | Land the branch. | OPEN |
 
@@ -548,7 +549,7 @@ The same scenarios on boards.
 ### XP-65
 
 - **Goal**: Decide on an emulated target.
-- **Status**: OPEN
+- **Status**: DONE (`docs/platform/decision-emulated-target.md`)
 - **Inputs**: `firmware/platform/stm32f4/Makefile.stm32f4`
 - **Deliverables**:
   - `docs/platform/decision-emulated-target.md`
@@ -557,6 +558,25 @@ The same scenarios on boards.
   - names what blocks it otherwise
 - **Gate**: GX-3
 - **Definition of done**: The decision is recorded with its evidence.
+
+### XP-66
+
+- **Goal**: Run the real STM32 images of CVC, FZC and RZC as a world with emulated time.
+- **Status**: OPEN
+- **Inputs**: `docs/platform/decision-emulated-target.md`; Renode 1.17.1 named by the environment variable `XIL_RENODE`; the STM32CubeG4 package (HAL sources are not in the repository)
+- **Deliverables**:
+  - `xil/engine/renode/__init__.py`: `RenodeEngine` (virtual time, CAN frames in and out, no branching)
+  - `xil/targets/stm32g474/`: platform description and the CAN controller with internal loopback
+  - `xil/profiles/zonal_vehicle/worlds/target-image.yaml`
+  - `xil/tests/test_renode.py`: skipped with its reason when the emulator or an image is missing
+  - `xil/world.py`: a node of binding `emulated` is accepted by an engine that grants it virtual time
+- **Acceptance criteria**:
+  - the CVC passes its own CAN loopback self test without an echo from the test script
+  - CVC, FZC and RZC images run on one bus and each heartbeat keeps its DBC period
+  - two equal runs give one trace hash
+  - start-and-idle runs with the other ECUs replaced by stated stand-ins, and the difference to `sil` is listed
+- **Gate**: GX-1, GX-2, GX-3
+- **Definition of done**: `python -m xil run` runs a scenario on the unmodified STM32 images.
 
 ## P7: Review and landing
 

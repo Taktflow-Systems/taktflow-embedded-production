@@ -190,6 +190,8 @@ Every document must be registered here. If it is not in this index, it does not 
 | Plan | [plans/plan-exploration-platform.md](plans/plan-exploration-platform.md) | active |
 | Plan: driver steering and braking | [plans/plan-driver-steer-brake.md](plans/plan-driver-steer-brake.md) | draft |
 | Use of the platform | [../xil/README.md](../xil/README.md) | active |
+| Decision: emulated target | [platform/decision-emulated-target.md](platform/decision-emulated-target.md) | active |
+| Independent reviews | [platform/reviews/](platform/reviews/) | active |
 | Godot as a plant | [platform/godot.md](platform/godot.md) | active |
 | Import of the old scenarios | [platform/legacy-import.md](platform/legacy-import.md) | active |
 | Firmware findings: drive chain | [platform/reports/drive-chain.md](platform/reports/drive-chain.md) | active |
@@ -238,12 +240,12 @@ Every document must be registered here. If it is not in this index, it does not 
 
 | Status | Count | Description |
 |--------|-------|-------------|
-| active | 14 | Reference docs and execution plans |
+| active | 16 | Reference docs and execution plans |
 | draft | 9 | Content exists, under development |
 | planned | 39 | Registered, not yet authored |
 | template | 2 | Reusable templates |
 | baselined | 0 | Approved, under change control |
-| **Total** | **64** | |
+| **Total** | **66** | |
 
 ---
 
