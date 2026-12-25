@@ -41,7 +41,7 @@ P5; the bench last. The critical path is XP-10, XP-12, XP-20, XP-32, XP-33.
 | XP-02 | Let the RZC report its own speed and stop the plant from speaking for it. | PARTLY: speed fixed; the old plant still sends Lidar_Distance and one DTC_Broadcast in the FZC's name |
 | XP-03 | Make every existing check able to fail. | BUILT, independent review pending (XP-70) |
 | XP-04 | Repair the SIL nightly. | BUILT, the workflow has not run; it is switched off on GitHub |
-| XP-05 | Make the vehicle drive with production timing. | PARTLY: the vehicle drives; `drive-and-coast` still fails, see O1 of the report |
+| XP-05 | Make the vehicle drive with production timing. | PARTLY: `drive-and-coast` passes; items O5 to O12 of the report are open |
 | XP-10 | Run all seven unmodified ECU programs in simulated time. | BUILT, independent review pending (XP-70) |
 | XP-11 | Inject bus and node faults inside the engine. | BUILT, independent review pending (XP-70) |
 | XP-12 | Read and write internal values by symbol name. | BUILT, independent review pending (XP-70) |
@@ -150,7 +150,7 @@ Nothing above can be trusted while these hold.
 ### XP-05
 
 - **Goal**: Make the vehicle drive with production timing.
-- **Status**: PARTLY: the vehicle drives; `drive-and-coast` still fails, see O1 of the report
+- **Status**: PARTLY: `drive-and-coast` passes; items O5 to O12 of the report are open
 - **Inputs**: XP-01, XP-20
 - **Deliverables**:
   - fixes in `firmware/ecu/{cvc,fzc,rzc,sc,bcm}/src` with tests

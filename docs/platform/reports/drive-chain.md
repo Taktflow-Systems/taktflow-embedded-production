@@ -1,21 +1,20 @@
 # Drive chain: why the vehicle stopped 0.3 s after the pedal (XP-05)
 
 With production timing the unmodified ECU programs lost the safety relay at 7.5 s, left RUN at 8.0 s and never moved.
-With the fixes below the vehicle drives. One scenario still fails on a generator input (see "Open"), and one
-reaction rule still fails for a true reason.
+With the fixes below the vehicle drives. One reaction rule still fails for a true reason (O2).
 
 ## Result in the simulated world
 
 | Scenario | Before | After |
 |---|---|---|
 | start-and-idle | pass `9f81f493c8` | pass `0b6ca04f62` |
-| drive-and-coast | fail `5bd7ec8025` | fail `21981cc36b`: relay opens 0.1 s after pedal release (O1) |
+| drive-and-coast | fail `5bd7ec8025` | fail `21981cc36b`: relay opens 0.1 s after pedal release; pass `a0d221022b` with O1 closed |
 | estop-while-driving | fail `21e6ca4339` | pass `aed2c7d425` |
 | fzc-heartbeat-loss | fail `57c17bf65e` | fail `a243ef2639`: only the 100 ms rule (O2) |
 | motor-overcurrent | fail `3ae1c9844a` | pass `9f2aa1e6a5` |
 
-Two runs after the change gave the same hashes. With `Motor_Current` sent every 10 ms in a throw-away copy of the
-generated configuration, drive-and-coast had no failure except the cycle-time rule, which reads the same DBC value.
+Two runs after the change gave the same hashes. The hashes of the other scenarios changed again when `Motor_Current`
+went to 10 ms; their verdicts did not.
 
 ## Fixed
 
@@ -42,7 +41,7 @@ changed RZC components compile without warnings; a link was not possible (HAL so
 
 | Id | Finding | Where the decision or fix belongs |
 |---|---|---|
-| O1 | `Motor_Current` (0x301) is sent every 100 ms. SWR-RZC-007, TSR-007 and the message matrix require 10 ms. The SC compares a 10 ms torque with a 100 ms old current and trips 50 ms after pedal release. | `gateway/taktflow_vehicle.dbc:446` `GenMsgCycleTime` 100 (its own comment says 10 ms), generated into `Com_Cfg_Rzc.c:623`. Correct the DBC and generate again. |
+| O1 | `Motor_Current` (0x301) is sent every 100 ms. SWR-RZC-007, TSR-007 and the message matrix require 10 ms. The SC compares a 10 ms torque with a 100 ms old current and trips 50 ms after pedal release. | Closed: 10 ms in `gateway/taktflow_vehicle.dbc`, ARXML and `Com_Cfg_*.c` generated again. Bus load 14.2 % to 16.2 %. |
 | O2 | FZC heartbeat loss: no safe state within 100 ms. The SC needs 100 ms plus 30 ms confirmation; SWR-CVC-022 gives the CVC 200 ms and asks for DEGRADED. | Safety owner: shorten the SC or CVC detection, or change the fault-tolerant time of SG-008. The rule stays. |
 | O3 | Byte 4 of 0x100: SWR-CVC-008/-009/-011 call it a torque limit (100 % in RUN), SWR-SC-007 reads it as the torque request. The CVC sends the request, which the SC needs. | Safety owner: rename the signal, or give the SC the request from 0x101. |
 | O4 | FZC brake: a step to 100 % is reported as a PWM fault after 30 ms, while the servo still travels. SWR-FZC-009 asks to measure the output pulse; the code compares with the lever position. | Safety owner: pulse capture, or a travel model in the comparison. Appears in the world after SHUTDOWN. |

@@ -443,7 +443,7 @@ BA_ "GenMsgCycleTime" BO_ 528 0;
 BA_ "GenMsgCycleTime" BO_ 529 50;
 BA_ "GenMsgCycleTime" BO_ 544 10;
 BA_ "GenMsgCycleTime" BO_ 768 100;
-BA_ "GenMsgCycleTime" BO_ 769 100;
+BA_ "GenMsgCycleTime" BO_ 769 10;
 BA_ "GenMsgCycleTime" BO_ 770 100;
 BA_ "GenMsgCycleTime" BO_ 771 1000;
 BA_ "GenMsgCycleTime" BO_ 848 100;
