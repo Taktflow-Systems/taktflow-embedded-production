@@ -59,7 +59,7 @@ P5; the bench last. The critical path is XP-10, XP-12, XP-20, XP-32, XP-33.
 | XP-35 | Keep an endless campaign within its disk space. | BUILT, review pending (XP-70) |
 | XP-40 | Show campaigns, coverage, findings, live worlds and replays. | BUILT, independent review pending (XP-70) |
 | XP-41 | Feed the existing telemetry stack. | BUILT, proven end to end with the same images in podman; the compose file itself was not run |
-| XP-50 | Step a Godot world in lockstep. | BUILT: the vehicle drives in Godot under the real ECU programs with equal hashes; never run with a window; review pending (XP-70) |
+| XP-50 | Step a Godot world in lockstep. | BUILT: the vehicle drives in Godot under the real ECU programs with equal hashes, with and without a window; review pending (XP-70) |
 | XP-51 | Let the driver steer and brake through the ECUs. | PLAN WRITTEN, waits for decisions D1 to D9 of the safety owner |
 | XP-60 | Run worlds on wall-clock time. | PARTLY: works on a virtual bus; start-and-idle fails in sil-realtime on a loaded host (cycle time, RUN and DEGRADED alternate) |
 | XP-61 | Describe boards as data. | BUILT, independent review pending (XP-70) |

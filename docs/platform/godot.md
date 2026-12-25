@@ -78,7 +78,9 @@ scenario twice.
 | drive-and-coast | `2e152ea6a8c8b3108029e55779602546` | 1.19 m/s | 9.05 m |
 
 The recorded streams of the two runs of a scenario were equal. The hashes belong to the ECU programs and the
-platform of that day. A run with `window: true` has not been made.
+platform of that day. Runs with
+`window: true` (900 steps, twice, on a hidden desktop, window 1038 by 614) gave the values of the headless run bit for bit,
+in 9 to 19 s instead of 3 s.
 
 ## Tests
 
