@@ -54,17 +54,17 @@ P5; the bench last. The critical path is XP-10, XP-12, XP-20, XP-32, XP-33.
 | XP-30 | Keep runs, replay them and compare them. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`) |
 | XP-31 | Generate, select and shrink scenarios. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`) |
 | XP-32 | Run the campaign as a service and every night. | BUILT: the workflow passes on a hosted runner (push), the container runs a campaign in podman; the schedule starts on `main` |
-| XP-33 | Run the first real campaign and triage what it finds. | OPEN |
+| XP-33 | Run the first real campaign and triage what it finds. | DONE: 12021 runs, 44.5 h; five code defects fixed, nine open questions for the safety owner (`docs/platform/reports/campaign-001.md`); reviewed (`docs/platform/reviews/triage-campaign-001.md`) |
 | XP-34 | Let the explorer use branching and code edges. | BUILT: +4 to 17 % coverage per CPU hour; reviewed, findings fixed (`docs/platform/reviews/third-pass-platform.md`) |
 | XP-35 | Keep an endless campaign within its disk space. | BUILT, reviewed, findings fixed (`docs/platform/reviews/third-pass-platform.md`) |
 | XP-40 | Show campaigns, coverage, findings, live worlds and replays. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`) |
 | XP-41 | Feed the existing telemetry stack. | BUILT, proven end to end with the same images in podman; the compose file itself was not run |
 | XP-50 | Step a Godot world in lockstep. | BUILT: the vehicle drives in Godot under the real ECU programs with equal hashes, with and without a window; reviewed, findings fixed (`docs/platform/reviews/third-pass-platform.md`) |
 | XP-51 | Let the driver steer and brake through the ECUs. | PLAN WRITTEN, waits for decisions D1 to D9 of the safety owner |
-| XP-60 | Run worlds on wall-clock time. | PARTLY: with real-time priority start-and-idle passes in 6 of 9 undisturbed runs; the rest fails on late single intervals of the host |
+| XP-60 | Run worlds on wall-clock time. | DONE: start-and-idle passes 10 of 10 on a quiet host with real-time priority (`docs/platform/reports/fidelity-sil-realtime.md`) |
 | XP-61 | Describe boards as data. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`); no board attached yet |
 | XP-62 | Read the same probes over XCP. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`); boards need a build identifier first |
-| XP-63 | Measure the distance between two worlds. | OPEN |
+| XP-63 | Measure the distance between two worlds. | DONE: 185 of 198 wall-clock runs give the verdicts of simulated time, the rest is explained (`docs/platform/reports/fidelity-sil-realtime.md`) |
 | XP-64 | Run the first campaign on the bench. | BLOCKED (bench not assembled) |
 | XP-65 | Decide on an emulated target. | DONE: yes for CVC, FZC and RZC in Renode, no for the SC |
 | XP-66 | Run the real STM32 images as a world. | BUILT: three images on one bus, equal hashes, CVC self test passes; start-and-idle fails on the image (stubbed drivers); reviewed (`docs/platform/reviews/second-pass.md`) |
@@ -364,7 +364,7 @@ The platform chooses the next test.
 ### XP-33
 
 - **Goal**: Run the first real campaign and triage what it finds.
-- **Status**: OPEN
+- **Status**: DONE: 12021 runs, 44.5 h; five code defects fixed, nine open questions for the safety owner (`docs/platform/reports/campaign-001.md`); reviewed (`docs/platform/reviews/triage-campaign-001.md`)
 - **Inputs**: XP-32; XP-22
 - **Deliverables**:
   - `docs/platform/reports/campaign-001.md`
@@ -478,7 +478,7 @@ The same scenarios on boards.
 ### XP-60
 
 - **Goal**: Run worlds on wall-clock time.
-- **Status**: PARTLY: with real-time priority start-and-idle passes in 6 of 9 undisturbed runs; the rest fails on late single intervals of the host
+- **Status**: DONE: start-and-idle passes 10 of 10 on a quiet host with real-time priority (`docs/platform/reports/fidelity-sil-realtime.md`)
 - **Inputs**: XP-00; XP-20
 - **Deliverables**:
   - `xil/engine/realtime/__init__.py`: `RealtimeEngine`
@@ -522,7 +522,7 @@ The same scenarios on boards.
 ### XP-63
 
 - **Goal**: Measure the distance between two worlds.
-- **Status**: OPEN
+- **Status**: DONE: 185 of 198 wall-clock runs give the verdicts of simulated time, the rest is explained (`docs/platform/reports/fidelity-sil-realtime.md`)
 - **Inputs**: XP-30; XP-60
 - **Deliverables**:
   - `docs/platform/reports/fidelity-sil-realtime.md`
