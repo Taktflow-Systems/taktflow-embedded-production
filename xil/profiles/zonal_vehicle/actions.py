@@ -46,6 +46,7 @@ def action_space() -> dict[str, dict[str, Any]]:
         "plant.battery": {"mv": _range(6000, 18000, 250)},
         "plant.steer_stuck": {"deg": _range(-45, 45, 5)},
         "plant.brake_stuck": {"pct": _range(0, 100, 5)},
+        "plant.brake_supply": {"on": {"choices": [False]}},  # the brake servo's own fuse (SD-01)
         "plant.sensor_bias": {"sensor": {"choices": list(SENSORS)}, "offset": _range(-3000, 3000, 50)},
         "bus.drop": {"id": ids}, "bus.delay": {"id": ids, "ms": _range(1, 500, 1)},
         "bus.corrupt": {"id": ids, "byte": _range(0, 7, 1), "xor": _range(1, 255, 1)}, "bus.replay": {"id": ids},

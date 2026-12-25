@@ -51,6 +51,7 @@ S). This document gives the answer to each question, the reason, and the design 
 | SD-28 | Watchdog wiring of the SC | Its reset must not look like a power-on | R18 |
 | SD-29 | Driver steering and braking, D1 to D9 | All nine proposals accepted | XP-51 |
 | SD-30 | An RZC with an overcurrent stops feeding its watchdog | It keeps feeding; new row R38, found while writing this | R38 |
+| SD-31 | The Safety Controller itself fails: the relay drops and nobody brakes | The CVC watches `SC_Status`: silent for 300 ms counts as relay open; new row R39 | R39 |
 
 ## 2. Corrections to the first answers
 
@@ -148,6 +149,9 @@ Reading the code for this design changed three answers:
   covers a distrusted `Vehicle_State`, a critical battery and every other reason of the RZC.
 - **Battery that stays critical**: DEGRADED, LIMP and SAFE_STOP follow each other within 30 ms. LIMP cannot be driven then:
   the RZC has switched the motor off (SWR-RZC-018), and SAFE_STOP applies the brake.
+- **Silent Safety Controller** (SD-31): a dead SC lets the relay drop and cannot say so. When the alive counter of `SC_Status`
+  (every 100 ms) stands still for 300 ms the CVC takes the relay as open: SHUTDOWN and full brake. Counted from the first
+  received `SC_Status` on. A frozen SC is found in the same way, before its watchdog resets it after 1.6 s.
 - **Fault bits**: a steering or brake fault is present when the status message or the heartbeat of the FZC says so. A
   lost heartbeat keeps its own reaction.
 - **No way back**: `safety-goals.md` 6.2 names the ignition cycle as the only exit of SS-MOTOR-OFF, and FSR-019 allows only
@@ -227,5 +231,6 @@ Nothing is bought by this document.
 |---|---|---|---|
 | Lidar reads too far inside its range | SG-007, C | demonstrator, closed area, person at the E-stop | second distance sensor |
 | Current sensor reads low and a switch is shorted | SG-001, D | two faults | second current sensor |
+| The FZC itself fails: nobody drives the brake servo until its watchdog has reset it (1.6 s and its start) | SG-004, D | the SC removes the motor torque within 85 ms | second brake channel |
 | No brake without any 12 V supply | SG-004, D | motor torque is gone too | brake that holds without supply |
 | Lost brake command reacts after 110 ms | SG-004, D | note 2 of the functional safety concept | faster timeout with the brake input of XP-51 |

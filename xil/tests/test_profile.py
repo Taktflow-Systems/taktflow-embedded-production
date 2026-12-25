@@ -118,7 +118,7 @@ def test_sensors_are_the_two_virtual_frames_encoded_by_the_dbc_and_sent_only_to_
 def test_decoding_names_signals_by_message_and_signal_and_ignores_the_unknown():
     codec = Codec()
     got = codec.decode(Frame(0, "can0", 0x100, bytes([0, 0, 4, 0x01, 30, 0])))
-    assert got["Vehicle_State.Mode"] == 4 and got["Vehicle_State.TorqueLimit"] == 30
+    assert got["Vehicle_State.Mode"] == 4 and got["Vehicle_State.TorqueRequest"] == 30
     assert codec.decode(Frame(0, "can0", 0x7FF, b"\x00")) is None
     assert codec.decode(Frame(0, "can0", 0x100, b"\x00")) is None
 
@@ -266,9 +266,9 @@ def test_every_basic_scenario_loads_runs_in_this_world_and_has_known_checks(path
 
 def test_the_basic_scenarios_cover_their_cases():
     names = sorted(path.stem for path in (FOLDER / "scenarios" / "basic").glob("*.yaml"))
-    assert names == ["drive-and-coast", "emergency-zone", "estop-while-driving", "fzc-heartbeat-loss",
-                     "lidar-message-lost", "motor-overcurrent", "obstacle-ahead", "start-and-idle",
-                     "uds-functional"]
+    assert names == ["derating-at-part-load", "drive-and-coast", "emergency-zone", "estop-while-driving",
+                     "fzc-heartbeat-loss", "lidar-message-lost", "motor-overcurrent", "obstacle-ahead",
+                     "obstacle-at-full-speed", "relay-open-brakes", "start-and-idle", "uds-functional"]
 
 
 def test_the_world_runs_the_vehicle_with_this_profile():

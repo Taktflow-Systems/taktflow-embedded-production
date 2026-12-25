@@ -224,14 +224,36 @@ def test_an_effect_is_seen_until_it_ends():
     assert not plant.has_effect("plant.stall")
 
 
-@pytest.mark.parametrize("command", [{**IDLE, "relay_closed": 0.0, "brake_cmd_pct": 100.0, "steer_cmd_deg": -45.0},
-                                     {k: v for k, v in IDLE.items() if "cmd" not in k}], ids=["relay", "no-command"])
-def test_a_servo_without_supply_or_command_holds_the_steering_and_releases_the_brake(command):
+def test_a_servo_without_command_holds_the_steering_and_releases_the_brake():
     run = fresh()
     moved = run.go(1.0, {**IDLE, "brake_cmd_pct": 100.0, "steer_cmd_deg": 15.0})
-    after = run.go(1.0, command)
+    after = run.go(1.0, {k: v for k, v in IDLE.items() if "cmd" not in k})
     assert moved["brake_pct"] == 100.0 and after["brake_pct"] == 0.0
     assert after["steer_deg"] == moved["steer_deg"] == 15.0
+
+
+def test_an_open_relay_stops_the_steering_but_not_the_brake():
+    """SD-01: the brake servo has its own fused supply."""
+    run = fresh()
+    run.go(3.0, DRIVE)
+    after = run.go(1.0, {**IDLE, "relay_closed": 0.0, "brake_cmd_pct": 100.0, "steer_cmd_deg": -45.0})
+    assert after["brake_pct"] == 100.0 and after["steer_deg"] == 0.0 and after["speed_mps"] == 0.0
+
+
+def test_the_brake_supply_can_be_taken_away_and_given_back():
+    """SD-01: only the brake servo loses it; a for_ms gives it back."""
+    run, brake = fresh(), {**IDLE, "brake_cmd_pct": 100.0, "steer_cmd_deg": 15.0}
+    run.go(1.0, brake)
+    run.plant.apply(Stimulus("plant.brake_supply", {"on": False}, for_ms=500))
+    off = run.go(0.5, brake)
+    assert off["brake_pct"] == 0.0 and off["steer_deg"] == 15.0
+    assert run.go(0.6, brake)["brake_pct"] == 100.0
+    run.plant.apply(Stimulus("plant.brake_supply", {"on": False}))
+    assert run.go(1.0, brake)["brake_pct"] == 0.0
+    run.plant.apply(Stimulus("plant.brake_supply", {"on": True}))
+    assert run.go(1.0, brake)["brake_pct"] == 100.0
+    with pytest.raises(ValueError, match="takes"):
+        run.plant.apply(Stimulus("plant.brake_supply"))
 
 
 def test_the_lidar_reads_the_obstacle_else_a_far_wall_and_never_stands_still():

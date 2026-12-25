@@ -1,0 +1,16 @@
+schema: xil.scenario/1
+name: obstacle-at-full-speed
+notes: >-
+  Pedal fully pressed, then an obstacle 8 m ahead. The FZC brakes from the distance that follows the speed (SD-18),
+  the car stops before it and no torque is asked for while the pedal stays pressed (SD-19).
+verifies: [SG-007]
+duration_ms: 24000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 100}}
+  - {at_ms: 9000, do: env.obstacle, with: {distance_m: 8.0}}
+expect:
+  - {check: state_reached, state: RUN, after_ms: 0, within_ms: 7000}
+  - {check: signal_seen, signal: truth.speed_mps, min: 2.0, after_ms: 8000}
+  - {check: signal_range, signal: truth.obstacle_m, min: 0.05}
+  - {check: signal_range, signal: truth.speed_mps, max: 0.01, from_ms: 20000}
+  - {check: signal_range, signal: Torque_Request.Command_pct, max: 0, from_ms: 16000}

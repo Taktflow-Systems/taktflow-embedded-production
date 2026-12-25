@@ -1,0 +1,16 @@
+schema: xil.scenario/1
+name: relay-open-brakes
+notes: >-
+  The Safety Controller dies while driving. Its watchdog drops the relay, the motor loses its supply and the brake,
+  which has its own supply (SD-01), is applied.
+verifies: [SG-008]
+duration_ms: 18000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 40}}
+  - {at_ms: 11000, do: node.kill, with: {node: sc}}
+expect:
+  - {check: state_reached, state: RUN, after_ms: 0, within_ms: 7000}
+  - {check: signal_seen, signal: truth.speed_mps, min: 0.5, after_ms: 8000}
+  - {check: signal_seen, signal: truth.brake_pct, min: 10, after_ms: 11000, within_ms: 3000}
+  - {check: signal_range, signal: truth.drive_torque_nm, min: 0, max: 0, from_ms: 13500}
+  - {check: signal_range, signal: truth.speed_mps, max: 0.01, from_ms: 16000}

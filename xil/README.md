@@ -43,6 +43,18 @@ check passes because something did not appear, so it would pass about a node tha
 The world reads `about` of a scenario row itself: a profile gets the row without it and returns its standing judges
 followed by one judge per row.
 
+## Rules of the zonal vehicle
+
+`profiles/zonal_vehicle/rules.yaml` judges what `docs/safety/design/safety-decisions.md` decides. Beside the kinds for
+reactions, bounds and states there are:
+
+- `approach`: an obstacle that appeared at least the braking distance of the speed away must not be reached.
+- `until_released`: after a trigger a value holds until a driver input was released once.
+- `minus_curve` in a condition: compares with a distance that follows a signal (the braking distance).
+
+`plant.brake_supply` takes the supply of the brake servo away. In YAML the argument needs quotes,
+`with: {"on": false}`, because a bare `on` is read as true.
+
 ## Restart and summary on wall-clock time
 
 `node.restart` takes `reset: <cause>` in the lockstep and the wall-clock engine alike: the program starts again with
