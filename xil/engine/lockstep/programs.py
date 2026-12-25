@@ -7,10 +7,12 @@ import contextlib
 import ctypes as ct
 import hashlib
 import os
+import queue
 import socket
 import subprocess
 import tempfile
-from collections.abc import Mapping
+import threading
+from collections.abc import Callable, Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -20,6 +22,9 @@ from xil.contract import NodeSpec
 _OPTIONS = {"program", "env", "udp"}
 ECUS_DEFAULT = Path(__file__).resolve().parents[3] / "build" / "xil"
 _ADDR_NO_RANDOMIZE = 0x0040000
+_STACK_BLOCK = 32768  # environment and program path are padded to this, so that stack addresses do not move
+_spawners: dict[int, queue.SimpleQueue] = {}
+_spawners_lock = threading.Lock()
 
 
 @lru_cache(maxsize=64)
@@ -45,16 +50,53 @@ class Program:
         """Start the process; returns the kernel's end of its connection, which the caller owns, and the process."""
         mine, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         folder.mkdir(exist_ok=True)
-        env = {"PATH": os.defpath, **self.env, **shim_env, "XIL_DIR": str(folder), "XIL_FD": str(theirs.fileno()),
-               "XIL_PARENT": str(os.getpid())}
+        # numbers of fixed width, so that the size of the environment does not depend on them
+        env = {"PATH": os.defpath, **self.env, **shim_env, "XIL_DIR": str(folder), "XIL_FD": f"{theirs.fileno():06d}",
+               "XIL_PARENT": f"{os.getpid():010d}"}
         kept = [theirs.fileno()]
         if edges is not None:
-            env["XIL_EDGE_FD"] = str(edges)
+            env["XIL_EDGE_FD"] = f"{edges:06d}"
             kept.append(edges)
+        used = sum(len(os.fsencode(k)) + len(os.fsencode(v)) + 2 for k, v in env.items())
+        used += 2 * (len(os.fsencode(self.path)) + 1) + len("XIL_PAD=") + 1
+        env["XIL_PAD"] = "x" * (-used % _STACK_BLOCK)
         with theirs, open(log_path, "ab") as log:
-            process = subprocess.Popen([str(self.path)], env=env, cwd=folder, stdin=subprocess.DEVNULL, stdout=log,
-                                       stderr=log, pass_fds=kept, start_new_session=True)
+            process = _from_the_spawner(lambda: subprocess.Popen(
+                [str(self.path)], env=env, cwd=folder, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                pass_fds=kept, start_new_session=True))
         return mine.detach(), process
+
+
+def _serve(jobs: queue.SimpleQueue) -> None:
+    while True:
+        job, done = jobs.get()
+        try:
+            done.put((job(), None))
+        except BaseException as exc:
+            done.put((None, exc))
+
+
+def _from_the_spawner(job: Callable[[], subprocess.Popen]) -> subprocess.Popen:
+    """Start a program from a thread that lives as long as this process: a program ends with the thread it came from."""
+    with _spawners_lock:
+        jobs = _spawners.get(os.getpid())
+        if jobs is None:
+            jobs = _spawners[os.getpid()] = queue.SimpleQueue()
+            threading.Thread(target=_serve, args=(jobs,), daemon=True, name="xil-spawner").start()
+    cpus, personality = os.sched_getaffinity(0), ct.CDLL(None).personality
+    persona = personality(0xFFFFFFFF)
+
+    def as_the_caller() -> subprocess.Popen:
+        os.sched_setaffinity(0, cpus)
+        personality(persona)
+        return job()
+
+    done: queue.SimpleQueue = queue.SimpleQueue()
+    jobs.put((as_the_caller, done))
+    process, error = done.get()
+    if error is not None:
+        raise error
+    return process
 
 
 def _program(spec: NodeSpec, folder: Path, ecus: Path) -> Path:

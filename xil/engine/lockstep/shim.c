@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* LD_PRELOAD library: serves clock, timers, sleeps, CAN and UDP sockets, files below /tmp and probes to one program. */
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -13,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -28,7 +30,8 @@
 #define FD_BASE 1000
 #define SLOTS 16
 #define FILTERS 16
-#define CLOCK_READS 40 /* clock reads without another call before the program yields to the next millisecond */
+#define CLOCK_READS 40 /* clock reads and empty receives without data or sleep before the program yields to the next ms */
+#define ALL_BUSES (-2)
 #define MONO_BASE_S 1000
 #define REAL_BASE_S 1700000000
 #define NEVER UINT64_MAX
@@ -39,7 +42,8 @@ enum kind { FREE, CAN_SOCKET, UDP_SOCKET, TIMER };
 
 struct slot {
     enum kind kind;
-    int flags, bus, port;        /* bus is -1 until bind */
+    int flags, bus, port;        /* bus is -1 until bind, ALL_BUSES after a bind to index 0 */
+    clockid_t clock;             /* timer */
     uint64_t deadline, interval; /* timer: deadline NEVER when disarmed */
     uint32_t head, count;        /* receive ring */
     int nfilters;                /* -1: every frame */
@@ -60,6 +64,8 @@ static struct shim {
     struct slot slots[SLOTS];
     uint32_t ntx, nprobe;
     struct xp_frame tx[XP_TX_FRAMES];
+    uint8_t queued[XP_BUSES]; /* own frames that wait for each bus */
+    unsigned temps;           /* names given by mkstemp and mkdtemp */
     struct { uint64_t offset; uint32_t len; } probes[XP_PROBE_BYTES];
     unsigned char buf[XP_MAX];
 } S;
@@ -167,7 +173,8 @@ static void queue_frame(const struct xp_frame *f)
 {
     for (int i = 0; i < SLOTS; i++) {
         struct slot *s = &S.slots[i];
-        if (s->kind != CAN_SOCKET || s->bus != f->bus || s->count == XP_FRAMES || !wanted(s, f->id)) continue;
+        if (s->kind != CAN_SOCKET || (s->bus != f->bus && s->bus != ALL_BUSES) || f->from == i + 1) continue;
+        if (s->count == XP_FRAMES || !wanted(s, f->id)) continue;
         s->rx[(s->head + s->count++) % XP_FRAMES] = *f;
     }
 }
@@ -216,6 +223,7 @@ static void become_copy(const int fds[2], int nfds, const char *dir)
 /* The program stands between two steps here, so the copy starts from exactly the state of its source. */
 static void branch(const struct xp_head *head, const int fds[2], int nfds)
 {
+    struct xp_head cloned = { XP_CLONED, 0, 0, 0, 0 };
     char dir[XP_DIR];
     pid_t pid;
     snprintf(dir, sizeof dir, "%.*s", (int)head->extra, (const char *)S.buf + sizeof *head);
@@ -224,6 +232,8 @@ static void branch(const struct xp_head *head, const int fds[2], int nfds)
         become_copy(fds, nfds, dir);
         return;
     }
+    cloned.time_us = (uint64_t)pid;
+    if (pid > 0 && REAL(send)(fds[0], &cloned, sizeof cloned, MSG_NOSIGNAL) != sizeof cloned) die("the engine is gone");
     for (int i = 0; i < nfds; i++) REAL(close)(fds[i]); /* a failed fork shows the engine a closed connection */
 }
 
@@ -238,6 +248,8 @@ static void take_grant(void)
         branch(&head, fds, nfds);
     }
     S.now = head.time_us;
+    memcpy(S.queued, p, sizeof S.queued);
+    p += sizeof S.queued;
     for (uint32_t i = 0; i < head.nframes; i++, p += sizeof(struct xp_frame)) queue_frame((const struct xp_frame *)p);
     for (uint32_t i = 0; i < head.extra; i++, p += sizeof(struct xp_dgram)) queue_dgram((const struct xp_dgram *)p);
     for (uint32_t i = 0; i < head.npoke; i++, p += sizeof(struct xp_poke)) {
@@ -264,6 +276,12 @@ static void step(uint64_t until)
     S.polls = 0;
     put(S.buf, (size_t)(p - S.buf));
     take_grant();
+}
+
+/* A read that brought nothing: a program that only asks would never reach the next instant. */
+static void idle(void)
+{
+    if (++S.polls > CLOCK_READS) step((S.now / 1000 + 1) * 1000);
 }
 
 /* ---- clock and sleeps ---- */
@@ -293,7 +311,7 @@ static time_t epoch(clockid_t clock)
 int clock_gettime(clockid_t clock, struct timespec *ts)
 {
     boot();
-    if (++S.polls > CLOCK_READS) step((S.now / 1000 + 1) * 1000);
+    idle();
     ts->tv_sec = epoch(clock) + (time_t)(S.now / 1000000);
     ts->tv_nsec = (long)(S.now % 1000000) * 1000;
     return 0;
@@ -339,14 +357,12 @@ int clock_nanosleep(clockid_t clock, int flags, const struct timespec *req, stru
 static struct slot *slot_of(int fd)
 {
     if (fd < FD_BASE || fd >= FD_BASE + SLOTS || S.slots[fd - FD_BASE].kind == FREE) return NULL;
-    S.polls = 0;
     return &S.slots[fd - FD_BASE];
 }
 
 static int new_slot(enum kind kind, int flags)
 {
     boot();
-    S.polls = 0;
     for (int i = 0; i < SLOTS; i++) {
         struct slot *s = &S.slots[i];
         if (s->kind != FREE) continue;
@@ -377,8 +393,11 @@ int close(int fd)
 
 int timerfd_create(clockid_t clock, int flags)
 {
+    int fd;
     epoch(clock);
-    return new_slot(TIMER, (flags & TFD_NONBLOCK) ? O_NONBLOCK : 0);
+    fd = new_slot(TIMER, (flags & TFD_NONBLOCK) ? O_NONBLOCK : 0);
+    if (fd >= 0) S.slots[fd - FD_BASE].clock = clock;
+    return fd;
 }
 
 int timerfd_settime(int fd, int flags, const struct itimerspec *value, struct itimerspec *old)
@@ -393,8 +412,12 @@ int timerfd_settime(int fd, int flags, const struct itimerspec *value, struct it
     at = ns_to_us(&value->it_value);
     s->interval = ns_to_us(&value->it_interval);
     if (!at) s->deadline = NEVER;
-    else if (flags & TFD_TIMER_ABSTIME) s->deadline = at - (uint64_t)MONO_BASE_S * 1000000u;
-    else s->deadline = S.now + at;
+    else if (flags & TFD_TIMER_ABSTIME) {
+        uint64_t base = (uint64_t)epoch(s->clock) * 1000000u;
+        s->deadline = at > base ? at - base : 0; /* a time before the start fires at once */
+    } else {
+        s->deadline = S.now + at;
+    }
     return 0;
 }
 
@@ -405,6 +428,7 @@ static ssize_t timer_read(struct slot *s, void *buf, size_t len)
         errno = EINVAL;
         return -1;
     }
+    if (s->deadline > S.now && (s->flags & O_NONBLOCK)) idle();
     if (s->deadline > S.now && (s->flags & O_NONBLOCK)) {
         errno = EAGAIN;
         return -1;
@@ -418,6 +442,7 @@ static ssize_t timer_read(struct slot *s, void *buf, size_t len)
         s->deadline = NEVER;
     }
     memcpy(buf, &expired, sizeof expired);
+    S.polls = 0;
     return sizeof expired;
 }
 
@@ -448,6 +473,40 @@ static int bus_of(const char *name)
     return -1;
 }
 
+/* Whether bus_of gave this bus out to the node. */
+static int given(int bus)
+{
+    for (const char *p = S.ifaces; p && (p = strchr(p, '=')); p++)
+        if (atoi(p + 1) == bus) return 1;
+    return 0;
+}
+
+static int bus_of_index(int ifindex)
+{
+    char why[64];
+    if (ifindex > 0 && given(ifindex - 1)) return ifindex - 1;
+    snprintf(why, sizeof why, "CAN interface index %d, which the engine did not give out", ifindex);
+    xil_refuse(why);
+    return -1;
+}
+
+static int bus_of_name(const char *name)
+{
+    int bus = bus_of(name);
+    if (bus < 0) {
+        char why[96];
+        snprintf(why, sizeof why, "CAN interface \"%.*s\", which the manifest gives no bus", IFNAMSIZ, name);
+        xil_refuse(why);
+    }
+    return bus;
+}
+
+unsigned int if_nametoindex(const char *name)
+{
+    boot();
+    return (unsigned int)bus_of_name(name) + 1;
+}
+
 int ioctl(int fd, unsigned long request, ...)
 {
     struct slot *s = slot_of(fd);
@@ -459,13 +518,7 @@ int ioctl(int fd, unsigned long request, ...)
     if (!s) return REAL(ioctl)(fd, request, arg);
     if (s->kind != CAN_SOCKET || request != SIOCGIFINDEX) xil_refuse("ioctl other than SIOCGIFINDEX on a CAN socket");
     struct ifreq *req = arg;
-    int bus = bus_of(req->ifr_name);
-    if (bus < 0) {
-        char why[96];
-        snprintf(why, sizeof why, "CAN interface \"%.*s\", which the manifest gives no bus", IFNAMSIZ, req->ifr_name);
-        xil_refuse(why);
-    }
-    req->ifr_ifindex = bus + 1;
+    req->ifr_ifindex = bus_of_name(req->ifr_name) + 1;
     return 0;
 }
 
@@ -473,8 +526,12 @@ int bind(int fd, const struct sockaddr *addr, socklen_t len)
 {
     struct slot *s = slot_of(fd);
     if (!s) return REAL(bind)(fd, addr, len);
-    if (s->kind == CAN_SOCKET) s->bus = ((const struct sockaddr_can *)(const void *)addr)->can_ifindex - 1;
-    else s->port = ntohs(((const struct sockaddr_in *)(const void *)addr)->sin_port);
+    if (s->kind == CAN_SOCKET) {
+        int ifindex = ((const struct sockaddr_can *)(const void *)addr)->can_ifindex;
+        s->bus = ifindex ? bus_of_index(ifindex) : ALL_BUSES;
+    } else {
+        s->port = ntohs(((const struct sockaddr_in *)(const void *)addr)->sin_port);
+    }
     return 0;
 }
 
@@ -517,8 +574,12 @@ int fcntl(int fd, int cmd, ...)
 static ssize_t take(struct slot *s, void *buf, size_t len, int flags)
 {
     if (s->kind == TIMER) return timer_read(s, buf, len);
+    if (flags & ~(MSG_DONTWAIT | MSG_PEEK | MSG_NOSIGNAL)) xil_refuse("receive with a flag other than DONTWAIT and PEEK");
     if (!s->count) {
         if (!(flags & MSG_DONTWAIT) && !(s->flags & O_NONBLOCK)) xil_refuse("blocking receive on a socket");
+        idle();
+    }
+    if (!s->count) {
         errno = EAGAIN;
         return -1;
     }
@@ -533,9 +594,35 @@ static ssize_t take(struct slot *s, void *buf, size_t len, int flags)
         if (len > d->len) len = d->len;
         memcpy(buf, d->data, len);
     }
+    S.polls = 0;
+    if (flags & MSG_PEEK) return (ssize_t)len;
     s->head = (s->head + 1) % (s->kind == CAN_SOCKET ? XP_FRAMES : XP_DGRAMS);
     s->count--;
     return (ssize_t)len;
+}
+
+/* The address of what take just gave: the bus of a frame, or the loopback address for a datagram of the test. */
+static void sender(const struct slot *s, int flags, struct sockaddr *addr, socklen_t *alen)
+{
+    union {
+        struct sockaddr_can can;
+        struct sockaddr_in in;
+    } from = { 0 };
+    socklen_t size;
+    if (s->kind == CAN_SOCKET) {
+        uint32_t last = (flags & MSG_PEEK) ? s->head : (s->head + XP_FRAMES - 1) % XP_FRAMES;
+        from.can.can_family = AF_CAN;
+        from.can.can_ifindex = s->rx[last].bus + 1;
+        size = sizeof from.can;
+    } else if (s->kind == UDP_SOCKET) {
+        from.in.sin_family = AF_INET;
+        from.in.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        size = sizeof from.in;
+    } else {
+        return;
+    }
+    memcpy(addr, &from, *alen < size ? *alen : size);
+    *alen = size;
 }
 
 ssize_t read(int fd, void *buf, size_t len)
@@ -554,8 +641,32 @@ ssize_t recvfrom(int fd, void *buf, size_t len, int flags, struct sockaddr *addr
 {
     struct slot *s = slot_of(fd);
     if (!s) return REAL(recvfrom)(fd, buf, len, flags, addr, alen);
-    if (alen) *alen = 0;
-    return take(s, buf, len, flags);
+    ssize_t got = take(s, buf, len, flags);
+    if (got >= 0 && addr && alen) sender(s, flags, addr, alen);
+    return got;
+}
+
+void __chk_fail(void) __attribute__((noreturn));
+ssize_t __read_chk(int fd, void *buf, size_t len, size_t room);
+ssize_t __recv_chk(int fd, void *buf, size_t len, size_t room, int flags);
+ssize_t __recvfrom_chk(int fd, void *buf, size_t len, size_t room, int flags, struct sockaddr *addr, socklen_t *alen);
+
+ssize_t __read_chk(int fd, void *buf, size_t len, size_t room)
+{
+    if (len > room) __chk_fail();
+    return read(fd, buf, len);
+}
+
+ssize_t __recv_chk(int fd, void *buf, size_t len, size_t room, int flags)
+{
+    if (len > room) __chk_fail();
+    return recv(fd, buf, len, flags);
+}
+
+ssize_t __recvfrom_chk(int fd, void *buf, size_t len, size_t room, int flags, struct sockaddr *addr, socklen_t *alen)
+{
+    if (len > room) __chk_fail();
+    return recvfrom(fd, buf, len, flags, addr, alen);
 }
 
 static ssize_t put_frame(struct slot *s, int bus, const void *buf, size_t len)
@@ -566,7 +677,7 @@ static ssize_t put_frame(struct slot *s, int bus, const void *buf, size_t len)
         errno = bus < 0 ? ENXIO : EINVAL;
         return -1;
     }
-    if (S.ntx == XP_TX_FRAMES) {
+    if (S.ntx == XP_TX_FRAMES || S.queued[bus] >= XP_QUEUE) {
         errno = ENOBUFS;
         return -1;
     }
@@ -575,7 +686,10 @@ static ssize_t put_frame(struct slot *s, int bus, const void *buf, size_t len)
     f->bus = (uint8_t)bus;
     f->dlc = in->can_dlc;
     f->id = in->can_id;
+    f->from = (uint8_t)(s - S.slots + 1);
     memcpy(f->data, in->data, in->can_dlc);
+    S.queued[bus]++;
+    S.polls = 0;
     return (ssize_t)len;
 }
 
@@ -595,8 +709,8 @@ ssize_t sendto(int fd, const void *buf, size_t len, int flags, const struct sock
 {
     struct slot *s = slot_of(fd);
     if (!s) return REAL(sendto)(fd, buf, len, flags, addr, alen);
-    int bus = addr ? ((const struct sockaddr_can *)(const void *)addr)->can_ifindex - 1 : s->bus;
-    return put_frame(s, bus < 0 ? s->bus : bus, buf, len);
+    int ifindex = addr && s->kind == CAN_SOCKET ? ((const struct sockaddr_can *)(const void *)addr)->can_ifindex : 0;
+    return put_frame(s, ifindex ? bus_of_index(ifindex) : s->bus, buf, len);
 }
 
 /* ---- files below /tmp: every node has its own folder ---- */
@@ -604,11 +718,18 @@ ssize_t sendto(int fd, const void *buf, size_t len, int flags, const struct sock
 static const char *own(const char *path, char *buf, size_t size)
 {
     boot();
-    S.polls = 0;
-    if (!S.dir[0] || !path || strncmp(path, "/tmp/", 5)) return path;
-    snprintf(buf, size, "%s/%s", S.dir, path + 5);
+    if (!path) return path;
+    if (!strcmp(path, "/dev/urandom") || !strcmp(path, "/dev/random") || !strncmp(path, "/proc/", 6)) {
+        char why[128];
+        snprintf(why, sizeof why, "open of %s", path);
+        xil_refuse(why);
+    }
+    if (!S.dir[0] || strncmp(path, "/tmp", 4) || (path[4] && path[4] != '/')) return path;
+    snprintf(buf, size, "%s%s", S.dir, path + 4);
     return buf;
 }
+
+#define OWN(path, q) own(path, q, sizeof q)
 
 #define OPEN_MODE(flags, mode)  \
     do {                        \
@@ -623,7 +744,7 @@ int open(const char *path, int flags, ...)
     char q[512];
     int mode;
     OPEN_MODE(flags, mode);
-    return REAL(open)(own(path, q, sizeof q), flags, mode);
+    return REAL(open)(OWN(path, q), flags, mode);
 }
 
 int open64(const char *path, int flags, ...)
@@ -631,7 +752,7 @@ int open64(const char *path, int flags, ...)
     char q[512];
     int mode;
     OPEN_MODE(flags, mode);
-    return REAL(open64)(own(path, q, sizeof q), flags, mode);
+    return REAL(open64)(OWN(path, q), flags, mode);
 }
 
 int openat(int dir, const char *path, int flags, ...)
@@ -639,65 +760,175 @@ int openat(int dir, const char *path, int flags, ...)
     char q[512];
     int mode;
     OPEN_MODE(flags, mode);
-    return REAL(openat)(dir, own(path, q, sizeof q), flags, mode);
+    return REAL(openat)(dir, OWN(path, q), flags, mode);
+}
+
+int openat64(int dir, const char *path, int flags, ...)
+{
+    char q[512];
+    int mode;
+    OPEN_MODE(flags, mode);
+    return REAL(openat64)(dir, OWN(path, q), flags, mode);
 }
 
 int __open_2(const char *path, int flags);
 int __open64_2(const char *path, int flags);
+int __openat_2(int dir, const char *path, int flags);
+int __openat64_2(int dir, const char *path, int flags);
 int __open_2(const char *path, int flags) { return open(path, flags, 0); }
 int __open64_2(const char *path, int flags) { return open64(path, flags, 0); }
+int __openat_2(int dir, const char *path, int flags) { return openat(dir, path, flags, 0); }
+int __openat64_2(int dir, const char *path, int flags) { return openat64(dir, path, flags, 0); }
 int creat(const char *path, mode_t mode) { return open(path, O_WRONLY | O_CREAT | O_TRUNC, mode); }
+int creat64(const char *path, mode_t mode) { return open64(path, O_WRONLY | O_CREAT | O_TRUNC, mode); }
+
+/* Names are counted, not drawn, so that two runs make the same files. */
+static int temporary(char *name, int flags, int folder)
+{
+    char q[512], digits[8];
+    size_t n = strlen(name);
+    if (n < 6 || strcmp(name + n - 6, "XXXXXX")) {
+        errno = EINVAL;
+        return -1;
+    }
+    for (;;) {
+        int got;
+        snprintf(digits, sizeof digits, "%06u", S.temps++ % 1000000u);
+        memcpy(name + n - 6, digits, 6);
+        got = folder ? REAL(mkdir)(OWN(name, q), 0700) : REAL(open)(OWN(name, q), O_RDWR | O_CREAT | O_EXCL | flags, 0600);
+        if (got >= 0 || errno != EEXIST) return got;
+    }
+}
+
+int mkstemp(char *name) { return temporary(name, 0, 0); }
+int mkstemp64(char *name) { return temporary(name, 0, 0); }
+int mkostemp(char *name, int flags) { return temporary(name, flags, 0); }
+int mkostemp64(char *name, int flags) { return temporary(name, flags, 0); }
+char *mkdtemp(char *name) { return temporary(name, 0, 1) ? NULL : name; }
 
 FILE *fopen(const char *path, const char *mode)
 {
     char q[512];
-    return REAL(fopen)(own(path, q, sizeof q), mode);
+    return REAL(fopen)(OWN(path, q), mode);
 }
 
 FILE *fopen64(const char *path, const char *mode)
 {
     char q[512];
-    return REAL(fopen64)(own(path, q, sizeof q), mode);
+    return REAL(fopen64)(OWN(path, q), mode);
 }
 
-int unlink(const char *path)
+FILE *freopen(const char *path, const char *mode, FILE *stream)
 {
     char q[512];
-    return REAL(unlink)(own(path, q, sizeof q));
+    return REAL(freopen)(OWN(path, q), mode, stream);
 }
 
-int remove(const char *path)
+FILE *freopen64(const char *path, const char *mode, FILE *stream)
 {
     char q[512];
-    return REAL(remove)(own(path, q, sizeof q));
+    return REAL(freopen64)(OWN(path, q), mode, stream);
 }
+
+DIR *opendir(const char *path)
+{
+    char q[512];
+    return REAL(opendir)(OWN(path, q));
+}
+
+#define ONE_PATH(name, params, args)                 \
+    int name params                                  \
+    {                                                \
+        char q[512];                                 \
+        return REAL(name) args;                      \
+    }
+
+ONE_PATH(unlink, (const char *path), (OWN(path, q)))
+ONE_PATH(unlinkat, (int dir, const char *path, int flags), (dir, OWN(path, q), flags))
+ONE_PATH(remove, (const char *path), (OWN(path, q)))
+ONE_PATH(rmdir, (const char *path), (OWN(path, q)))
+ONE_PATH(chdir, (const char *path), (OWN(path, q)))
+ONE_PATH(access, (const char *path, int mode), (OWN(path, q), mode))
+ONE_PATH(faccessat, (int dir, const char *path, int mode, int flags), (dir, OWN(path, q), mode, flags))
+ONE_PATH(mkdir, (const char *path, mode_t mode), (OWN(path, q), mode))
+ONE_PATH(mkdirat, (int dir, const char *path, mode_t mode), (dir, OWN(path, q), mode))
+ONE_PATH(truncate, (const char *path, off_t length), (OWN(path, q), length))
+ONE_PATH(truncate64, (const char *path, off64_t length), (OWN(path, q), length))
 
 int rename(const char *from, const char *to)
 {
     char q[512], r[512];
-    return REAL(rename)(own(from, q, sizeof q), own(to, r, sizeof r));
+    return REAL(rename)(OWN(from, q), OWN(to, r));
 }
 
-int access(const char *path, int mode)
+int renameat(int from_dir, const char *from, int to_dir, const char *to)
 {
-    char q[512];
-    return REAL(access)(own(path, q, sizeof q), mode);
+    char q[512], r[512];
+    return REAL(renameat)(from_dir, OWN(from, q), to_dir, OWN(to, r));
 }
 
-int mkdir(const char *path, mode_t mode)
+int renameat2(int from_dir, const char *from, int to_dir, const char *to, unsigned int flags)
 {
-    char q[512];
-    return REAL(mkdir)(own(path, q, sizeof q), mode);
+    char q[512], r[512];
+    return REAL(renameat2)(from_dir, OWN(from, q), to_dir, OWN(to, r), flags);
 }
+
+/* File times would be those of the host: every file shows the start of simulated real time. */
+#define STAMPED(call)                                                                      \
+    do {                                                                                   \
+        int rc = (call);                                                                   \
+        if (!rc) {                                                                         \
+            out->st_atim = out->st_mtim = out->st_ctim = (struct timespec){ REAL_BASE_S, 0 }; \
+        }                                                                                  \
+        return rc;                                                                         \
+    } while (0)
 
 int stat(const char *path, struct stat *out)
 {
     char q[512];
-    return REAL(stat)(own(path, q, sizeof q), out);
+    STAMPED(REAL(stat)(OWN(path, q), out));
+}
+
+int stat64(const char *path, struct stat64 *out)
+{
+    char q[512];
+    STAMPED(REAL(stat64)(OWN(path, q), out));
 }
 
 int lstat(const char *path, struct stat *out)
 {
     char q[512];
-    return REAL(lstat)(own(path, q, sizeof q), out);
+    STAMPED(REAL(lstat)(OWN(path, q), out));
+}
+
+int lstat64(const char *path, struct stat64 *out)
+{
+    char q[512];
+    STAMPED(REAL(lstat64)(OWN(path, q), out));
+}
+
+int fstat(int fd, struct stat *out) { STAMPED(REAL(fstat)(fd, out)); }
+int fstat64(int fd, struct stat64 *out) { STAMPED(REAL(fstat64)(fd, out)); }
+
+int fstatat(int dir, const char *path, struct stat *out, int flags)
+{
+    char q[512];
+    STAMPED(REAL(fstatat)(dir, OWN(path, q), out, flags));
+}
+
+int fstatat64(int dir, const char *path, struct stat64 *out, int flags)
+{
+    char q[512];
+    STAMPED(REAL(fstatat64)(dir, OWN(path, q), out, flags));
+}
+
+int statx(int dir, const char *path, int flags, unsigned int mask, struct statx *out)
+{
+    char q[512];
+    int rc = REAL(statx)(dir, OWN(path, q), flags, mask, out);
+    if (!rc) {
+        struct statx_timestamp at = { .tv_sec = REAL_BASE_S };
+        out->stx_atime = out->stx_mtime = out->stx_ctime = out->stx_btime = at;
+    }
+    return rc;
 }

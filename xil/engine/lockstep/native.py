@@ -17,14 +17,14 @@ SOURCES = ("shim.c", "refuse.c", "fork.c", "fork.h", "kernel.c", "protocol.h", "
 LIBRARIES = ("shim.so", "kernel.so")
 
 DONE, MORE, RESTART, REFUSED, STALLED = 0, 1, 2, -1, -2
-FRAME, EXIT = 0, 1
+FRAME, EXIT, LOSS = 0, 1, 2
 DROP, DELAY, CORRUPT, REPLAY = 0, 1, 2, 3
 NEVER = 2**64 - 1
 TEST_SIDE = 255
 
 
 class Record(ct.Structure):
-    """One frame or program end, as struct xk_record in kernel.c."""
+    """One frame, program end or lost frame, as struct xk_record in kernel.c."""
 
     _fields_ = [("t_us", ct.c_uint64), ("id", ct.c_uint32), ("kind", ct.c_uint8), ("src", ct.c_uint8),
                 ("bus", ct.c_uint8), ("len", ct.c_uint8), ("data", ct.c_uint8 * 8)]
@@ -41,6 +41,7 @@ _FUNCTIONS = {
     "xk_error": (_BYTES, (_PTR,)),
     "xk_now": (_U64, (_PTR,)),
     "xk_local": (_U64, (_PTR, _INT)),
+    "xk_jitter": (None, (_PTR, _INT, _U32, _U64)),
     "xk_attach": (_INT, (_PTR, _INT, _INT, _U32, _U32)),
     "xk_boot": (_INT, (_PTR, _INT, _RECORDS, ct.POINTER(_U32))),
     "xk_run": (_INT, (_PTR, _U64, _RECORDS, _U32, ct.POINTER(_U32), ct.POINTER(_INT))),

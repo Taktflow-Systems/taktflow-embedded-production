@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ctypes as ct
 import os
+import random
 import shutil
 import sys
 import tempfile
@@ -13,7 +14,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from xil.contract import Event, Frame, NodeSpec, Probe, Stimulus
-from xil.engine.lockstep import branch, edges, faults, native
+from xil.engine.lockstep import branch, edges, faults, image, native
 from xil.engine.lockstep.programs import ECUS_DEFAULT, Program, claim_cpu, fixed_addresses, pinned, program_hash
 from xil.engine.lockstep.symbols import find, layout
 
@@ -21,6 +22,7 @@ __all__ = ["LockstepEngine", "LockstepError"]
 
 _RECORDS = 4096
 _MAX_NODES, _MAX_BUSES = 32, 8
+_MAX_LATE_US = 1_000_000
 
 
 class LockstepError(RuntimeError):
@@ -38,12 +40,19 @@ def _release(states: dict[int, branch.State], folder: Path, lock: int | None) ->
 
 class LockstepEngine:
     """Options: ecus (folder for "{ecus}"), cpu (default: a free one), stall_s (host time a program may not answer),
-    keep (most worlds that may be kept at once)."""
+    keep (most worlds that may be kept at once), start_offset_us (each program boots up to that much after time 0),
+    wake_jitter_us (each wake-up is up to that much late), jitter_seed (of both; default: the seed of the run)."""
 
     capabilities = frozenset({"clock.virtual", "branch", *faults.ACTIONS})
 
     def __init__(self, folder: str | Path | None = None, bitrate: int = 500_000, *, ecus: str | Path | None = None,
-                 cpu: int | None = None, stall_s: float = 10.0, keep: int = 64):
+                 cpu: int | None = None, stall_s: float = 10.0, keep: int = 64, start_offset_us: int = 0,
+                 wake_jitter_us: int = 0, jitter_seed: int | None = None):
+        self.start_offset_us, self.wake_jitter_us = int(start_offset_us), int(wake_jitter_us)
+        for name, value in (("start_offset_us", self.start_offset_us), ("wake_jitter_us", self.wake_jitter_us)):
+            if not 0 <= value <= _MAX_LATE_US:
+                raise ValueError(f"option '{name}': 0 to {_MAX_LATE_US} microseconds, not {value}")
+        self.jitter_seed = jitter_seed
         self.folder = Path(folder or ".")
         self.bitrate = int(bitrate)
         self.ecus = Path(ecus or os.environ.get("XIL_ECUS") or ECUS_DEFAULT)
@@ -59,7 +68,7 @@ class LockstepEngine:
     # ---- start and end ----
 
     def start(self, nodes: Sequence[NodeSpec], probes: Sequence[Probe], seed: int) -> None:
-        """Start every program at time 0. The engine is deterministic, so the seed changes nothing."""
+        """Start every program at time 0. The seed only matters when an offset or jitter option is on."""
         self.close()
         if not sys.platform.startswith("linux"):
             raise LockstepError("the lockstep engine runs on Linux only")
@@ -73,6 +82,10 @@ class LockstepEngine:
         self._wires = [self._wiring(spec) for spec in nodes]
         self._subscribe(programs, probes)
         self.kernel, self._shim = native.libraries()
+        for program in programs:
+            why = image.objection(str(program.path), program.path.stat().st_mtime_ns, str(self._shim))
+            if why:
+                raise LockstepError(f"{program.name}: {why}")
         self.cpu, lock = claim_cpu(self._wanted_cpu)
         self.programs = programs
         self.folder_of_run = Path(tempfile.mkdtemp(prefix="xil-lockstep-")).resolve()
@@ -88,7 +101,7 @@ class LockstepEngine:
         try:
             with pinned(self.cpu):
                 for index in range(len(programs)):
-                    self._boot(index)
+                    self._start_node(index, seed if self.jitter_seed is None else self.jitter_seed)
         except BaseException:
             self.close()
             raise
@@ -142,6 +155,17 @@ class LockstepEngine:
         if any(size > 1024 for size in sizes):
             raise ValueError("the probes of one node have at most 1024 bytes")
         self._probe_bytes = sizes
+
+    def _start_node(self, index: int, seed: int) -> None:
+        """Boot at time 0, or give the node its own seeded delays first."""
+        drawn = random.Random(f"{seed}:{index}")
+        offset = drawn.randint(0, self.start_offset_us)
+        if self.wake_jitter_us:
+            self.kernel.xk_jitter(self.world, index, self.wake_jitter_us, drawn.getrandbits(64))
+        if offset:
+            self.kernel.xk_off(self.world, index, offset)
+        else:
+            self._boot(index)
 
     def _boot(self, index: int) -> None:
         live, name = self._states[0], self._names[index]
@@ -199,6 +223,10 @@ class LockstepEngine:
                 items.append(Event(record.t_us, "node", self._names[record.src], {"state": "exited", "code": code}))
                 continue
             source = "test" if record.src == native.TEST_SIDE else self._names[record.src]
+            if record.kind == native.LOSS:
+                lost = {"state": "lost", "bus": self._buses[record.bus], "id": record.id}
+                items.append(Event(record.t_us, "log", source, lost))
+                continue
             items.append(Frame(record.t_us, self._buses[record.bus], record.id, bytes(record.data[:record.len]), source))
         return items
 

@@ -101,7 +101,7 @@ static int move_cwd(const char *from, const char *to)
     char now[NAME_BYTES], path[NAME_BYTES];
     if (!getcwd(now, sizeof now) || !inside(now, from)) return 0;
     snprintf(path, sizeof path, "%s%s", to, now + strlen(from));
-    return chdir(path);
+    return LIBC(chdir)(path);
 }
 
 /* /proc/self/fd is listed without opendir: an allocation would make the heap of the copy differ. */

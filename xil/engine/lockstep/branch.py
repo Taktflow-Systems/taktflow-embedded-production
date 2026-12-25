@@ -17,7 +17,7 @@ from typing import Any, Protocol
 from xil.contract import Event
 
 _HEAD = struct.Struct("<IIQII")  # struct xp_head of protocol.h
-_FORK, _FORKED = 4, 5
+_FORK, _FORKED, _CLONED = 4, 5, 6
 
 
 class Process(Protocol):
@@ -135,6 +135,27 @@ def _copy_node(source: State, made: State, index: int, name: str, stall_s: float
         _fork(source, made, index, name, stall_s)
 
 
+def _copied(mine: socket.socket, name: str) -> Sibling:
+    """Wait for the source to name its clone and for the clone to be ready, in either order."""
+    copy_of, ready, named = None, False, False
+    while not (ready and named):
+        try:
+            answer = mine.recv(_HEAD.size)
+        except TimeoutError:
+            answer = b""
+        kind, pid = _HEAD.unpack(answer)[0:3:2] if len(answer) == _HEAD.size else (0, 0)
+        if kind not in (_FORKED, _CLONED):
+            break
+        copy_of = copy_of or Sibling(pid)
+        ready, named = ready or kind == _FORKED, named or kind == _CLONED
+    if ready and named:
+        return copy_of
+    if copy_of is not None:
+        copy_of.kill()
+        copy_of.wait()
+    raise RuntimeError(f"{name}: the program could not be copied")
+
+
 def _fork(source: State, made: State, index: int, name: str, stall_s: float) -> None:
     """Ask the node's program for a copy of itself and connect the copy to the new world."""
     mine, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
@@ -145,12 +166,6 @@ def _fork(source: State, made: State, index: int, name: str, stall_s: float) -> 
             socket.send_fds(program, [_HEAD.pack(_FORK, 0, 0, len(path), 0) + path], given)
         theirs.close()
         mine.settimeout(stall_s)
-        try:
-            answer = mine.recv(_HEAD.size)
-        except TimeoutError:
-            answer = b""
-        if len(answer) != _HEAD.size or _HEAD.unpack(answer)[0] != _FORKED:
-            raise RuntimeError(f"{name}: the program could not be copied")
-        made.processes[index] = Sibling(_HEAD.unpack(answer)[2])
+        made.processes[index] = _copied(mine, name)
         mine.settimeout(None)
         source.kernel.xk_join(made.world, index, mine.detach(), int(stall_s * 1000))

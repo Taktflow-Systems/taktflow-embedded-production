@@ -34,6 +34,9 @@ A program that names a folder `x` means `x/x_posix`. A program sees only `PATH`,
 | `cpu` | a free one | the one CPU of the world: kernel thread and programs |
 | `keep` | 64 | most worlds kept at once by `snapshot` |
 | `stall_s` | 10 | host seconds a program may stay silent before the run ends with an error |
+| `start_offset_us` | 0 | each program boots a drawn 0 to this many microseconds after time 0 (at most 1 000 000) |
+| `wake_jitter_us` | 0 | each wake-up of a program is a drawn 0 to this many microseconds late (at most 1 000 000) |
+| `jitter_seed` | seed of the run | seed of both draws |
 
 A free CPU is found with lock files in the temporary folder, so parallel worlds spread out: one thread of each core
 first, CPU 0 last. The calling thread is pinned only inside `start` and `advance`.
@@ -42,15 +45,44 @@ first, CPU 0 last. The calling thread is pinned only inside `start` and `advance
 
 * A program runs until it sleeps or waits for a timer; then the kernel wakes the program with the earliest time.
   At one instant: kernel timers, then completed frames, then programs in the order of the manifest.
-* A program that only reads the clock moves to the next millisecond after 40 reads without another call.
+* A program that only asks (clock reads, empty receives) moves to the next millisecond after 40 of them in a row;
+  data that arrives, a frame it sends or a sleep starts the count again.
 * Computation takes no time. Monotonic time starts at 1000 s, real time at 1 700 000 000 s.
-* A frame takes `(47 + 8 * length)` bit times; the lowest identifier wins. No stuff bits, no errors.
-* A sender has at most 64 frames waiting for one bus; more are lost.
+* A frame takes `47 + 8 * length` bit times, an extended one 20 more, a remote one none for data; the lowest
+  identifier wins. No stuff bits (a full frame on a wire takes up to about 24 bit times more), no error frames, no
+  bus-off.
+* Frames of one node that wait together leave by identifier, not in the order written: as from a controller that
+  sends from several buffers by priority, not as from a first-in first-out send queue.
+* A record shows the identifier as SocketCAN writes it where needed: `0x40000000` for a remote frame (no data), and
+  `0x80000000` for an extended frame with an identifier up to `0x7FF`.
+* A sender has at most 64 frames waiting for one bus; the next `write` fails with `ENOBUFS`. A frame that finds no
+  room in the kernel (only the test side can get there) is an `Event(kind="log", data={"state": "lost", ...})`.
+* A frame reaches the other CAN sockets of its sender too, not the socket that sent it.
+* A socket holds 1024 frames or 32 datagrams; `SO_RCVBUF` is accepted and ignored, so a slow program loses fewer
+  frames than with a default Linux socket.
 * `send` and `bus.inject` have the sender `test`. `send(..., to=[...])` delivers at once, takes no bus time and
   is not in the returned frames.
 * A datagram or a frame reaches a program when it next wakes.
 * A program that ends gives `Event(kind="node", source=<node>, data={"state": "exited", "code": <code>})`.
 * Fault memory: files below `/tmp` are in a folder of the node, empty at each start, kept over `node.restart`.
+
+## Races between programs (`start_offset_us`, `wake_jitter_us`)
+
+With both at 0, all programs start at the same instant, computation takes no time and no wake-up is late. A real
+system has none of these properties: races between periodic tasks of different nodes then cannot show, and a pass in
+lockstep says nothing about them. With an option on, the delays are drawn per node from the seed: equal options and
+seed give equal runs, and a kept world continues with the same sequence. The options are part of the world manifest
+and the seed part of the scenario, so a run record holds both. A campaign with `--futures` should set `jitter_seed`,
+because a kept world was started with the seed of another scenario.
+
+The model is still narrow. It draws uniformly, delays only wake-ups (not computation, not the bus), and a restart
+has no offset. It can find a race; it cannot show that there is none, and it says nothing about how often a race
+happens on hardware.
+
+A program that counts its sleeps instead of reading the clock runs slower by half the jitter on every sleep, so keep
+the jitter small against the tick. Seven ECU programs over 10 s, offsets up to 20 ms, four seeds: with 100 us of
+jitter they send about 4 percent fewer frames than without and reach RUN at 5.2 s instead of 5.0 s; with 1000 us
+about 26 percent fewer, RUN at 7.4 to 7.5 s.
 
 ## Actions
 
@@ -115,21 +147,30 @@ The indices are those of one build; maps of different builds cannot be compared.
 
 ## Served and refused
 
+`start` checks the program file first. It refuses a static program (nothing would be served), and it refuses, by
+name, every symbol the program takes from the C library that is neither served, nor refused at the call, nor on the
+list of harmless ones in `image.py` (for example `getpid`, `getrandom`, `writev`, `dup`, `dlsym`,
+`pthread_cond_clockwait`). Symbols of other shared libraries are not checked.
+
 Served: `clock_gettime` (monotonic and real time), `usleep`, `nanosleep`, `clock_nanosleep`, `sleep`,
-`timerfd_create/settime`, `socket` (CAN raw, UDP), `bind`, `ioctl(SIOCGIFINDEX)`, `setsockopt` (receive buffer,
+`timerfd_create/settime`, `socket` (CAN raw, UDP), `bind` (also to index 0, all interfaces of the node),
+`if_nametoindex`, `ioctl(SIOCGIFINDEX)`, `setsockopt` (receive buffer,
 `CAN_RAW_FILTER` with up to 16 filters, own messages off), `fcntl` flags, `read`, `write`, `send`, `sendto`, `recv`,
-`recvfrom` (UDP: receive only), `close`, and the file calls `open`, `openat`, `creat`, `fopen`, `stat`, `lstat`,
-`access`, `mkdir`, `unlink`, `remove`, `rename` for paths below `/tmp`.
+`recvfrom` (UDP: receive only; flags `MSG_DONTWAIT` and `MSG_PEEK`; the forms of `_FORTIFY_SOURCE` too), `close`,
+and for `/tmp` and paths below it: the `open`, `fopen`, `freopen`, `stat`, `rename`, `unlink`, `mkdir`, `truncate`
+families, `mkstemp`, `mkdtemp` (names are counted, not random), `opendir`, `rmdir`, `remove`, `access`, `chdir`.
+Every `stat` shows the start of simulated real time as the file's times. Opening `/dev/urandom`, `/dev/random` or a
+file below `/proc` is refused.
 
 Refused (`refuse.c`, and unsupported arguments of served calls): other time and timer calls, `select`, `poll`,
-`epoll`, blocking receive, threads, processes, `syscall`, other sockets and socket calls. A refused call ends the run:
+`epoll`, a CAN interface index the engine did not give out, blocking receive, threads, processes, `syscall`, other sockets and socket calls. A refused call ends the run:
 `LockstepError("<node>: refused call: <name>")`.
 
 ## Limits
 
-* The shim sees only calls that go through the dynamic C library. A static program is reported as not answering;
-  time read by inline instructions or through `dlsym` is not noticed.
-* Calls not listed in either group (for example `getpid`, `getrandom`) reach the host.
+* The shim sees only calls that go through the dynamic C library. Time read by inline instructions or through the
+  vDSO is not noticed; calls made inside other shared libraries are served or refused only if the shim defines them.
+* A path that reaches `/tmp` in another spelling (`//tmp`, a relative path, a symbolic link) is not moved.
 * Programs start at fixed addresses (`ADDR_NO_RANDOMIZE`). A container that forbids this still runs, but a program
   that reads memory it never wrote may then differ between runs.
 * Engines of one process may not be used from several threads at once.

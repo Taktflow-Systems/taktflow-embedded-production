@@ -42,10 +42,10 @@ P5; the bench last. The critical path is XP-10, XP-12, XP-20, XP-32, XP-33.
 | XP-03 | Make every existing check able to fail. | BUILT, independent review pending (XP-70) |
 | XP-04 | Repair the SIL nightly. | BUILT, the workflow has not run; it is switched off on GitHub |
 | XP-05 | Make the vehicle drive with production timing. | PARTLY: `drive-and-coast` passes; items O5 to O12 of the report are open |
-| XP-10 | Run all seven unmodified ECU programs in simulated time. | BUILT, independent review pending (XP-70) |
-| XP-11 | Inject bus and node faults inside the engine. | BUILT, independent review pending (XP-70) |
-| XP-12 | Read and write internal values by symbol name. | BUILT, independent review pending (XP-70) |
-| XP-13 | Branch a world at any instant. | BUILT, independent review pending (XP-70) |
+| XP-10 | Run all seven unmodified ECU programs in simulated time. | BUILT, reviewed, findings fixed (`docs/platform/reviews/lockstep-engine.md`) |
+| XP-11 | Inject bus and node faults inside the engine. | BUILT, reviewed, findings fixed (`docs/platform/reviews/lockstep-engine.md`) |
+| XP-12 | Read and write internal values by symbol name. | BUILT, reviewed, findings fixed (`docs/platform/reviews/lockstep-engine.md`) |
+| XP-13 | Branch a world at any instant. | BUILT, reviewed, findings fixed (`docs/platform/reviews/lockstep-engine.md`) |
 | XP-14 | Offer executed code edges as features. | BUILT, independent review pending (XP-70) |
 | XP-20 | Bind the vehicle to the contracts. | BUILT, independent review pending (XP-70) |
 | XP-21 | Give the vehicle physics that react to what is driven. | BUILT, independent review pending (XP-70) |
