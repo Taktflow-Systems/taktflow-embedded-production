@@ -1,0 +1,210 @@
+# SPDX-License-Identifier: Apache-2.0
+"""World xil.world/1: an engine, a plant and a profile on one clock, driven by one scenario."""
+
+from __future__ import annotations
+
+import hashlib
+import struct
+import time
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from xil import registry
+from xil.contract import (Binding, Event, Frame, NodeSpec, RunResult, Sink, Status, Stimulus, Unsupported, Verdict)
+from xil.oracle.core import NodeAlive
+from xil.scenario import Scenario
+
+SCHEMA = "xil.world/1"
+ENGINE_PREFIXES = ("bus.", "node.", "probe.")
+VIRTUAL_BINDINGS = {Binding.MODEL, Binding.SOFTWARE}
+_TOP = {"schema", "name", "profile", "engine", "plant", "nodes", "notes"}
+_PART = {"kind", "options"}
+_NODE = {"binding", "buses", "options"}
+
+
+class ManifestError(ValueError):
+    """The world manifest is wrong; the message names the key."""
+
+
+@dataclass(frozen=True)
+class Manifest:
+    name: str
+    profile: str
+    engine: str
+    plant: str
+    nodes: tuple[NodeSpec, ...]
+    engine_options: Mapping[str, Any] = field(default_factory=dict)
+    plant_options: Mapping[str, Any] = field(default_factory=dict)
+    folder: Path = Path(".")
+
+    @property
+    def bindings(self) -> dict[str, str]:
+        return {node.name: node.binding.value for node in self.nodes}
+
+
+def _table(raw: Any, allowed: set[str], where: str) -> Mapping[str, Any]:
+    if not isinstance(raw, Mapping):
+        raise ManifestError(f"{where} must be a table")
+    unknown = sorted(set(raw) - allowed)
+    if unknown:
+        raise ManifestError(f"{where}: unknown key(s) {unknown}")
+    return raw
+
+
+def _part(raw: Any, where: str) -> tuple[str, dict[str, Any]]:
+    table = _table(raw, _PART, where)
+    if not isinstance(table.get("kind"), str):
+        raise ManifestError(f"{where}.kind must name a part")
+    return table["kind"], dict(table.get("options") or {})
+
+
+def manifest_from_dict(raw: Mapping[str, Any], folder: Path = Path(".")) -> Manifest:
+    _table(raw, _TOP, "world")
+    if raw.get("schema") != SCHEMA:
+        raise ManifestError(f"schema must be {SCHEMA!r}, not {raw.get('schema')!r}")
+    engine, engine_options = _part(raw.get("engine"), "engine")
+    plant, plant_options = _part(raw.get("plant") or {"kind": "none"}, "plant")
+    nodes = []
+    for name, row in _table(raw.get("nodes") or {}, set(raw.get("nodes") or {}), "nodes").items():
+        table = _table(row, _NODE, f"nodes.{name}")
+        try:
+            binding = Binding(table.get("binding"))
+        except ValueError as exc:
+            raise ManifestError(f"nodes.{name}.binding must be one of {[item.value for item in Binding]}") from exc
+        nodes.append(NodeSpec(name, binding, dict(table.get("buses") or {}), dict(table.get("options") or {})))
+    if not nodes and engine != "replay":
+        raise ManifestError("nodes must name at least one node")
+    return Manifest(str(raw.get("name") or "world"), str(raw.get("profile") or ""), engine, plant, tuple(nodes),
+                    engine_options, plant_options, folder)
+
+
+def load_manifest(path: str | Path) -> Manifest:
+    import yaml
+
+    path = Path(path)
+    try:
+        return manifest_from_dict(yaml.safe_load(path.read_text(encoding="utf-8")), path.resolve().parent)
+    except ManifestError as exc:
+        raise ManifestError(f"{path}: {exc}") from exc
+
+
+def overall(verdicts: Iterable[Verdict]) -> Status:
+    """fail beats inconclusive beats pass; a run in which nothing was judged is inconclusive."""
+    seen = {verdict.status for verdict in verdicts}
+    for status in (Status.FAIL, Status.INCONCLUSIVE, Status.PASS):
+        if status in seen:
+            return status
+    return Status.INCONCLUSIVE
+
+
+class World:
+    """One system under test. `run` executes a scenario; `open`, `advance`, `apply` and `finish` are its parts."""
+
+    def __init__(self, manifest: Manifest, sinks: Iterable[Sink] = ()):
+        self.manifest = manifest
+        self.sinks = list(sinks)
+        self.profile = registry.create("profile", manifest.profile)
+        self.engine = registry.create("engine", manifest.engine, folder=manifest.folder, **manifest.engine_options)
+        self.plant = registry.create("plant", manifest.plant, folder=manifest.folder, **manifest.plant_options)
+        self._check_clock()
+        self.now_us = 0
+        self._next_plant_us = 0
+        self._judges: list[Any] = []
+
+    def _check_clock(self) -> None:
+        if "clock.virtual" in self.engine.capabilities:
+            bad = [node.name for node in self.manifest.nodes if node.binding not in VIRTUAL_BINDINGS]
+            if bad:
+                raise ManifestError(f"nodes {bad} are emulated or real: they need an engine on wall-clock time")
+
+    @property
+    def capabilities(self) -> frozenset[str]:
+        return frozenset(self.engine.capabilities) | self.profile.capabilities(self.engine, self.plant)
+
+    def missing(self, scenario: Scenario) -> list[str]:
+        return sorted(scenario.actions - self.capabilities)
+
+    def open(self, scenario: Scenario) -> None:
+        self.now_us = self._next_plant_us = 0
+        self._hash = hashlib.sha256()
+        self._features = self.profile.features()
+        self._judges = [NodeAlive(scenario), *self.profile.oracles(scenario.expect)]
+        self._started = time.perf_counter()
+        info = {"scenario": scenario.to_dict(), "scenario_id": scenario.id, "world": self.manifest.name,
+                "bindings": self.manifest.bindings, "engine": self.manifest.engine, "plant": self.manifest.plant}
+        for sink in self.sinks:
+            sink.begin(info)
+        self.plant.reset(scenario.seed)
+        self.engine.start(self.manifest.nodes, list(self.profile.probes()), scenario.seed)
+
+    def _emit(self, items: Iterable[Frame | Event]) -> None:
+        for item in items:
+            signals = None
+            if isinstance(item, Frame):
+                self._hash.update(struct.pack("<QI", item.t_us, item.id) + item.bus.encode() + b"\0"
+                                  + item.src.encode() + b"\0" + bytes([len(item.data)]) + item.data)
+                signals = self.profile.decode(item)
+            for listener in (*self._judges, self._features, *self.sinks):
+                listener.feed(item, signals)
+
+    def apply(self, stimulus: Stimulus) -> None:
+        if stimulus.action.startswith(ENGINE_PREFIXES):
+            self.engine.apply(stimulus)
+        else:
+            self.profile.apply(self.engine, self.plant, stimulus)
+        self._emit([Event(self.now_us, "stimulus", "scenario",
+                          {"action": stimulus.action, "args": dict(stimulus.args), "for_ms": stimulus.for_ms})])
+
+    def advance(self, until_us: int) -> None:
+        """Run to until_us. The plant steps on its own period, always after the nodes reached that instant."""
+        while self.now_us < until_us or self._next_plant_us <= self.now_us:
+            if self._next_plant_us <= self.now_us:
+                values = self.plant.step(self.now_us, self.profile.actuators(self.engine))
+                self.profile.sensors(self.engine, self.now_us, values)
+                self._emit([Event(self.now_us, "truth", "plant", dict(self.plant.truth()))])
+                self._next_plant_us += self.plant.period_us
+                continue
+            target = min(until_us, self._next_plant_us)
+            self._emit(self.engine.advance(target))
+            self.now_us = target
+
+    def finish(self, scenario: Scenario) -> RunResult:
+        verdicts = [verdict for judge in self._judges for verdict in judge.finish(self.now_us)]
+        return self._result(scenario, verdicts)
+
+    def _result(self, scenario: Scenario, verdicts: list[Verdict]) -> RunResult:
+        result = RunResult(scenario.id, self.manifest.name, overall(verdicts), tuple(verdicts),
+                           self._features.finish(), self._hash.hexdigest()[:32], self.now_us,
+                           time.perf_counter() - self._started, "clock.virtual" in self.engine.capabilities,
+                           {"name": scenario.name, "bindings": self.manifest.bindings})
+        for sink in self.sinks:
+            sink.end(result)
+        return result
+
+    def run(self, scenario: Scenario) -> RunResult:
+        missing = self.missing(scenario)
+        if missing:
+            verdict = Verdict("capability", Status.NOT_APPLICABLE, 0, f"this world cannot do {missing}")
+            return RunResult(scenario.id, self.manifest.name, Status.NOT_APPLICABLE, (verdict,), frozenset(), "", 0,
+                             0.0, False, {"name": scenario.name, "bindings": self.manifest.bindings})
+        self.open(scenario)
+        try:
+            for step in scenario.steps:
+                self.advance(step.at_ms * 1000)
+                self.apply(step.stimulus)
+            self.advance(scenario.duration_ms * 1000)
+        except Unsupported as exc:
+            return self._result(scenario, [Verdict("capability", Status.NOT_APPLICABLE, self.now_us, str(exc))])
+        return self.finish(scenario)
+
+    def close(self) -> None:
+        self.engine.close()
+        self.plant.close()
+
+    def __enter__(self) -> "World":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()

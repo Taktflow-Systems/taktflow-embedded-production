@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The core: scenario format, manifest, world loop and verdict rules, shown on the toy system."""
+
+import pytest
+
+from xil.contract import (BranchingEngine, Engine, FeatureExtractor, Oracle, Plant, Profile, Status, Verdict)
+from xil.scenario import Scenario, ScenarioError, dump, from_dict, load
+from xil.testing.toy import ToyEngine, ToyPlant, ToyProfile, toy_manifest
+from xil.world import ManifestError, World, manifest_from_dict, overall
+
+BASE = {"schema": "xil.scenario/1", "name": "loss", "duration_ms": 1000,
+        "steps": [{"at_ms": 200, "do": "driver.pedal", "with": {"pct": 90}},
+                  {"at_ms": 400, "do": "bus.drop", "with": {"id": 0x20}}],
+        "expect": [{"check": "state_reached", "state": 2}]}
+
+
+def run(raw=BASE, bug=False):
+    with World(manifest_from_dict(toy_manifest(bug))) as world:
+        return world.run(from_dict(raw))
+
+
+def test_toy_parts_satisfy_the_contracts():
+    engine, plant, profile = ToyEngine(), ToyPlant(), ToyProfile()
+    assert isinstance(engine, Engine) and isinstance(engine, BranchingEngine)
+    assert isinstance(plant, Plant) and isinstance(profile, Profile)
+    assert isinstance(profile.features(), FeatureExtractor)
+    assert all(isinstance(oracle, Oracle) for oracle in profile.oracles([]))
+
+
+def test_a_good_system_passes_and_the_defect_is_found():
+    assert run().status is Status.PASS
+    result = run(bug=True)
+    assert result.status is Status.FAIL
+    assert {v.signature for v in result.verdicts if v.status is Status.FAIL} == {"safe_on_loss:RUN", "state_reached:2"}
+
+
+def test_equal_runs_have_equal_hashes_and_another_input_has_another_hash():
+    first, second = run(), run()
+    assert first.trace_hash == second.trace_hash and first.reproducible
+    other = {**BASE, "steps": [{**BASE["steps"][0], "with": {"pct": 40}}, BASE["steps"][1]]}
+    assert run(other).trace_hash != first.trace_hash
+
+
+def test_an_action_the_world_cannot_do_is_not_applicable_never_passed():
+    result = run({**BASE, "steps": [{"at_ms": 1, "do": "bus.corrupt", "with": {"id": 16}}]})
+    assert result.status is Status.NOT_APPLICABLE and "bus.corrupt" in result.verdicts[0].message
+
+
+def test_a_node_that_ends_by_itself_fails_and_a_killed_node_is_excused():
+    killed = {**BASE, "steps": [{"at_ms": 300, "do": "node.kill", "with": {"node": "mon"}}]}
+    alive = [v for v in run(killed).verdicts if v.oracle == "node_alive"]
+    assert [v.status for v in alive] == [Status.PASS]
+
+
+@pytest.mark.parametrize("change, pattern", [
+    ({"schema": "x"}, "schema must be"),
+    ({"expected": []}, r"unknown key\(s\) \['expected'\]"),
+    ({"steps": [{"at_ms": 5000, "do": "a.b"}]}, r"steps\[0\]\.at_ms must be a whole number from 0 to 1000"),
+    ({"steps": [{"at_ms": 5, "do": "ab"}]}, "dotted action name"),
+    ({"steps": [{"at_ms": 5, "do": "a.b", "args": {}}]}, r"steps\[0\]: unknown key"),
+    ({"expect": [{"state": 2}]}, "with the key 'check'"),
+    ({"duration_ms": True}, "duration_ms must be a whole number"),
+])
+def test_a_wrong_scenario_is_refused_by_name(change, pattern):
+    with pytest.raises(ScenarioError, match=pattern):
+        from_dict({**BASE, **change})
+
+
+@pytest.mark.parametrize("suffix", ["yaml", "json"])
+def test_a_scenario_survives_the_file_and_its_id_ignores_the_name(tmp_path, suffix):
+    scenario = from_dict(BASE)
+    dump(scenario, tmp_path / f"s.{suffix}")
+    assert load(tmp_path / f"s.{suffix}") == scenario
+    assert from_dict({**BASE, "name": "other"}).id == scenario.id
+    assert from_dict({**BASE, "seed": 9}).id != scenario.id
+
+
+def test_steps_are_kept_in_time_order():
+    scenario = Scenario("s", 100).with_steps(reversed(from_dict(BASE).steps))
+    assert [step.at_ms for step in scenario.steps] == [200, 400]
+
+
+def test_a_real_node_is_refused_on_virtual_time():
+    raw = toy_manifest()
+    raw["nodes"]["ctl"]["binding"] = "real"
+    with pytest.raises(ManifestError, match="need an engine on wall-clock time"):
+        World(manifest_from_dict(raw))
+
+
+def test_verdicts_combine_to_the_worst():
+    def made(*statuses):
+        return [Verdict("o", status, 0, "") for status in statuses]
+
+    assert overall(made(Status.PASS, Status.FAIL, Status.INCONCLUSIVE)) is Status.FAIL
+    assert overall(made(Status.PASS, Status.INCONCLUSIVE)) is Status.INCONCLUSIVE
+    assert overall(made(Status.PASS, Status.NOT_APPLICABLE)) is Status.PASS
+    assert overall(made(Status.NOT_APPLICABLE)) is Status.INCONCLUSIVE
