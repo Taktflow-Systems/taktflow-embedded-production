@@ -1,0 +1,11 @@
+schema: xil.scenario/1
+name: found-forged-state-and-estop
+notes: >-
+  Campaign 001, 7d5f4057f9e574a8. An injected Vehicle_State overwrote the state the rules read; the vehicle was
+  safe. Rules judge a node by its own valid frames.
+verifies: [SG-008]
+duration_ms: 10500
+steps:
+  - {at_ms: 8230, do: bus.inject, with: {id: 0x100, data: ffffffffffffffff, period_ms: 17}}
+  - {at_ms: 9190, do: driver.estop, with: {active: true}}
+expect: []

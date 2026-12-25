@@ -1,0 +1,10 @@
+schema: xil.scenario/1
+name: found-brake-commands-flooded
+notes: >-
+  Campaign 001, 1188fc3fe9627d18. A flood on the identifier of Brake_Command makes the FZC brake, as TSR-024 asks
+  for invalid commands.
+verifies: [TSR-024, SG-005]
+duration_ms: 7500
+steps:
+  - {at_ms: 6000, do: bus.flood, with: {id: 0x103}}
+expect: []

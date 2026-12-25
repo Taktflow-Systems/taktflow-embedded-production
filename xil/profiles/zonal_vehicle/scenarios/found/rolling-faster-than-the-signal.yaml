@@ -1,0 +1,9 @@
+schema: xil.scenario/1
+name: found-rolling-faster-than-the-signal
+notes: >-
+  Campaign 001, 52bbd3c69cb0cb9b. Downhill the motor turns faster than the 10000 rpm at which Motor_Status ends.
+verifies: [SSR-RZC-015]
+duration_ms: 14000
+steps:
+  - {at_ms: 6000, do: env.grade, with: {pct: -20}}
+expect: []

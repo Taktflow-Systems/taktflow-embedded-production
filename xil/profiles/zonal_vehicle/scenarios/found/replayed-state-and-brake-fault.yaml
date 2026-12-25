@@ -1,0 +1,11 @@
+schema: xil.scenario/1
+name: found-replayed-state-and-brake-fault
+notes: >-
+  Campaign 001, f374b5856dbe9977. A replayed Vehicle_State shows RUN while the CVC brakes: its commands and its
+  heartbeat show the safe state.
+verifies: [SG-004]
+duration_ms: 6500
+steps:
+  - {at_ms: 6000, do: bus.replay, with: {id: 0x100}}
+  - {at_ms: 6000, do: bus.flood, with: {id: 0x303}}
+expect: []

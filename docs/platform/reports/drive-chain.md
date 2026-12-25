@@ -100,10 +100,19 @@ added after this report (`brake_with_open_relay`, `current_within_request`) fail
 | R20 | SSR-FZC-012, SG-007: the FZC classified the obstacle zones and did not react; the vehicle drove into the obstacle. | Fixed, see "R20" below (`obstacle-ahead`, `emergency-zone`, `lidar-message-lost`; unit tests of FZC and CVC). |
 | R21 | From 60 % pedal (1.77 m/s) the vehicle hits the obstacle: 50 cm allow a stop from about 1.4 m/s, 100 cm from about 2.2 m/s (calculated from the plant parameters). | Safety owner: speed limit, earlier threshold or faster brake. |
 | R22 | During a lidar stop the brake feedback check allows what a healthy servo can do (up to 50 ms behind the command, at least 1 % per cycle), so a stuck servo is found within 200 ms instead of 30 ms (ASIL D), also under a moving command. It needs commands that leave the stuck position for 100 ms or longer; a servo stuck where the command returns within 50 ms is not told apart. O4 stays for all other brake steps. | Safety owner has to approve, with the 50 ms. |
-| R23 | A bus flood from identifier 0x300 on keeps `Motor_Current` (0x301) from the SC, while the heartbeats pass. A shorted bridge then drives 26 A and the relay stays closed: SSR-SC-018 asks not to judge a value older than 100 ms, and no other check asks for the message. | Open. Safety owner: treat a lost 0x301 as a fault of its own, for example open the relay after 100 ms without it. |
+| R23 | A bus flood from identifier 0x300 on keeps `Motor_Current` (0x301) from the SC, while the heartbeats pass. A shorted bridge then drives 26 A and the relay stays closed: SSR-SC-018 asks not to judge a value older than 100 ms, and no other check asks for the message. | Open. Safety owner: treat a lost 0x301 as a fault of its own, for example open the relay after 100 ms without it. The same decision covers an RZC that is down (the relay opens after about 130 ms for its heartbeat, TSR-052 asks 25 ms) and a current sensor that reads low: there is no second measurement. |
 | R24 | `Dem` counted every report of a lasting fault as a new occurrence, broadcast it and wrote NvM every 100 ms; the FZC in a wall-clock world ran at a third of its rate. SWR-BSW-018. | Fixed: one occurrence per change from healed to failed, at most 255 (`test_Dem_asilb`). Open: `Dem_ClearAllDTCs` does not write NvM, so old counts return after a restart; the DBC carries 16 of the 24 bits of a DTC. |
 | R25 | No ECU answered diagnostic requests on the functional address 0x7DF (SWR-CVC-033, SWR-FZC-030, SWR-TCU-012), and nothing served OBD. | Fixed: CVC, FZC, RZC and TCU, single frames, negative answers only 0x12 and 0x13; OBD modes 01, 03, 04 and 09 in the TCU. Open: SWR-TCU names 0x604 as physical request of the TCU, the DBC 0x7E3; the message matrix names 0x7EB as its response, the DBC 0x644. |
 | R26 | `_memInit_` in `sc_startup.S` changes r4 to r6 and r11 without restoring them; by reading, the power-on path initializes the RAM twice. | Open, harmless for the kept reset cause. Not run on a board. |
+| R27 | A brake fault took 59 ms from the event 0x210 to SAFE_STOP; SG-004 gives 50 ms. The CVC confirmed only against 0x201, which comes every 50 ms, and the E2E windows of event messages were generated as 0, so every second good frame was thrown away. SG-004, TSR-016, TSR-022. | Fixed: 0x210 confirms too (`test_Swc_VehicleState_asild`), windows 3 and 3 (`test_committed_cfg.py`). The window size is a choice: no document gives it for event messages. |
+| R28 | After a restart the SC closed the relay with three valid heartbeats and then ignored a lost one for the rest of its 5 s start-up grace. With the RZC gone and a creep current the relay stayed closed. SWR-SC-004, SG-008. | Fixed: the grace ends when the relay closes, the age of each heartbeat counts on (`test_sc_start_interlock_asild`). |
+| R29 | Simulation only: after a freeze during a bus flood an ECU sent nothing but its heartbeat. The receive socket had overflowed, the send confirmations were lost and `Can` waited for them for good (the open point of R19). | Fixed: `SO_RXQ_OVFL` reports the loss and open frames count as sent (`test_Can_Posix_asild`, `test_lockstep_confirm.py`). |
+| R30 | A steering fault disables the servo until a restart (TSR-013), but the FZC reported "no fault" after 50 good cycles. The CVC could go back to RUN and drive without steering. | Fixed, fail-safe choice: the fault stays reported while the servo is off (`test_Swc_Steering_asild`). Safety owner to confirm: one failed sensor reading is enough for it. |
+| R31 | The CVC leaves SAFE_STOP for INIT and RUN about 5 s after the faults are gone. FSR-019 and TSR-035 allow only SHUTDOWN, `vsm-state-machine.md` decision 4 asks for INIT. | Open. Safety owner. |
+| R32 | With an invalid, forged or lost `Vehicle_State` the RZC switches the motor off (SWR-RZC-016) and the CVC is not told: it stays in RUN, asks for torque and does not brake. SG-002 asks for a controlled stop within 200 ms. | Open. Safety owner: is motor off enough, or must the CVC see the state of the RZC. |
+| R33 | At critical voltage the RZC stops the motor at once (R4). The CVC learns it only from `Battery_Status`, sent every 1000 ms, and brakes up to 1 s later. | Open. Safety owner: event message, fault bit in the heartbeat, or accept motor off. |
+| R34 | With `Motor_Temperature` (0x302) lost the CVC keeps the last derating and stays in RUN while the RZC derates. | Open, no document says what to do. Proposal: DEGRADED. |
+| R35 | The CVC does not react to the loss of `Steering_Status` or `Brake_Status` while the heartbeats pass (the FZC brakes on its own), and it never writes the field `VehicleState` of `Brake_Command` and `Steer_Command`. | Open. Safety owner for the first, the second needs a reader before it matters. |
 
 With the set round5 (platform copy of the commit 9ec14dd2 plus this pedal gateway and rule file, world `sil.yaml`):
 `start-and-idle` and `drive-and-coast` pass; `estop-while-driving` and `motor-overcurrent` fail
@@ -124,8 +133,8 @@ With the set round5 (platform copy of the commit 9ec14dd2 plus this pedal gatewa
 - With the set round6 the CVC starts as before (`start-and-idle`, `drive-and-coast` pass). No other ECU reads
   the relay state.
 - Safety owner: SSR-SC-006 and SSR-SC-016 ask only for the self-test before the close, so the heartbeat and
-  current conditions and reason 11 should be written into them. The heartbeat monitor still waits for its own
-  grace.
+  current conditions and reason 11 should be written into them. The heartbeat monitor is armed with the close too
+  (R28).
 - TMS570: the HALCoGen startup clears `SYSESR` before `main` (finding T2). `sc_startup.S` keeps the value from
   the reset vector in a no-init word, used once; a start that skips the vector (debugger) has no cause and stays
   open. On a board, check: power-on closes; watchdog, pin and software reset do not. Also check how the TPS3823
@@ -170,8 +179,7 @@ With the set round5 (platform copy of the commit 9ec14dd2 plus this pedal gatewa
 - POSIX and QNX give 32 places, not 3: a socket cannot take a frame back, and the bus of the simulation already
   picks the lowest identifier of everything a node handed over, which is what three buffers with abort do.
 - `Can_MainFunction_Write` now runs every 1 ms on FZC and RZC (FZC gets a 1 ms task).
-- Open: a confirmation that the kernel of a real Linux drops (socket overflow) leaves that identifier waiting until
-  the controller restarts; the POSIX driver empties the socket when it looks, which makes this unlikely. An aborted
+- A confirmation that is lost with an overflow of the socket no longer leaves its identifier waiting (R29). An aborted
   frame that is replaced by newer data leaves a step of 2 in the alive counter (boards only).
 
 Set round7 against round6 (world `sil.yaml`, profile of the branch): the three findings pass (no heartbeat late);

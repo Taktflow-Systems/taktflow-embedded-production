@@ -36,21 +36,58 @@ findings:
     reason: >-
       drive-chain.md R17: a motor derating under load makes the SC plausibility check open the relay. Open question
       to the safety owner: the SC has to know the derating, or the CVC has to lower its request first.
+  - signature: "state_transitions:RUN>LIMP"
+    with_actions: [driver.pedal, bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject, bus.flood]
+    needs_one_of: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject, bus.flood]
+    reason: >-
+      The same edge from a Battery_Status that is lost or invalid: Com hands over 0, which means critical.
+  - signature: "state_transitions:SAFE_STOP>INIT"
+    reason: >-
+      drive-chain.md R31: five seconds after the faults are gone the CVC goes to INIT and RUN, whatever the fault was
+      (vsm-state-machine.md, decision 4). FSR-019 and TSR-035 allow only SHUTDOWN. Contradiction for the safety owner.
   - signature: "uncommanded_current"
-    with_actions: [bus.drop, bus.flood, plant.overcurrent, plant.creep_current, driver.pedal]
-    needs_one_of: [bus.drop, bus.flood]
-    reason: >-
+    with_actions: [driver.pedal, plant.overcurrent, plant.creep_current, bus.drop, bus.delay,
+                   bus.corrupt, bus.replay, bus.inject, bus.flood]
+    needs_one_of: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject, bus.flood]
+    reason: &no_current_message >-
       drive-chain.md R23: with Motor_Current (0x301) lost or flooded off the bus the SC does not judge it (SSR-SC-018),
       and a shorted bridge keeps the relay closed. Open question to the safety owner: is a lost 0x301 a fault.
+  - signature: "uncommanded_current"
+    with_actions: [driver.pedal, plant.overcurrent, plant.creep_current, node.kill, node.freeze, node.restart]
+    needs_one_of: [node.kill, node.freeze, node.restart]
+    reason: >-
+      drive-chain.md R23: with the RZC down there is no Motor_Current either; the relay opens for the lost heartbeat
+      after about 130 ms, not after the 25 ms of TSR-052.
+  - signature: "uncommanded_current"
+    with_actions: [driver.pedal, plant.creep_current, plant.sensor_bias]
+    needs_one_of: [plant.sensor_bias]
+    reason: >-
+      drive-chain.md R23: two faults, a current sensor that reads low and a creep current. There is no second current
+      measurement.
   - signature: "overcurrent_cutoff"
-    with_actions: [bus.drop, bus.flood, plant.overcurrent, driver.pedal]
-    needs_one_of: [bus.drop, bus.flood]
-    reason: >-
-      drive-chain.md R23: with Motor_Current (0x301) lost or flooded off the bus the SC does not judge it (SSR-SC-018),
-      and a shorted bridge keeps the relay closed. Open question to the safety owner: is a lost 0x301 a fault.
+    with_actions: [driver.pedal, plant.overcurrent, bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject, bus.flood]
+    needs_one_of: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject, bus.flood]
+    reason: *no_current_message
   - signature: "current_within_request"
-    with_actions: [bus.drop, bus.flood, plant.overcurrent, driver.pedal]
-    needs_one_of: [bus.drop, bus.flood]
+    with_actions: [driver.pedal, plant.overcurrent, bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject, bus.flood]
+    needs_one_of: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject, bus.flood]
+    reason: *no_current_message
+  - signature: "drive_torque_lost"
+    with_actions: [driver.pedal, bus.corrupt, bus.replay, bus.inject, bus.flood]
+    needs_one_of: [bus.corrupt, bus.replay, bus.inject, bus.flood]
     reason: >-
-      drive-chain.md R23: with Motor_Current (0x301) lost or flooded off the bus the SC does not judge it (SSR-SC-018),
-      and a shorted bridge keeps the relay closed. Open question to the safety owner: is a lost 0x301 a fault.
+      drive-chain.md R32: the RZC switches the motor off for an invalid Vehicle_State and the CVC is not told, so
+      nothing brakes. SG-002 asks for a controlled stop, SWR-RZC-016 only for motor off. Open question to the safety owner.
+  - signature: "drive_torque_lost"
+    with_actions: [driver.pedal, plant.battery]
+    needs_one_of: [plant.battery]
+    reason: >-
+      drive-chain.md R33: at critical voltage the RZC stops the motor at once, the CVC learns it from Battery_Status,
+      up to 1 s later. Open question to the safety owner.
+  - signature: "derating_degrades_state"
+    with_actions: [driver.pedal, env.grade, plant.motor_temp, plant.stall, bus.drop, bus.delay,
+                   bus.corrupt, bus.replay, bus.inject, bus.flood]
+    needs_one_of: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject, bus.flood]
+    reason: >-
+      drive-chain.md R34: with Motor_Temperature (0x302) lost the CVC keeps the last derating and stays in RUN. No
+      document says what it has to do. Open question to the safety owner.

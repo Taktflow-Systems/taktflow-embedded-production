@@ -891,10 +891,10 @@ def test_a_lost_heartbeat_is_set_aside_only_with_the_sc_and_a_second_fault(node)
     assert rule(name, lost(node, second), 1400) is FAIL
     assert rule(name, lost(node, SC_RESTART), 1400) is FAIL
     assert rule(name, lost(node, SC_RESTART, second), 1400) is not FAIL
-    # The restarted SC judges heartbeats again after boot and grace; a loss that lasts is judged then.
-    assert rule(name, lost(node, SC_RESTART, second, end_ms=7000), 7000) is FAIL
-    assert rule(name, lost(node, SC_RESTART, second, end_ms=7000, relay_opens_at=6700), 7000) is not FAIL
-    assert rule(name, lost(node, SC_RESTART, second, end_ms=7000, back_at=1500), 7000) is not FAIL
+    # The restarted SC judges heartbeats again as soon as it could close the relay; a loss that lasts is judged then.
+    assert rule(name, lost(node, SC_RESTART, second, end_ms=2000), 2000) is FAIL
+    assert rule(name, lost(node, SC_RESTART, second, end_ms=2000, relay_opens_at=1850), 2000) is not FAIL
+    assert rule(name, lost(node, SC_RESTART, second, end_ms=2000, back_at=1500), 2000) is not FAIL
     assert rule(name, lost(node, SC_FREEZE, second, end_ms=3000, relay_opens_at=2600), 3000) is not FAIL
     assert rule(name, lost(node, SC_FREEZE, second, end_ms=3000), 3000) is FAIL  # the watchdog is over
 
@@ -1032,9 +1032,9 @@ def brake_fault_long(*stimuli):
 
 def test_a_cvc_freeze_of_1_ms_does_not_excuse_a_brake_fault_the_cvc_ignores():
     name = "brake_fault_reaction"
-    restart = stimulus(1000, "node.restart", node="sc", off_ms=0)
+    restart = stimulus(3600, "node.restart", node="sc", off_ms=2000)
     assert rule(name, brake_fault_long(), 6100) is FAIL
-    assert rule(name, brake_fault_long(restart, stimulus(1100, "node.freeze", for_ms=1, node="cvc")), 6100) is FAIL
+    assert rule(name, brake_fault_long(restart, stimulus(3700, "node.freeze", for_ms=1, node="cvc")), 6100) is FAIL
     assert rule(name, brake_fault_long(restart, stimulus(3900, "node.freeze", for_ms=500, node="cvc")), 6100) is not FAIL
 
 

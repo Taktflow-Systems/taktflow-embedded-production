@@ -1,0 +1,11 @@
+schema: xil.scenario/1
+name: found-battery-low-late-brake
+notes: >-
+  Campaign 001, fc07b592d0a66d3f. At 6 V the RZC stops the motor at once; the CVC learns it up to 1 s later from
+  Battery_Status and brakes then (drive-chain.md R33).
+verifies: [SG-002, SWR-RZC-018]
+duration_ms: 8500
+steps:
+  - {at_ms: 6000, do: driver.pedal, with: {pct: 15}}
+  - {at_ms: 6000, do: plant.battery, with: {mv: 6000}}
+expect: []

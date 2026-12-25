@@ -28,14 +28,14 @@ faults:
     Fault tolerant times hold for one fault: each rule names the second fault that takes its other way to the safe
     state, and is set aside until the SC is back. Both must be there before the limit of the requirement. A frozen SC
     is replaced after 1.65 s by its watchdog (SM-020, rule sc_hang_relay_open); a restarted one must not close the
-    relay onto current (relay_closed_onto_current). A restarted SC judges heartbeats again after its startup grace of
-    5 s (SC_HB_STARTUP_GRACE_TICKS). A freeze too short to make the difference is no fault here.
+    relay onto current (relay_closed_onto_current). A restarted SC judges heartbeats as soon as it has closed the
+    relay, one heartbeat of each node after its start. A freeze too short to make the difference is no fault here.
   sc: &sc_down
     {stimulus: [node.kill, node.freeze, node.restart], with: {node: sc}, min_freeze_ms: 10, max_freeze_ms: 1650}
   # The relay opens about 75 ms before the late limit of 205 ms; a shorter freeze cannot lose it.
   sc_heartbeats: &sc_no_beats
     {stimulus: [node.kill, node.freeze, node.restart], with: {node: sc}, min_freeze_ms: 50, max_freeze_ms: 1650,
-     back_ms: 5000}
+     back_ms: 200}
   relay_path_down:
     # The second fault must still give current: a creep below the 500 mA of TSR-052 is not that, nor one that ended.
     overcurrent: &down_overcurrent

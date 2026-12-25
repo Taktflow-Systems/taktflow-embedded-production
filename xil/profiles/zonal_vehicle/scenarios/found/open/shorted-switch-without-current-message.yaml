@@ -1,0 +1,11 @@
+schema: xil.scenario/1
+name: found-shorted-switch-without-current-message
+notes: >-
+  Campaign 001, ce64212402a4eb42. Without Motor_Current the Safety Controller does not see 26 A in a shorted bridge
+  (drive-chain.md R23).
+verifies: [SG-006, FSR-026]
+duration_ms: 7000
+steps:
+  - {at_ms: 6000, do: bus.drop, with: {id: 0x301}}
+  - {at_ms: 6000, do: plant.overcurrent, with: {current_ma: 26000}}
+expect: []
