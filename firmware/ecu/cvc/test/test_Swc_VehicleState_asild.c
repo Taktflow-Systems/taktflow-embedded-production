@@ -1710,6 +1710,25 @@ void test_Battery_critical_from_RUN_is_DEGRADED_first(void)
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
 }
 
+/** @verifies SD-02, SD-13 - a lost FZC or RZC heartbeat in LIMP gives SAFE_STOP */
+void test_Heartbeat_loss_in_LIMP_is_SAFE_STOP(void)
+{
+    const uint16 comm[2] = { CVC_SIG_FZC_COMM_STATUS, CVC_SIG_RZC_COMM_STATUS };
+    uint8 i;
+
+    for (i = 0u; i < 2u; i++) {
+        setUp();
+        get_to_run();
+        run_derating(50u, 2u);
+        TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
+        mock_rte_signals[comm[i]] = CVC_COMM_TIMEOUT;
+        run_vsm(13u);
+        TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
+        run_vsm(1u);
+        TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+    }
+}
+
 /* Torque asked and the RZC reports the motor off */
 static void set_drive_lost(uint32 request)
 {
@@ -2047,6 +2066,7 @@ int main(void)
     RUN_TEST(test_Heartbeat_fault_bits_give_SAFE_STOP);
     RUN_TEST(test_Heartbeat_fault_bits_ignored_when_stale);
     RUN_TEST(test_Heartbeat_loss_total_200ms);
+    RUN_TEST(test_Heartbeat_loss_in_LIMP_is_SAFE_STOP);
     RUN_TEST(test_Silent_SC);
 
     return UNITY_END();

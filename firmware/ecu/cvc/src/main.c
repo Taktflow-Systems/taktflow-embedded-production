@@ -277,6 +277,16 @@ static const BswM_ConfigType bswm_config = {
  * ================================================================== */
 
 #ifndef PLATFORM_HIL
+/* The boot test runs once and Dem confirms only after several reports */
+static void Main_ReportBootFault(Dem_EventIdType id)
+{
+    uint8 r;
+
+    for (r = 0u; r < (uint8)DEM_DEBOUNCE_FAIL_THRESHOLD; r++) {
+        Dem_ReportErrorStatus(id, DEM_EVENT_STATUS_FAILED);
+    }
+}
+
 /**
  * @brief  Run CVC power-on self-test sequence
  * @return CVC_SELF_TEST_PASS if all tests pass, CVC_SELF_TEST_FAIL otherwise
@@ -293,7 +303,7 @@ static uint8 Main_RunSelfTest(void)
     if (Main_Hw_SpiLoopbackTest() != E_OK)
     {
         Det_ReportRuntimeError(DET_MODULE_CVC_MAIN, 0u, MAIN_API_SELF_TEST, DET_E_DBG_SELF_TEST_FAIL);
-        Dem_ReportErrorStatus(CVC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(CVC_DTC_SELF_TEST_FAIL);
         return CVC_SELF_TEST_FAIL;
     }
 
@@ -301,14 +311,14 @@ static uint8 Main_RunSelfTest(void)
     if (Main_Hw_CanLoopbackTest() != E_OK)
     {
         Det_ReportRuntimeError(DET_MODULE_CVC_MAIN, 0u, MAIN_API_SELF_TEST, DET_E_DBG_SELF_TEST_FAIL);
-        Dem_ReportErrorStatus(CVC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(CVC_DTC_SELF_TEST_FAIL);
         return CVC_SELF_TEST_FAIL;
     }
 
     /* OLED I2C ACK test */
     if (Main_Hw_OledAckTest() != E_OK)
     {
-        Dem_ReportErrorStatus(CVC_DTC_DISPLAY_COMM, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(CVC_DTC_DISPLAY_COMM);
         /* Display fault is QM — do not fail self-test for it */
     }
 
@@ -316,7 +326,7 @@ static uint8 Main_RunSelfTest(void)
     if (Main_Hw_RamPatternTest() != E_OK)
     {
         Det_ReportRuntimeError(DET_MODULE_CVC_MAIN, 0u, MAIN_API_SELF_TEST, DET_E_DBG_SELF_TEST_FAIL);
-        Dem_ReportErrorStatus(CVC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(CVC_DTC_SELF_TEST_FAIL);
         return CVC_SELF_TEST_FAIL;
     }
 
@@ -501,6 +511,15 @@ int main(void)
     Dem_SetDtcCode(CVC_DTC_ESTOP_ACTIVATED,   0x00E101u);
     Dem_SetDtcCode(CVC_DTC_CREEP_FAULT,       0x00E204u);
     Dem_SetDtcCode(CVC_DTC_DRIVE_LOST,        0x00E205u);
+    /* The Dem default table follows another event numbering: these had no code or a neighbour's */
+    Dem_SetDtcCode(CVC_DTC_PEDAL_SENSOR1_FAIL, 0xC00200u);
+    Dem_SetDtcCode(CVC_DTC_PEDAL_SENSOR2_FAIL, 0xC00300u);
+    Dem_SetDtcCode(CVC_DTC_PEDAL_STUCK,       0xC00400u);
+    Dem_SetDtcCode(CVC_DTC_NVM_CRC_FAIL,      0xC60100u);
+    Dem_SetDtcCode(CVC_DTC_DISPLAY_COMM,      0xC70100u);
+    Dem_SetDtcCode(CVC_DTC_WATCHDOG_FAULT,    0xC50100u);
+    Dem_SetDtcCode(CVC_DTC_COMM_FZC_TIMEOUT,  0xC10100u);
+    Dem_SetDtcCode(CVC_DTC_COMM_RZC_TIMEOUT,  0xC10200u);
     CanSM_Init(&cansm_config);
     FiM_Init(&cvc_fim_config);
     Xcp_Init(&cvc_xcp_config);

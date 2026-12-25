@@ -348,11 +348,11 @@ static void sc_cycles(uint8 alive, uint16 cycles)
     }
 }
 
-/** @verifies SD-31 - 29 cycles without a new counter value do nothing, 30 report the relay open for good */
-void test_ScSilent_after_30_cycles(void)
+/** @verifies SD-31 - 34 cycles without a new counter value do nothing, 35 (350 ms) report the relay open for good */
+void test_ScSilent_after_35_cycles(void)
 {
     sc_cycles(7u, 1u);
-    sc_cycles(7u, 29u);
+    sc_cycles(7u, 34u);
     TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[CVC_SIG_SC_RELAY_KILL]);
     TEST_ASSERT_EQUAL_UINT8(0u, Swc_CvcCom_IsScSilent());
     sc_cycles(7u, 1u);
@@ -362,15 +362,22 @@ void test_ScSilent_after_30_cycles(void)
     TEST_ASSERT_EQUAL_UINT8(1u, Swc_CvcCom_IsScSilent());
 }
 
-/** @verifies SD-31 - one and two lost messages and the wrap of the counter are no silence */
-void test_ScSilent_tolerates_loss_and_wrap(void)
+/** @verifies SD-31 - two lost messages change nothing, also when the next one is late, and the counter may wrap */
+void test_ScSilent_tolerates_two_lost_messages_and_wrap(void)
 {
-    sc_cycles(254u, 10u);
-    sc_cycles(254u, 10u);   /* one lost: 20 cycles */
-    sc_cycles(255u, 30u);   /* two lost: the next value comes on the 30th cycle after */
-    sc_cycles(0u, 29u);
-    sc_cycles(1u, 29u);
+    sc_cycles(254u, 34u);   /* two lost and 40 ms late */
+    sc_cycles(1u, 34u);     /* wrap */
+    sc_cycles(4u, 1u);
     TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[CVC_SIG_SC_RELAY_KILL]);
+    TEST_ASSERT_EQUAL_UINT8(0u, Swc_CvcCom_IsScSilent());
+}
+
+/** @verifies SD-31 - three lost messages report the relay open before the next one can arrive */
+void test_ScSilent_after_three_lost_messages(void)
+{
+    sc_cycles(7u, 40u);     /* the next one would come at 400 ms */
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_SC_RELAY_KILL]);
+    TEST_ASSERT_EQUAL_UINT8(1u, Swc_CvcCom_IsScSilent());
 }
 
 /** @verifies SD-31 - without a received SC_Status nothing is counted */
@@ -663,8 +670,9 @@ int main(void)
     RUN_TEST(test_TX_fault_mask_estop_and_pedal);
     RUN_TEST(test_TX_fault_mask_relay_kill_and_can_timeout);
     RUN_TEST(test_BridgeRx_heartbeat_fault_bits);
-    RUN_TEST(test_ScSilent_after_30_cycles);
-    RUN_TEST(test_ScSilent_tolerates_loss_and_wrap);
+    RUN_TEST(test_ScSilent_after_35_cycles);
+    RUN_TEST(test_ScSilent_tolerates_two_lost_messages_and_wrap);
+    RUN_TEST(test_ScSilent_after_three_lost_messages);
     RUN_TEST(test_ScSilent_not_counted_before_first_frame);
 
     /* SWR-CVC-017: State-gated TX (safe-state actuation) */

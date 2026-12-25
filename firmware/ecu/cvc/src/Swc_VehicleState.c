@@ -159,7 +159,7 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_SELF_TEST_FAIL     -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_PEDAL_FAULT_SINGLE -> (invalid)    */
         CVC_STATE_SAFE_STOP,   /* EVT_PEDAL_FAULT_DUAL   -> SAFE_STOP    */
-        CVC_STATE_INVALID,     /* EVT_CAN_TIMEOUT_SINGLE -> (invalid)    */
+        CVC_STATE_SAFE_STOP,   /* EVT_CAN_TIMEOUT_SINGLE -> SAFE_STOP (LIMP has no way back) */
         CVC_STATE_SAFE_STOP,   /* EVT_CAN_TIMEOUT_DUAL   -> SAFE_STOP    */
         CVC_STATE_SAFE_STOP,   /* EVT_ESTOP              -> SAFE_STOP    */
         CVC_STATE_SHUTDOWN,    /* EVT_SC_KILL            -> SHUTDOWN (external override, TSR-035) */
@@ -273,7 +273,9 @@ static uint16 drive_lost_count;
 static uint8  drive_lost_state;
 #define CVC_DRIVE_LOST_MIN_REQUEST    5u  /* percent */
 #define CVC_DRIVE_LOST_CYCLES         5u  /* 50 ms */
-#define CVC_DRIVE_LOST_DTC_REPORTS    3u  /* Dem counts 3 reports; the 50 ms above are the debounce */
+
+/* Dem confirms at the 3rd report; the faults here are debounced already and may be gone or unread next cycle */
+#define CVC_DTC_REPORTS               3u
 
 /** @brief  Post-INIT grace counter — suppresses ConfirmFault and SC_KILL after
  *          INIT->RUN to absorb stale fault signals from zone controllers.
@@ -484,6 +486,18 @@ static uint8 Vsm_ZoneFaultBits(void)
     return bits;
 }
 
+#ifndef PLATFORM_HIL
+/** @brief  Store and broadcast a fault that was confirmed here */
+static void Vsm_ReportFault(uint8 dtcId)
+{
+    uint8 r;
+
+    for (r = 0u; r < CVC_DTC_REPORTS; r++) {
+        Dem_ReportErrorStatus(dtcId, DEM_EVENT_STATUS_FAILED);
+    }
+}
+#endif
+
 /**
  * @brief  Confirm a fault signal before safety-critical transition
  * @param  faultIdx     Index into fault_confirm_count array
@@ -550,7 +564,7 @@ static void Swc_VehicleState_ConfirmFault(
                          (unsigned)faultIdx, (unsigned)rte_value,
                          (unsigned)comSignalId, (unsigned)e2eRxIndex,
                          (unsigned)eventId);
-                Dem_ReportErrorStatus(dtcId, DEM_EVENT_STATUS_FAILED);
+                Vsm_ReportFault(dtcId);
                 Swc_VehicleState_OnEvent(eventId);
             }
 
@@ -809,13 +823,14 @@ void Swc_VehicleState_MainFunction(void)
             {
                 Swc_VehicleState_OnEvent(CVC_EVT_CAN_TIMEOUT_DUAL);
             }
-            else if ((current_state == CVC_STATE_RUN) || (current_state == CVC_STATE_DEGRADED))
+            else if ((current_state == CVC_STATE_RUN) || (current_state == CVC_STATE_DEGRADED) ||
+                     (current_state == CVC_STATE_LIMP))
             {
                 Swc_VehicleState_OnEvent(CVC_EVT_CAN_TIMEOUT_SINGLE);
             }
             else
             {
-                /* Single timeout outside RUN/DEGRADED — no transition
+                /* Single timeout outside RUN/DEGRADED/LIMP — no transition
                  * defined for this state; no action required (MISRA 15.7) */
             }
         }
@@ -856,7 +871,7 @@ void Swc_VehicleState_MainFunction(void)
     {
         if ((battery_status == 0u) || (battery_status == 4u))
         {
-            Dem_ReportErrorStatus(CVC_DTC_BATT_UNDERVOLT, DEM_EVENT_STATUS_FAILED);
+            Vsm_ReportFault(CVC_DTC_BATT_UNDERVOLT);
             Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);
         }
         else if ((battery_status == 1u) || (battery_status == 3u))
@@ -939,7 +954,7 @@ void Swc_VehicleState_MainFunction(void)
                  * the compiler include path but not the static-analysis path */
                 if (creep_debounce_count >= CVC_CREEP_DEBOUNCE_TICKS)
                 {
-                    Dem_ReportErrorStatus(CVC_DTC_CREEP_FAULT, DEM_EVENT_STATUS_FAILED);
+                    Vsm_ReportFault(CVC_DTC_CREEP_FAULT);
                     Swc_VehicleState_OnEvent(CVC_EVT_CREEP_FAULT);
                     VSM_DIAG("CREEP FAULT: rpm=%u torque=%u pedal=%u -> SAFE_STOP",
                              (unsigned)motor_speed, (unsigned)torque_request,
@@ -1076,11 +1091,7 @@ void Swc_VehicleState_MainFunction(void)
 
         if (drive_lost_count >= CVC_DRIVE_LOST_CYCLES)
         {
-            uint8 r;
-            for (r = 0u; r < CVC_DRIVE_LOST_DTC_REPORTS; r++)
-            {
-                Dem_ReportErrorStatus(CVC_DTC_DRIVE_LOST, DEM_EVENT_STATUS_FAILED);
-            }
+            Vsm_ReportFault(CVC_DTC_DRIVE_LOST);
             Swc_VehicleState_OnEvent(CVC_EVT_DRIVE_LOST);
         }
     }

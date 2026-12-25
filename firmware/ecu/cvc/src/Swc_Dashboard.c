@@ -155,6 +155,8 @@ void Swc_Dashboard_MainFunction(void)
 
     /* If display fault is latched, skip rendering but keep running */
     if (display_fault == TRUE) {
+        /* Dem confirms only after several reports */
+        Dem_ReportErrorStatus(CVC_DTC_DISPLAY_COMM, DEM_EVENT_STATUS_FAILED);
         return;
     }
 

@@ -507,11 +507,13 @@ void Swc_Pedal_MainFunction(void)
         obstacle_zone = Pedal_LastZone;
     }
 
-    /* SD-19: the vehicle must not drive on by itself. A lidar fault arrives as the emergency zone */
-    if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u)) {
+    /* SD-19: must not drive on, or off at start, by itself. A lidar fault arrives as the emergency zone */
+    if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u) || (vehicle_state == CVC_STATE_INIT)) {
         Pedal_ReleaseNeeded = TRUE;
     }
-    if ((new_fault == CVC_PEDAL_NO_FAULT) && (position < PEDAL_DEADZONE_POSITION)) {
+    /* A reading on a rail is no released pedal, even before it counts as a fault */
+    if ((new_fault == CVC_PEDAL_NO_FAULT) && (position < PEDAL_DEADZONE_POSITION) &&
+        (Pedal_RailCounter[0] == 0u) && (Pedal_RailCounter[1] == 0u)) {
         Pedal_ReleaseNeeded = FALSE;
     }
     if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u) || (Pedal_ReleaseNeeded == TRUE)) {
@@ -588,8 +590,9 @@ void Swc_Pedal_MainFunction(void)
 
     /* ----------------------------------------------------------
      * Step 11: Report DTCs via Dem
+     * A latched fault is still present: Dem needs more reports than one short fault gives
      * ---------------------------------------------------------- */
-    if (new_fault == CVC_PEDAL_PLAUSIBILITY) {
+    if (Pedal_Fault == CVC_PEDAL_PLAUSIBILITY) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_PLAUSIBILITY, DEM_EVENT_STATUS_FAILED);
     } else if (Pedal_FaultLatched == FALSE) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_PLAUSIBILITY, DEM_EVENT_STATUS_PASSED);
@@ -597,7 +600,7 @@ void Swc_Pedal_MainFunction(void)
         /* Latch still active but no new plausibility fault — no report change */
     }
 
-    if (new_fault == CVC_PEDAL_STUCK) {
+    if (Pedal_Fault == CVC_PEDAL_STUCK) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_STUCK, DEM_EVENT_STATUS_FAILED);
     } else if (Pedal_FaultLatched == FALSE) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_STUCK, DEM_EVENT_STATUS_PASSED);
@@ -605,7 +608,7 @@ void Swc_Pedal_MainFunction(void)
         /* Latch still active — no change */
     }
 
-    if (new_fault == CVC_PEDAL_SENSOR1_FAIL) {
+    if (Pedal_Fault == CVC_PEDAL_SENSOR1_FAIL) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_SENSOR1_FAIL, DEM_EVENT_STATUS_FAILED);
     } else if (Pedal_FaultLatched == FALSE) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_SENSOR1_FAIL, DEM_EVENT_STATUS_PASSED);
@@ -613,7 +616,7 @@ void Swc_Pedal_MainFunction(void)
         /* Latch still active — no change */
     }
 
-    if (new_fault == CVC_PEDAL_SENSOR2_FAIL) {
+    if (Pedal_Fault == CVC_PEDAL_SENSOR2_FAIL) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_SENSOR2_FAIL, DEM_EVENT_STATUS_FAILED);
     } else if (Pedal_FaultLatched == FALSE) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_SENSOR2_FAIL, DEM_EVENT_STATUS_PASSED);

@@ -353,7 +353,7 @@ void test_Obstacle_zone_takes_the_torque(void)
 
     for (zone = 0u; zone <= 4u; zone++) {
         mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
-        run_cycles(0u, 0u, 1u);   /* SD-19: released once */
+        run_cycles(100u, 100u, 1u);   /* SD-19: released once */
         run_cycles(8192u, 8192u, 250u);
         TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
 
@@ -392,7 +392,7 @@ void test_Obstacle_zone_survives_a_lost_message(void)
         TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
     }
     mock_lidar_quality = COM_SIGNAL_QUALITY_FRESH;
-    run_cycles(0u, 0u, 1u);   /* SD-19: released once */
+    run_cycles(100u, 100u, 1u);   /* SD-19: released once */
     run_cycles(8192u, 8192u, 200u);
     TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
 }
@@ -403,7 +403,7 @@ void test_Torque_ramps_after_obstacle(void)
     run_cycles(8192u, 8192u, 250u);
     mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 2u;
     run_cycles(8192u, 8192u, 10u);
-    run_cycles(0u, 0u, 1u);   /* SD-19: released once */
+    run_cycles(100u, 100u, 1u);   /* SD-19: released once */
     mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
     run_cycles(8192u, 8192u, 4u);
     TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] <= 2u);
@@ -422,7 +422,7 @@ void test_Torque_needs_release_after_stop(void)
         mock_rte_signals[reason[i]] = 0u;
         run_cycles(8192u, 8192u, 300u);
         TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
-        run_cycles(0u, 0u, 1u);
+        run_cycles(100u, 100u, 1u);
         run_cycles(8192u, 8192u, 250u);
         TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
     }
@@ -444,6 +444,48 @@ void test_Release_during_stop(void)
     mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
     run_cycles(8192u, 8192u, 250u);
     TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+}
+
+/* One INIT phase of 100 cycles followed by 100 cycles in RUN, sensors held at the given value */
+static uint32 torque_after_start(uint16 in_init, uint16 in_run)
+{
+    mock_vehicle_state = CVC_STATE_INIT;
+    run_cycles(in_init, in_init, 100u);
+    mock_vehicle_state = CVC_STATE_RUN;
+    run_cycles(in_run, in_run, 100u);
+    return mock_rte_signals[CVC_SIG_TORQUE_REQUEST];
+}
+
+/** @verifies SD-19 - a pedal held down from INIT into RUN asks no torque until it was in its dead zone */
+void test_Torque_needs_release_after_start(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0u, torque_after_start(8192u, 8192u));
+    run_cycles(100u, 100u, 1u);
+    run_cycles(8192u, 8192u, 100u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+}
+
+/** @verifies SD-19 - released and pressed again while still in INIT counts as not released */
+void test_Release_in_INIT_and_new_press(void)
+{
+    mock_vehicle_state = CVC_STATE_INIT;
+    run_cycles(100u, 100u, 10u);
+    TEST_ASSERT_EQUAL_UINT32(0u, torque_after_start(8192u, 8192u));
+}
+
+/** @verifies SD-19 - both sensors on the lower rail for one cycle are no released pedal */
+void test_Rail_glitch_is_no_release(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0u, torque_after_start(8192u, 8192u));
+    run_cycles(0u, 0u, 1u);
+    run_cycles(8192u, 8192u, 100u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+}
+
+/** @verifies SD-19 - a pedal at rest at the change to RUN needs no further release */
+void test_Pedal_released_at_start_drives(void)
+{
+    TEST_ASSERT_TRUE(torque_after_start(100u, 8192u) > 10u);
 }
 
 /* ==================================================================
@@ -1177,6 +1219,10 @@ int main(void)
     RUN_TEST(test_Obstacle_zone_survives_a_lost_message);
     RUN_TEST(test_Torque_needs_release_after_stop);
     RUN_TEST(test_Release_during_stop);
+    RUN_TEST(test_Torque_needs_release_after_start);
+    RUN_TEST(test_Release_in_INIT_and_new_press);
+    RUN_TEST(test_Rail_glitch_is_no_release);
+    RUN_TEST(test_Pedal_released_at_start_drives);
     RUN_TEST(test_RTE_write_pedal_position_each_cycle);
     RUN_TEST(test_RTE_write_pedal_fault_each_cycle);
 

@@ -43,6 +43,16 @@ extern Std_ReturnType SelfTest_Hw_RamPattern(void);
 
 static uint8  SelfTest_StepResults;
 
+/* A step runs once per boot and Dem confirms at the 3rd report */
+static void SelfTest_ReportFault(uint8 dtcId)
+{
+    uint8 r;
+
+    for (r = 0u; r < 3u; r++) {
+        Dem_ReportErrorStatus(dtcId, DEM_EVENT_STATUS_FAILED);
+    }
+}
+
 /* ==================================================================
  * API: Swc_SelfTest_Startup
  * ================================================================== */
@@ -64,7 +74,7 @@ uint8 Swc_SelfTest_Startup(void)
     }
     else
     {
-        Dem_ReportErrorStatus(CVC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        SelfTest_ReportFault(CVC_DTC_SELF_TEST_FAIL);
         result = SELF_TEST_FAILED;
         return result;
     }
@@ -76,7 +86,7 @@ uint8 Swc_SelfTest_Startup(void)
     }
     else
     {
-        Dem_ReportErrorStatus(CVC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        SelfTest_ReportFault(CVC_DTC_SELF_TEST_FAIL);
         result = SELF_TEST_FAILED;
         return result;
     }
@@ -89,7 +99,7 @@ uint8 Swc_SelfTest_Startup(void)
     else
     {
         /* NVM failure: load defaults and report DTC, but continue */
-        Dem_ReportErrorStatus(CVC_DTC_NVM_CRC_FAIL, DEM_EVENT_STATUS_FAILED);
+        SelfTest_ReportFault(CVC_DTC_NVM_CRC_FAIL);
         /* Both banks corrupt is critical */
         result = SELF_TEST_FAILED;
         return result;
@@ -102,7 +112,7 @@ uint8 Swc_SelfTest_Startup(void)
     }
     else
     {
-        Dem_ReportErrorStatus(CVC_DTC_DISPLAY_COMM, DEM_EVENT_STATUS_FAILED);
+        SelfTest_ReportFault(CVC_DTC_DISPLAY_COMM);
         /* Non-critical: do NOT fail self-test */
     }
 
@@ -113,7 +123,7 @@ uint8 Swc_SelfTest_Startup(void)
     }
     else
     {
-        Dem_ReportErrorStatus(CVC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        SelfTest_ReportFault(CVC_DTC_SELF_TEST_FAIL);
         result = SELF_TEST_FAILED;
         return result;
     }
@@ -125,7 +135,7 @@ uint8 Swc_SelfTest_Startup(void)
     }
     else
     {
-        Dem_ReportErrorStatus(CVC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        SelfTest_ReportFault(CVC_DTC_SELF_TEST_FAIL);
         result = SELF_TEST_FAILED;
         return result;
     }
@@ -137,7 +147,7 @@ uint8 Swc_SelfTest_Startup(void)
     }
     else
     {
-        Dem_ReportErrorStatus(CVC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        SelfTest_ReportFault(CVC_DTC_SELF_TEST_FAIL);
         result = SELF_TEST_FAILED;
         return result;
     }

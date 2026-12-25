@@ -68,8 +68,9 @@ ifdef ETH_IP
 endif
 
 # --- Periodic 5s SCI debug dump (pass DBGDUMP=1 to opt in) ---
-# Blocks the 10ms loop ~280ms per dump at the SCI3 9600-baud bottleneck;
-# bring-up diagnostics only, never for timing-sensitive runs.
+# Blocks the 10ms loop ~280ms per dump at the SCI3 9600-baud bottleneck, up to
+# 380ms between two SC_Status messages: the CVC then takes the SC as dead and goes
+# to SHUTDOWN (SD-31). Bring-up of the SC alone, never in a vehicle.
 ifdef DBGDUMP
   COMMON_CFLAGS += -DSC_DEBUG_PERIODIC
 endif

@@ -48,8 +48,8 @@
 
 static uint8   CvcCom_Initialized;
 
-/* SD-31: SC_Status comes every 100 ms; 30 cycles of 10 ms without a new counter value */
-#define CVC_SC_SILENT_CYCLES  30u
+/* SD-31: SC_Status every 100 ms. 35 cycles of 10 ms: two lost ones end at 300 ms, the next may still come in time */
+#define CVC_SC_SILENT_CYCLES  35u
 static uint8   CvcCom_ScSeen;
 static uint8   CvcCom_ScAlive;
 static uint8   CvcCom_ScStill;
