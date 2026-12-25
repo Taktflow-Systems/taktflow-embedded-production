@@ -98,6 +98,30 @@ void test_Good_frame_is_taken(void)
     TEST_ASSERT_EQUAL_UINT8(1u, hb_count);
 }
 
+/* R11: the E-Stop frame comes every 10 ms; jitter puts two of them into one cycle */
+void test_Two_frames_in_one_cycle_are_no_alive_jump(void)
+{
+    uint8 input[7] = {0u, 0u, 0u, 0u, 0u, 0u, SC_E2E_ESTOP_DATA_ID};
+    uint8* frame = mb_data[SC_MB_IDX_ESTOP];
+    uint8 alive = 0u;
+    uint8 cycle;
+    uint8 n;
+
+    pass_grace();
+    for (cycle = 0u; cycle < 6u; cycle++) {
+        for (n = 0u; n < 2u; n++) {
+            alive = (uint8)((alive + 1u) & 0x0Fu);
+            frame[0] = (uint8)((alive << 4u) | SC_E2E_ESTOP_DATA_ID);
+            frame[1] = SC_E2E_ComputeCRC8(input, 7u);
+            mb_new[SC_MB_IDX_ESTOP] = TRUE;
+            SC_CAN_Poll();
+        }
+        SC_CAN_Receive();
+        TEST_ASSERT_EQUAL_UINT8(0u, e2e_fail_count[SC_MB_IDX_ESTOP]);
+    }
+    TEST_ASSERT_FALSE(SC_E2E_IsAnyCriticalFailed());
+}
+
 void test_Three_bad_frames_report_an_e2e_failure(void)
 {
     pass_grace();
@@ -149,6 +173,7 @@ int main(void)
     RUN_TEST(test_Target_values_are_selected);
     RUN_TEST(test_Frame_with_wrong_crc_is_dropped);
     RUN_TEST(test_Good_frame_is_taken);
+    RUN_TEST(test_Two_frames_in_one_cycle_are_no_alive_jump);
     RUN_TEST(test_Three_bad_frames_report_an_e2e_failure);
     RUN_TEST(test_Good_frame_does_not_clear_the_latch);
     RUN_TEST(test_Bus_is_silent_after_200ms);

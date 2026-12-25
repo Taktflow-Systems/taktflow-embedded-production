@@ -24,6 +24,16 @@
  */
 void SC_CAN_Init(void);
 
+/** Frames of one mailbox that can wait for the next cycle; jitter gives two */
+#define SC_CAN_RX_DEPTH  3u
+
+/**
+ * @brief   Copy new frames out of the mailboxes into the receive queues
+ * @note    Called while the main loop waits, so that no frame is overwritten. Judges nothing.
+ *          With a full queue the frame stays in its mailbox.
+ */
+void SC_CAN_Poll(void);
+
 /**
  * @brief  Poll all mailboxes for new data, validate E2E, notify heartbeat
  *

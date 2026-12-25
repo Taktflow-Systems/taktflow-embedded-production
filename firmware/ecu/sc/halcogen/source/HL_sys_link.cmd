@@ -88,6 +88,7 @@ SECTIONS
 	
 
 /* USER CODE BEGIN (6) */
+    .TI.noinit : {} > RAM, type = NOINIT   /* reset cause kept from the reset vector to main(): auto-init must not zero it */
 /* USER CODE END */
 }
 

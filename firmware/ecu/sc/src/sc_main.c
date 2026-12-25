@@ -226,8 +226,9 @@ int main(void)
     rtiStartCounter();
 
     for (;;) {
-        /* Wait for 10ms RTI tick */
+        /* Wait for 10ms RTI tick; read the mailboxes so that no frame is overwritten */
         if (rtiIsTickPending() == FALSE) {
+            SC_CAN_Poll();
             continue;
         }
         rtiClearTick();

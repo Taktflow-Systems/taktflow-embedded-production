@@ -10,6 +10,7 @@
 #include "../src/sc_plausibility.c"
 
 static uint8 mock_relay_pin;
+static boolean mock_relay_ever_closed;
 static boolean mock_current_seen;
 static uint16 mock_current_ma;
 
@@ -17,6 +18,9 @@ void gioSetBit(uint8 port, uint8 pin, uint8 value)
 {
     if ((port == SC_GIO_PORT_A) && (pin == SC_PIN_RELAY)) {
         mock_relay_pin = value;
+        if (value != 0u) {
+            mock_relay_ever_closed = TRUE;
+        }
     }
 }
 uint8 gioGetBit(uint8 port, uint8 pin) { (void)port; (void)pin; return mock_relay_pin; }
@@ -70,6 +74,7 @@ void setUp(void)
 {
     relay_killed = FALSE;
     mock_relay_pin = 0u;
+    mock_relay_ever_closed = FALSE;
     mock_current_seen = TRUE;
     mock_current_ma = 0u;
     SC_Heartbeat_Init();
@@ -109,6 +114,33 @@ void test_relay_stays_open_while_current_flows(void)
     mock_current_ma = (uint16)(SC_CREEP_CURRENT_THRESH + 1u);
     cycles(3u, 0x07u);
     TEST_ASSERT_EQUAL_UINT8(0u, mock_relay_pin);
+    /* Never closed: the creep guard must not be what opens it again */
+    TEST_ASSERT_FALSE(mock_relay_ever_closed);
+    TEST_ASSERT_FALSE(SC_Relay_IsKilled());
+}
+
+void test_relay_stays_open_while_a_heartbeat_is_timed_out(void)
+{
+    /* RZC silent through the grace until timed out, then one heartbeat: young, but not recovered */
+    cycles((uint16)(SC_HB_STARTUP_GRACE_TICKS + SC_HB_TIMEOUT_TICKS), 0x03u);
+    TEST_ASSERT_TRUE(SC_Heartbeat_IsTimedOut(SC_ECU_RZC));
+    cycle(0x07u);
+    TEST_ASSERT_TRUE(SC_Heartbeat_IsTimedOut(SC_ECU_RZC));
+    TEST_ASSERT_FALSE(SC_Relay_IsKilled());
+    TEST_ASSERT_FALSE(mock_relay_ever_closed);
+}
+
+void test_relay_stays_open_with_a_heartbeat_content_fault(void)
+{
+    const uint8 two_faults[SC_CAN_DLC] = { 0u, 0u, 0u, 0x31u, 0u, 0u, 0u, 0u };
+    uint8 i;
+
+    for (i = 0u; i < SC_HB_FAULT_ESCALATE_MAX; i++) {
+        SC_Heartbeat_ValidateContent(SC_ECU_FZC, two_faults);
+    }
+    cycles(3u, 0x07u);
+    TEST_ASSERT_TRUE(SC_Heartbeat_IsContentFault(SC_ECU_FZC));
+    TEST_ASSERT_FALSE(mock_relay_ever_closed);
 }
 
 void test_creep_guard_acts_as_soon_as_the_relay_is_closed(void)
@@ -138,6 +170,8 @@ int main(void)
     RUN_TEST(test_stale_heartbeat_does_not_count);
     RUN_TEST(test_relay_stays_open_without_motor_current_report);
     RUN_TEST(test_relay_stays_open_while_current_flows);
+    RUN_TEST(test_relay_stays_open_while_a_heartbeat_is_timed_out);
+    RUN_TEST(test_relay_stays_open_with_a_heartbeat_content_fault);
     RUN_TEST(test_creep_guard_acts_as_soon_as_the_relay_is_closed);
     RUN_TEST(test_reset_without_power_cycle_keeps_the_relay_open);
     return UNITY_END();

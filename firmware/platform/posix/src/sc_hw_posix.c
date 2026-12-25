@@ -78,6 +78,9 @@ static const uint32 mb_can_id[6u] = {
 };
 
 #ifndef PLATFORM_POSIX_TEST
+/* Frames kept per mailbox: a late simulated SC gets them in order, as a target that polls between them */
+#define SC_RX_FIFO_DEPTH  4u
+
 /** One received frame waiting to be read */
 typedef struct {
     uint8 data[8];
@@ -85,16 +88,13 @@ typedef struct {
     boolean valid;
 } sc_rx_slot_t;
 
-/** Per-mailbox RX buffer — filled once per tick, served per mailbox query */
-static sc_rx_slot_t rx_slot[6u];
+/** Per-mailbox RX buffer, oldest first */
+static sc_rx_slot_t rx_fifo[6u][SC_RX_FIFO_DEPTH];
 
 #ifdef PLATFORM_HIL
 /** UDS request mailbox: newest frame, kept until read */
 static sc_rx_slot_t diag_slot;
 #endif
-
-/** Flag: buffer has been drained for this tick */
-static boolean rx_drained = FALSE;
 #endif
 
 /* ==================================================================
@@ -182,8 +182,6 @@ void rtiClearTick(void)
     uint32 elapsed_us = Sil_Time_GetTickUs() - rti_last_tick_us;
 
     rti_last_tick_us += elapsed_us - (elapsed_us % SC_RTI_PERIOD_US);
-    /* Reset per-tick CAN RX buffer so next SC_CAN_Receive() drains fresh */
-    rx_drained = FALSE;
 #endif
 }
 
@@ -316,6 +314,37 @@ static boolean sc_slot_take(sc_rx_slot_t* slot, uint8* data, uint8* dlc)
     slot->valid = FALSE;
     return TRUE;
 }
+
+/* Append to a mailbox; when it is full the oldest frame goes, the newest data survives */
+static void sc_fifo_store(sc_rx_slot_t* fifo, const struct can_frame* frame)
+{
+    uint8 i = 0u;
+
+    while ((i < SC_RX_FIFO_DEPTH) && (fifo[i].valid == TRUE)) {
+        i++;
+    }
+    if (i == SC_RX_FIFO_DEPTH) {
+        for (i = 1u; i < SC_RX_FIFO_DEPTH; i++) {
+            fifo[i - 1u] = fifo[i];
+        }
+        i = SC_RX_FIFO_DEPTH - 1u;
+    }
+    sc_slot_store(&fifo[i], frame);
+}
+
+static boolean sc_fifo_take(sc_rx_slot_t* fifo, uint8* data, uint8* dlc)
+{
+    uint8 i;
+
+    if (sc_slot_take(&fifo[0], data, dlc) == FALSE) {
+        return FALSE;
+    }
+    for (i = 1u; i < SC_RX_FIFO_DEPTH; i++) {
+        fifo[i - 1u] = fifo[i];
+    }
+    fifo[SC_RX_FIFO_DEPTH - 1u].valid = FALSE;
+    return TRUE;
+}
 #endif
 
 /**
@@ -380,17 +409,11 @@ boolean dcan1_get_mailbox_data(uint8 mbIndex, uint8* data, uint8* dlc)
         return FALSE;
     }
 
-    /* Drain socket into per-mailbox buffer on first call per tick.
-     * This avoids the bug where earlier mailbox queries consume and
-     * discard frames that belong to later mailboxes. */
-    if (rx_drained == FALSE) {
+    /* Drain the socket into the mailbox buffers: frames of other mailboxes are kept, not discarded */
+    {
         struct can_frame frame;
         uint8 s;
         int max_reads = 4096;  /* drain aggressively — 1400 msg/s × 10ms = ~14 frames, but buffer backlog can be thousands */
-
-        for (s = 0u; s < 6u; s++) {
-            rx_slot[s].valid = FALSE;
-        }
 
         while (max_reads > 0) {
             max_reads--;
@@ -434,16 +457,14 @@ boolean dcan1_get_mailbox_data(uint8 mbIndex, uint8* data, uint8* dlc)
 #endif
             for (s = 0u; s < 6u; s++) {
                 if (rx_id == mb_can_id[s]) {
-                    sc_slot_store(&rx_slot[s], &frame);
+                    sc_fifo_store(rx_fifo[s], &frame);
                     break;
                 }
             }
         }
-
-        rx_drained = TRUE;
     }
 
-    return sc_slot_take(&rx_slot[mbIndex], data, dlc);
+    return sc_fifo_take(rx_fifo[mbIndex], data, dlc);
 #else
     (void)mbIndex;
     (void)data;

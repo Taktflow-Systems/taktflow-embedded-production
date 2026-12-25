@@ -156,6 +156,7 @@ void canInit(void)
 
 static uint8   mock_e2e_check_count;
 static boolean mock_e2e_check_result;
+static uint8   mock_e2e_first_byte[16];
 
 void SC_E2E_Init(void)
 {
@@ -166,10 +167,10 @@ void SC_E2E_Init(void)
 boolean SC_E2E_Check(const uint8* data, uint8 dlc, uint8 dataId,
                      uint8 msgIndex)
 {
-    (void)data;
     (void)dlc;
     (void)dataId;
     (void)msgIndex;
+    mock_e2e_first_byte[mock_e2e_check_count & 0x0Fu] = data[0];
     mock_e2e_check_count++;
     return mock_e2e_check_result;
 }
@@ -617,6 +618,67 @@ void test_CAN_Receive_estop_clears(void)
 }
 
 /* ==================================================================
+ * SWR-SC-002: frames read between two cycles (finding R11)
+ * ================================================================== */
+
+/* A frame arrives and the main loop reads the mailboxes while it waits for the tick */
+static void arrive_and_poll(uint8 mbIndex, uint8 first_byte, uint8 byte2)
+{
+    mock_mb_data[mbIndex][0] = first_byte;
+    mock_mb_data[mbIndex][2] = byte2;
+    mock_mb_new_data[mbIndex] = TRUE;
+    SC_CAN_Poll();
+}
+
+/** @verifies SWR-SC-002 -- two frames within one cycle are both judged, in order of arrival */
+void test_CAN_Poll_keeps_both_frames_of_one_cycle_in_order(void)
+{
+    uint8 data[SC_CAN_DLC];
+    uint8 dlc;
+
+    arrive_and_poll(SC_MB_IDX_ESTOP, 0x11u, 0u);
+    arrive_and_poll(SC_MB_IDX_ESTOP, 0x21u, 0u);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_e2e_check_count);   /* judged once per cycle, not at the poll */
+
+    SC_CAN_Receive();
+
+    TEST_ASSERT_EQUAL_UINT8(2u, mock_e2e_check_count);
+    TEST_ASSERT_EQUAL_HEX8(0x11u, mock_e2e_first_byte[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x21u, mock_e2e_first_byte[1]);
+    TEST_ASSERT_TRUE(SC_CAN_GetMessage(SC_MB_IDX_ESTOP, data, &dlc));
+    TEST_ASSERT_EQUAL_HEX8(0x21u, data[0]);
+
+    SC_CAN_Receive();                                    /* nothing is judged twice */
+    TEST_ASSERT_EQUAL_UINT8(2u, mock_e2e_check_count);
+}
+
+/** @verifies SWR-SC-002 -- with a full queue the frame stays in its mailbox */
+void test_CAN_Poll_leaves_the_frame_in_the_mailbox_when_the_queue_is_full(void)
+{
+    uint8 i;
+
+    for (i = 0u; i < SC_CAN_RX_DEPTH; i++) {
+        arrive_and_poll(SC_MB_IDX_ESTOP, i, 0u);
+    }
+    arrive_and_poll(SC_MB_IDX_ESTOP, 0x77u, 0u);
+    TEST_ASSERT_TRUE(mock_mb_new_data[SC_MB_IDX_ESTOP]);
+
+    SC_CAN_Receive();
+    TEST_ASSERT_EQUAL_UINT8(SC_CAN_RX_DEPTH, mock_e2e_check_count);
+    SC_CAN_Receive();
+    TEST_ASSERT_EQUAL_UINT8(SC_CAN_RX_DEPTH + 1u, mock_e2e_check_count);
+}
+
+/** @verifies SWR-SC-035 -- an active E-Stop frame is not hidden by a later frame of the same cycle */
+void test_CAN_Receive_estop_active_frame_is_not_hidden_within_a_cycle(void)
+{
+    arrive_and_poll(SC_MB_IDX_ESTOP, 0x11u, 1u);
+    arrive_and_poll(SC_MB_IDX_ESTOP, 0x21u, 0u);
+    SC_CAN_Receive();
+    TEST_ASSERT_TRUE(SC_CAN_IsEStopActive());
+}
+
+/* ==================================================================
  * Test runner
  * ================================================================== */
 
@@ -681,6 +743,9 @@ int main(void)
     RUN_TEST(test_CAN_Receive_estop_inactive);
     RUN_TEST(test_CAN_Receive_estop_not_updated_on_e2e_fail);
     RUN_TEST(test_CAN_Receive_estop_clears);
+    RUN_TEST(test_CAN_Poll_keeps_both_frames_of_one_cycle_in_order);
+    RUN_TEST(test_CAN_Poll_leaves_the_frame_in_the_mailbox_when_the_queue_is_full);
+    RUN_TEST(test_CAN_Receive_estop_active_frame_is_not_hidden_within_a_cycle);
 
     RUN_TEST(test_CAN_GetDiagRequest_before_init_returns_false);
     RUN_TEST(test_CAN_GetDiagRequest_reads_the_request_mailbox);
