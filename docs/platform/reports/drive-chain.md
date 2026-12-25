@@ -97,7 +97,7 @@ added after this report (`brake_with_open_relay`, `current_within_request`) fail
 | R17 | A motor derating under load opens the relay: from 70 degC at 40 % pedal the RZC lowers the current to 75 %, the CVC still asks for 40 %, and the SC plausibility check trips about 50 ms after the change, before the CVC can react (SHUTDOWN instead of DEGRADED). Same with the set round4b. | Open. Safety owner: the SC has to know the derating, or the CVC has to lower its request first. |
 | R18 | A restarted Safety Controller closed the relay at once and its plausibility and creep guards were blind for the start-up grace; with a shorted bridge 26 A flowed again (finding 3cc7e817). SSR-SC-006, -007, -018. | Fixed, see below (`test_sc_start_interlock_asild`, `test_sc_hw_posix_qm`); the finding passes. |
 | R19 | A node whose low priority frames lose arbitration fills its transmit path (64 frames in the simulation), then its heartbeat is refused too (findings c440ea52, 2ef6743c, 12fbd9a9). | Fixed, see below; the three findings pass with the set round7. |
-| R20 | SSR-FZC-012, SG-007: the FZC classified the obstacle zones and did not react; the vehicle drove into the obstacle. | FZC part done: 50 % brake up to 50 cm, 100 % up to 20 cm or on a lidar fault, the higher of CVC command and lidar request wins, median of 3 readings, release after 500 ms and 10 cm. Stops 0.27 m short at 30 % pedal (0.72 m/s). Open: `Swc_FzcCom_TransmitSchedule` is never called, so the cutoff request 0x211 and 0x210 are never sent; the CVC does not read `ObstacleZone`; the zone and request value tables of the DBC contradict the firmware; buzzer patterns run 10 times too slowly. |
+| R20 | SSR-FZC-012, SG-007: the FZC classified the obstacle zones and did not react; the vehicle drove into the obstacle. | Fixed, see "R20" below (`obstacle-ahead`, `emergency-zone`, `lidar-message-lost`; unit tests of FZC and CVC). |
 | R21 | From 60 % pedal (1.77 m/s) the vehicle hits the obstacle: 50 cm allow a stop from about 1.4 m/s, 100 cm from about 2.2 m/s (calculated from the plant parameters). | Safety owner: speed limit, earlier threshold or faster brake. |
 | R22 | During a lidar stop the brake feedback check follows a travel model of the servo, so a stuck servo is found within 200 ms instead of 30 ms (ASIL D). O4 stays for all other brake steps. | Safety owner has to approve. |
 
@@ -123,6 +123,24 @@ With the set round5 (platform copy of the commit 9ec14dd2 plus this pedal gatewa
   current conditions and reason 11 should be written into them. The heartbeat monitor still waits for its own
   grace. On a board, check that `PORST` is set at power-on with the TPS3823 wired, and that nothing reads
   `SYSESR` first. Not run on a board.
+
+## R20: obstacle chain
+
+- FZC: 50 % brake up to 50 cm, 100 % up to 20 cm or on a lidar fault; the higher of CVC command and lidar request
+  wins; median of 3 readings; release after 500 ms and 10 cm. At 30 % pedal (0.72 m/s) it stops 0.27 m short.
+- `Swc_FzcCom_TransmitSchedule` is scheduled every 10 ms again and sends only the event messages: 0x210 with a brake
+  fault and 0x211 with a cutoff request, every 10 ms while active and ten times with the value 0 afterwards. Before,
+  neither message was ever sent.
+- CVC: no torque request from the braking zone on, during a lidar fault or during a cutoff request; afterwards the
+  torque returns over the ramp. A cutoff request that stays leads over DEGRADED to SAFE_STOP within 60 ms. The
+  request of the FZC after 2 s of lidar fault, or 30 ms without a valid 0x220, gives DEGRADED (TSR-021).
+- The value tables of the DBC contradicted the firmware (zone 0 was "emergency", request 0 was "motor_cutoff"). They
+  now say what is sent.
+- Buzzer: its calls come every 10 ms, the pattern times counted 1 ms, so patterns were ten times too slow. Patterns
+  follow TSR-044 and SWR-FZC-017 now: warning zone one beep, LIMP slow, SAFE_STOP fast, lidar fault continuous.
+- Safety owner: after the obstacle has gone, the vehicle drives on by itself if the pedal is still pressed. No
+  document asks for a released pedal first. The reason codes of 0x211 differ between SWR-FZC-012 (brake fault 2) and
+  the DBC (brake fault 0); the firmware follows the DBC.
 
 ## R19: transmit path
 

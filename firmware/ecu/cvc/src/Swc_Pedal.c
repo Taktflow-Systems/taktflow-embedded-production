@@ -335,6 +335,8 @@ void Swc_Pedal_MainFunction(void)
     uint16 position;
     uint16 torque;
     uint16 mode_limit;
+    uint32 obstacle_zone;
+    uint32 motor_cutoff;
     uint32 vehicle_state;
     uint8  new_fault;
 
@@ -470,6 +472,21 @@ void Swc_Pedal_MainFunction(void)
 
     if (torque > mode_limit) {
         torque = mode_limit;
+    }
+
+    /* ----------------------------------------------------------
+     * Step 8b: No drive torque while the FZC brakes for an obstacle or
+     * asks for motor cutoff (TSR-019, SWR-CVC-016). The ramp starts
+     * again from zero afterwards.
+     * ---------------------------------------------------------- */
+    obstacle_zone = 0u;
+    motor_cutoff  = 0u;
+    (void)Rte_Read(CVC_SIG_OBSTACLE_ZONE, &obstacle_zone);
+    (void)Rte_Read(CVC_SIG_MOTOR_CUTOFF, &motor_cutoff);
+
+    if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u)) {
+        torque           = 0u;
+        Pedal_PrevTorque = 0u;
     }
 
     /* ----------------------------------------------------------

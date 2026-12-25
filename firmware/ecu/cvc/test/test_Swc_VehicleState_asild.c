@@ -44,6 +44,9 @@ typedef uint8 Std_ReturnType;
 #define CVC_SIG_MOTOR_FAULT_RZC   33u
 #define CVC_SIG_MOTOR_TEMPERATURE_DERATING_PERCENT  34u
 #define CVC_COM_RX_MOTOR_TEMPERATURE  13u   /* CAN 0x302 */
+#define CVC_SIG_LIDAR_DISTANCE_SENSOR_STATUS  35u
+#define CVC_COM_RX_LIDAR_DISTANCE     10u   /* CAN 0x220 */
+#define CVC_LIDAR_STATUS_DEGRADE      2u
 #define CVC_SIG_PEDAL_POSITION    18u
 #define CVC_SIG_MOTOR_SPEED       25u
 /* Heartbeat OperatingMode mirror written each cycle (from Cvc_Cfg.h) */
@@ -82,7 +85,8 @@ typedef uint8 Std_ReturnType;
 #define CVC_EVT_THERMAL_WARN      17u
 #define CVC_EVT_THERMAL_LIMP      18u
 #define CVC_EVT_THERMAL_STOP      19u
-#define CVC_EVT_COUNT             20u
+#define CVC_EVT_LIDAR_FAULT       20u
+#define CVC_EVT_COUNT             21u
 
 #define CVC_COMM_OK                 0u
 #define CVC_COMM_TIMEOUT            1u
@@ -444,6 +448,59 @@ void test_Derating_cleared_keeps_other_fault(void)
     mock_rte_signals[CVC_SIG_BATTERY_STATUS] = 1u;
     run_derating(100u, 5u);
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+}
+
+static void run_vsm(uint16 cycles)
+{
+    uint16 i;
+    for (i = 0u; i < cycles; i++) {
+        Swc_VehicleState_MainFunction();
+    }
+}
+
+/** @verifies TSR-021, SSR-FZC-014 — the request of the FZC gives DEGRADED, its end gives RUN again */
+void test_Lidar_degrade_request_is_degraded(void)
+{
+    get_to_run();
+    mock_rte_signals[CVC_SIG_LIDAR_DISTANCE_SENSOR_STATUS] = 1u;
+    run_vsm(10u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+    mock_rte_signals[CVC_SIG_LIDAR_DISTANCE_SENSOR_STATUS] = 2u;
+    run_vsm(200u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    mock_rte_signals[CVC_SIG_LIDAR_DISTANCE_SENSOR_STATUS] = 0u;
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-021, SG-007 — a lost Lidar_Distance message leaves the CVC without obstacle data */
+void test_Lidar_message_lost_is_degraded(void)
+{
+    get_to_run();
+    mock_com_rx_pdu_quality[CVC_COM_RX_LIDAR_DISTANCE] = COM_SIGNAL_QUALITY_TIMED_OUT;
+    run_vsm(50u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-024 — one discarded lidar frame changes no state */
+void test_Lidar_one_bad_frame_changes_nothing(void)
+{
+    get_to_run();
+    mock_com_rx_pdu_quality[CVC_COM_RX_LIDAR_DISTANCE] = COM_SIGNAL_QUALITY_E2E_FAIL;
+    run_vsm(2u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/** @verifies TSR-019, SG-007 — the cutoff request of the emergency zone leads over DEGRADED to SAFE_STOP */
+void test_Cutoff_request_held_is_safe_stop(void)
+{
+    get_to_run();
+    mock_rte_signals[CVC_SIG_MOTOR_CUTOFF] = 1u;
+    mock_com_rx_values[CVC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE] = 1u;
+    run_vsm(3u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    run_vsm(3u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
 }
 
 /* ==================================================================
@@ -1669,6 +1726,12 @@ int main(void)
     RUN_TEST(test_Derating_0_is_safe_stop);
     RUN_TEST(test_Derating_ignored_when_message_timed_out);
     RUN_TEST(test_Derating_cleared_keeps_other_fault);
+
+    /* SG-007: obstacle and lidar fault */
+    RUN_TEST(test_Lidar_degrade_request_is_degraded);
+    RUN_TEST(test_Lidar_message_lost_is_degraded);
+    RUN_TEST(test_Lidar_one_bad_frame_changes_nothing);
+    RUN_TEST(test_Cutoff_request_held_is_safe_stop);
 
     return UNITY_END();
 }

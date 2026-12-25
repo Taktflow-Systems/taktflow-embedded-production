@@ -45,7 +45,7 @@ static const char * const diag_event_names[CVC_EVT_COUNT] = {
     "FAULT_CLR", "CAN_RESTORED", "VEH_STOPPED",
     "MOTOR_CUTOFF", "BRAKE_FAULT", "STEER_FAULT",
     "BATT_WARN", "BATT_CRIT", "CREEP",
-    "THERMAL_WARN", "THERMAL_LIMP", "THERMAL_STOP"
+    "THERMAL_WARN", "THERMAL_LIMP", "THERMAL_STOP", "LIDAR_FAULT"
 };
 #else
 #define VSM_DIAG(fmt, ...) ((void)0)
@@ -99,7 +99,8 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_CREEP_FAULT        -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
         CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
-        CVC_STATE_INVALID      /* EVT_THERMAL_STOP       */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_STOP       */
+        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
     },
     /* CVC_STATE_RUN */
     {
@@ -122,7 +123,8 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_SAFE_STOP,   /* EVT_CREEP_FAULT        -> SAFE_STOP    */
         CVC_STATE_DEGRADED,    /* EVT_THERMAL_WARN       */
         CVC_STATE_DEGRADED,    /* EVT_THERMAL_LIMP       */
-        CVC_STATE_SAFE_STOP    /* EVT_THERMAL_STOP       */
+        CVC_STATE_SAFE_STOP,   /* EVT_THERMAL_STOP       */
+        CVC_STATE_DEGRADED     /* EVT_LIDAR_FAULT        */
     },
     /* CVC_STATE_DEGRADED */
     {
@@ -145,7 +147,8 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_SAFE_STOP,   /* EVT_CREEP_FAULT        -> SAFE_STOP    */
         CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
         CVC_STATE_LIMP,        /* EVT_THERMAL_LIMP       */
-        CVC_STATE_SAFE_STOP    /* EVT_THERMAL_STOP       */
+        CVC_STATE_SAFE_STOP,   /* EVT_THERMAL_STOP       */
+        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
     },
     /* CVC_STATE_LIMP */
     {
@@ -168,7 +171,8 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_SAFE_STOP,   /* EVT_CREEP_FAULT        -> SAFE_STOP    */
         CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
         CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
-        CVC_STATE_SAFE_STOP    /* EVT_THERMAL_STOP       */
+        CVC_STATE_SAFE_STOP,   /* EVT_THERMAL_STOP       */
+        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
     },
     /* CVC_STATE_SAFE_STOP */
     {
@@ -191,7 +195,8 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_CREEP_FAULT        -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
         CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
-        CVC_STATE_INVALID      /* EVT_THERMAL_STOP       */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_STOP       */
+        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
     },
     /* CVC_STATE_SHUTDOWN */
     {
@@ -214,7 +219,8 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_CREEP_FAULT        -> (invalid)    */
         CVC_STATE_INVALID,     /* EVT_THERMAL_WARN       */
         CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
-        CVC_STATE_INVALID      /* EVT_THERMAL_STOP       */
+        CVC_STATE_INVALID,     /* EVT_THERMAL_STOP       */
+        CVC_STATE_INVALID      /* EVT_LIDAR_FAULT        */
     }
 };
 
@@ -530,6 +536,8 @@ void Swc_VehicleState_MainFunction(void)
     uint32 torque_request  = 0u;
     uint32 pedal_position  = 0u;
     uint32 derating        = 100u;
+    uint32 lidar_status    = 0u;
+    uint8  lidar_lost      = FALSE;
 
     if (initialized != TRUE)
     {
@@ -551,6 +559,14 @@ void Swc_VehicleState_MainFunction(void)
     (void)Rte_Read(CVC_SIG_TORQUE_REQUEST, &torque_request);
     (void)Rte_Read(CVC_SIG_PEDAL_POSITION, &pedal_position);
     (void)Rte_Read(CVC_SIG_MOTOR_TEMPERATURE_DERATING_PERCENT, &derating);
+
+    (void)Rte_Read(CVC_SIG_LIDAR_DISTANCE_SENSOR_STATUS, &lidar_status);
+
+    /* TSR-021: the FZC asks for DEGRADED after 2 s of lidar fault; a lost 0x220 leaves the CVC as blind */
+    if ((lidar_status == CVC_LIDAR_STATUS_DEGRADE) ||
+        (Com_GetRxPduQuality(CVC_COM_RX_LIDAR_DISTANCE) == COM_SIGNAL_QUALITY_TIMED_OUT)) {
+        lidar_lost = TRUE;
+    }
 
     /* Before the first frame and after a timeout Com holds 0, which is no derating report */
     if (Com_GetRxPduQuality(CVC_COM_RX_MOTOR_TEMPERATURE) == COM_SIGNAL_QUALITY_TIMED_OUT) {
@@ -799,6 +815,13 @@ void Swc_VehicleState_MainFunction(void)
     }
 #endif
 
+#ifndef PLATFORM_HIL
+    if ((current_state == CVC_STATE_RUN) && (post_init_grace_counter == 0u) && (lidar_lost == TRUE))
+    {
+        Swc_VehicleState_OnEvent(CVC_EVT_LIDAR_FAULT);
+    }
+#endif
+
     /* Creep guard (SG-012 / HE-017 ASIL D) — detect torque at standstill
      * without driver intent.  Uses latching detection: once torque appears
      * while motor is at standstill, keep counting even as motor spins up
@@ -855,6 +878,7 @@ void Swc_VehicleState_MainFunction(void)
      *   - motor_cutoff   (EVT_MOTOR_CUTOFF -> DEGRADED)
      *   - battery_status (EVT_BATTERY_WARN -> DEGRADED) — must be NORMAL(2)
      *   - derating       (EVT_THERMAL_WARN -> DEGRADED)
+     *   - lidar_lost     (EVT_LIDAR_FAULT -> DEGRADED)
      * Also check brake_fault for robustness: if brake_fault is non-zero
      * but not yet confirmed, premature clear would bounce RUN->SAFE_STOP
      * instead of the correct DEGRADED->SAFE_STOP path. */
@@ -864,7 +888,8 @@ void Swc_VehicleState_MainFunction(void)
         (motor_fault_rzc == 0u) &&
         (brake_fault == 0u) &&
         (battery_status == 2u) &&
-        (derating != 75u) && (derating != 50u) && (derating != 0u))
+        (derating != 75u) && (derating != 50u) && (derating != 0u) &&
+        (lidar_lost == FALSE))
     {
         Swc_VehicleState_OnEvent(CVC_EVT_FAULT_CLEARED);
     }

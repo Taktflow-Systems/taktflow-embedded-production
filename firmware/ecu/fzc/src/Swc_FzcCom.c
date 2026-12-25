@@ -16,8 +16,8 @@
  *              0x001 E-stop, 0x100 vehicle state,
  *              0x200 brake cmd, 0x201 steering cmd
  *           4. CAN message transmission (scheduled):
- *              0x011 heartbeat 50ms, 0x210 brake fault (cyclic),
- *              0x211 motor cutoff (cyclic), 0x220 lidar warning (event)
+ *              0x210 brake fault and 0x211 motor cutoff (event, every 10 ms);
+ *              Com sends the periodic messages from the RTE
  *
  *           All variables are static file-scope. No dynamic memory.
  *
@@ -60,6 +60,9 @@
 /** Safe default: steering center (0 deg) on E2E failure */
 #define FZC_COM_SAFE_STEER_DEG     0
 
+/** Cycles in which the value 0 follows an event: 0x210 has no reception timeout, a lost frame would hold it */
+#define FZC_COM_RELEASE_CYCLES     10u
+
 /* ==================================================================
  * Module State (static file-scope — ASIL D: no dynamic memory)
  * ================================================================== */
@@ -81,12 +84,12 @@ static uint8  FzcCom_HbCycleCount;
 /** Event-driven TX pending flag (lidar only — brake/motor are cyclic) */
 static uint8  FzcCom_TxPendLidarWarn;
 
-/** TX schedule cycle counter (paces fault frames to avoid FDCAN FIFO overflow) */
-static uint16 FzcCom_TxScheduleCycle;
+/** Frames with the value 0 still to send after a brake fault or a cutoff request has gone */
+static uint8 FzcCom_FaultRelease;
+static uint8 FzcCom_CutoffRelease;
 
-/* Debug counters for 0x200 Steering_Status tracing */
-volatile uint32 g_dbg_steer_com_send = 0u;   /* Com_SendSignal calls */
-volatile uint32 g_dbg_steer_rte_dispatch = 0u; /* TransmitSchedule calls */
+/** Reason that the 0x211 transmit buffer holds */
+static uint8 FzcCom_CutoffReason;
 
 /* E2E protection moved to Com_MainFunction_Tx (Phase 2) */
 
@@ -136,7 +139,9 @@ void Swc_FzcCom_Init(void)
     FzcCom_RxAliveSteerCmd  = 0xFFu;
     FzcCom_HbCycleCount     = 0u;
     FzcCom_TxPendLidarWarn  = FALSE;
-    FzcCom_TxScheduleCycle  = 0u;
+    FzcCom_FaultRelease     = 0u;
+    FzcCom_CutoffRelease    = 0u;
+    FzcCom_CutoffReason     = 0u;
     FzcCom_Initialized      = TRUE;
 }
 
@@ -244,110 +249,67 @@ void Swc_FzcCom_Receive(void)
 }
 
 /* ==================================================================
+ * Private: is an event message due in this cycle
+ * ================================================================== */
+
+/**
+ * @brief  Decide whether an event message is sent in this cycle
+ * @param  value    Current value, 0 = nothing to report
+ * @param  release  Remaining frames with the value 0
+ * @return TRUE while there is a value and for FZC_COM_RELEASE_CYCLES cycles after it has gone
+ */
+static uint8 FzcCom_EventDue(uint8 value, uint8* release)
+{
+    uint8 due = TRUE;
+
+    if (value != 0u) {
+        *release = FZC_COM_RELEASE_CYCLES;
+    } else if (*release > 0u) {
+        (*release)--;
+    } else {
+        due = FALSE;
+    }
+
+    return due;
+}
+
+/* ==================================================================
  * API: Swc_FzcCom_TransmitSchedule (10ms cyclic)
  * ================================================================== */
 
 void Swc_FzcCom_TransmitSchedule(void)
 {
-    uint32 rteVal;
+    uint32 rteVal = 0u;
+    uint8  value;
+    uint8  reason;
 
     if (FzcCom_Initialized != TRUE) {
         return;
     }
 
-    g_dbg_steer_rte_dispatch++;
+    /* Periodic messages (0x011, 0x200, 0x201, 0x220) are read from the RTE by Com_MainFunction_Tx */
 
-    /* Heartbeat TX handled by Swc_Heartbeat_MainFunction (50ms via RTE) */
-
-    /* Advance TX schedule cycle counter (paces fault frames to stay
-     * within FDCAN TX FIFO depth of 3).  Steer+brake status use Com
-     * shadow buffers (2 frames).  Fault frames are paced to 100ms with
-     * offsets so they never collide with each other in the same cycle. */
-    FzcCom_TxScheduleCycle++;
-    if (FzcCom_TxScheduleCycle >= 1000u) {
-        FzcCom_TxScheduleCycle = 0u;
+    /* ---- TX: 0x210 Brake Fault, only while there is a fault or it has just gone ---- */
+    (void)Rte_Read(FZC_SIG_BRAKE_FAULT, &rteVal);
+    value = (uint8)rteVal;
+    (void)Rte_Write(FZC_SIG_BRAKE_FAULT_FAULT_TYPE, (uint32)value);
+    if (FzcCom_EventDue(value, &FzcCom_FaultRelease) == TRUE) {
+        (void)Com_SendSignal(FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE, &value);
     }
 
-    /* ---- TX: Heartbeat signals → Com (50ms cycle enforced by Com config) ---- */
-    {
-        uint32 vs = 0u;
-        uint32 fm = 0u;
-        uint8 ecu_id = FZC_ECU_ID;
-        uint8 op_mode;
-        uint8 fault_nibble;
-        (void)Rte_Read(FZC_SIG_VEHICLE_STATE, &vs);
-        (void)Rte_Read(FZC_SIG_FAULT_MASK, &fm);
-        op_mode      = (uint8)(vs & 0x0Fu);
-        fault_nibble = (uint8)(fm & 0x0Fu);
-        (void)Com_SendSignal(FZC_COM_SIG_FZC_HEARTBEAT_ECU_ID, &ecu_id);
-        (void)Com_SendSignal(FZC_COM_SIG_FZC_HEARTBEAT_OPERATING_MODE, &op_mode);
-        (void)Com_SendSignal(FZC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS, &fault_nibble);
-    }
-
-    /* ---- TX: Steering/Brake status → Com shadow buffers (10ms cyclic) ---- */
-    {
-        uint32 steer_val = 0u;
-        uint32 fault_val = 0u;
-
-        (void)Rte_Read(FZC_SIG_STEER_ANGLE, &steer_val);
-        (void)Rte_Read(FZC_SIG_STEER_FAULT, &fault_val);
-
-        /* TX: steer_angle (sint16), steer_fault (uint8) → Steering_Status PDU */
-        {
-            sint16 angle = (sint16)((uint16)steer_val);
-            uint8  fault = (uint8)fault_val;
-            (void)Com_SendSignal(FZC_COM_SIG_STEERING_STATUS_ACTUAL_ANGLE, &angle);
-            (void)Com_SendSignal(FZC_COM_SIG_STEERING_STATUS_STEER_FAULT_STATUS, &fault);
-            g_dbg_steer_com_send++;
+    /* ---- TX: 0x211 Motor Cutoff, only while it is requested or has just been released ---- */
+    rteVal = 0u;
+    (void)Rte_Read(FZC_SIG_MOTOR_CUTOFF, &rteVal);
+    value = (uint8)rteVal;
+    if (FzcCom_EventDue(value, &FzcCom_CutoffRelease) == TRUE) {
+        rteVal = 0u;
+        (void)Rte_Read(FZC_SIG_MOTOR_CUTOFF_REQ_REASON, &rteVal);
+        reason = (uint8)rteVal;
+        /* Each Com_SendSignal sends a frame, so the reason is written only when it changes */
+        if (reason != FzcCom_CutoffReason) {
+            FzcCom_CutoffReason = reason;
+            (void)Com_SendSignal(FZC_COM_SIG_MOTOR_CUTOFF_REQ_REASON, &reason);
         }
-
-        /* TX: brake_pos (uint8) → Brake_Status PDU */
-        {
-            uint32 brake_val = 0u;
-            uint8  bpos;
-            (void)Rte_Read(FZC_SIG_BRAKE_POS, &brake_val);
-            bpos = (uint8)brake_val;
-            (void)Com_SendSignal(FZC_COM_SIG_BRAKE_STATUS_BRAKE_POSITION, &bpos);
-        }
-    }
-
-    /* ---- TX: 0x210 Brake Fault (event-triggered via Com cycle time) ---- */
-    {
-        uint8 fault_val8;
-        (void)Rte_Read(FZC_SIG_BRAKE_FAULT, &rteVal);
-        fault_val8 = (uint8)rteVal;
-        (void)Com_SendSignal(FZC_COM_SIG_BRAKE_FAULT_FAULT_TYPE, &fault_val8);
-        /* Com reloads TX signals from their RTE slots before it sends (SWR-FZC-010) */
-        (void)Rte_Write(FZC_SIG_BRAKE_FAULT_FAULT_TYPE, (uint32)fault_val8);
-    }
-
-    /* ---- TX: 0x211 Motor Cutoff (cycle time enforced by Com) ---- */
-    {
-        uint8 cutoff_val8;
-        (void)Rte_Read(FZC_SIG_MOTOR_CUTOFF, &rteVal);
-        cutoff_val8 = (uint8)rteVal;
-        (void)Com_SendSignal(FZC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE, &cutoff_val8);
-    }
-
-    /* ---- TX: 0x220 Lidar Distance (periodic) ---- */
-    /* Always send distance and zone so all ECUs have current data.
-     * Zone classification: CLEAR/WARNING/BRAKING/EMERGENCY/FAULT.
-     * Consumers (CVC) decide how to act on the zone. */
-    {
-        uint8 zone_val8;
-        uint16 dist_val16;
-        uint8 sig_val8;
-
-        (void)Rte_Read(FZC_SIG_LIDAR_ZONE, &rteVal);
-        zone_val8 = (uint8)rteVal;
-        (void)Com_SendSignal(FZC_COM_SIG_LIDAR_DISTANCE_OBSTACLE_ZONE, &zone_val8);
-
-        (void)Rte_Read(FZC_SIG_LIDAR_DIST, &rteVal);
-        dist_val16 = (uint16)rteVal;
-        (void)Com_SendSignal(FZC_COM_SIG_LIDAR_DISTANCE_RANGE_CM, &dist_val16);
-
-        (void)Rte_Read(FZC_SIG_LIDAR_SIGNAL, &rteVal);
-        sig_val8 = (uint8)(rteVal >> 8);  /* Signal strength high byte */
-        (void)Com_SendSignal(FZC_COM_SIG_LIDAR_DISTANCE_SIGNAL_STRENGTH, &sig_val8);
+        (void)Com_SendSignal(FZC_COM_SIG_MOTOR_CUTOFF_REQ_REQUEST_TYPE, &value);
     }
 }

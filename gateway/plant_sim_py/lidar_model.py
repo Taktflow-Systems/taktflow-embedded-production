@@ -31,11 +31,11 @@ class LidarModel:
 
     @property
     def obstacle_zone(self) -> int:
-        """0=emergency(<30cm), 1=braking(<100cm), 2=warning(<300cm), 3=clear."""
+        """Codes of Lidar_Distance.ObstacleZone: 3=emergency(<30cm), 2=braking(<100cm), 1=warning(<300cm), 0=clear."""
         if self.distance_cm < 30:
-            return 0
+            return 3
         elif self.distance_cm < 100:
-            return 1
-        elif self.distance_cm < 300:
             return 2
-        return 3
+        elif self.distance_cm < 300:
+            return 1
+        return 0

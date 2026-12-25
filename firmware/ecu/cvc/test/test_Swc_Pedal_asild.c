@@ -43,6 +43,9 @@ typedef uint8           Std_ReturnType;
 /* Torque_Request.Direction — generated value from Cvc_Cfg.h.
  * 1=Forward while torque is requested, 0=Neutral (motor-spin fix) */
 #define CVC_SIG_TORQUE_REQUEST_DIRECTION   167u
+#define CVC_SIG_MOTOR_CUTOFF       28u
+#define CVC_SIG_OBSTACLE_ZONE      95u
+#define CVC_LIDAR_ZONE_BRAKING     2u
 
 /* Com Signal IDs used by Swc_Pedal.c (mirrors Cvc_Cfg.h) */
 #define CVC_COM_SIG_TORQUE_REQUEST_COMMAND_PCT    21u
@@ -321,6 +324,51 @@ void test_Both_sensors_max_position_1000(void)
 
     uint32 position = mock_rte_signals[CVC_SIG_PEDAL_POSITION];
     TEST_ASSERT_EQUAL_UINT32(1000u, position);
+}
+
+/* ==================================================================
+ * SG-007: No drive torque towards an obstacle
+ * ================================================================== */
+
+/** @verifies TSR-019, SSR-FZC-012 — warning keeps the torque; braking, emergency and lidar fault take it at once */
+void test_Obstacle_zone_takes_the_torque(void)
+{
+    uint32 zone;
+
+    for (zone = 0u; zone <= 4u; zone++) {
+        mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
+        run_cycles(8192u, 8192u, 250u);
+        TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+
+        mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = zone;
+        run_cycles(8192u, 8192u, 1u);
+        if (zone >= 2u) {
+            TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+            TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST_DIRECTION]);
+        } else {
+            TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+        }
+    }
+}
+
+/** @verifies SWR-CVC-016 — a cutoff request of the FZC (0x211) is zero torque for the RZC */
+void test_Cutoff_request_takes_the_torque(void)
+{
+    run_cycles(8192u, 8192u, 250u);
+    mock_rte_signals[CVC_SIG_MOTOR_CUTOFF] = 1u;
+    run_cycles(8192u, 8192u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+}
+
+/** @verifies SG-007 — with the pedal held the torque returns over the ramp, not in one step */
+void test_Torque_ramps_after_obstacle(void)
+{
+    run_cycles(8192u, 8192u, 250u);
+    mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 2u;
+    run_cycles(8192u, 8192u, 10u);
+    mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
+    run_cycles(8192u, 8192u, 4u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] <= 2u);
 }
 
 /* ==================================================================
@@ -1005,6 +1053,9 @@ int main(void)
     RUN_TEST(test_Normal_read_position_average);
     RUN_TEST(test_Both_sensors_zero_position_zero);
     RUN_TEST(test_Both_sensors_max_position_1000);
+    RUN_TEST(test_Obstacle_zone_takes_the_torque);
+    RUN_TEST(test_Cutoff_request_takes_the_torque);
+    RUN_TEST(test_Torque_ramps_after_obstacle);
     RUN_TEST(test_RTE_write_pedal_position_each_cycle);
     RUN_TEST(test_RTE_write_pedal_fault_each_cycle);
 

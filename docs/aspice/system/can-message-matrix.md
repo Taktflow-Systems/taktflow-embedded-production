@@ -309,7 +309,7 @@ All signals use **little-endian** (Intel) byte order. Bit numbering follows the 
 | E2E_AliveCounter | 4 | 4 | 1 | 0 | -- | 0 | 15 | 0 | Alive counter |
 | E2E_DataID | 0 | 4 | 1 | 0 | -- | 11 | 11 | 11 | Data ID = 0x0B |
 | E2E_CRC8 | 8 | 8 | 1 | 0 | -- | 0 | 255 | 0xFF | CRC-8 |
-| FaultType | 16 | 4 | 1 | 0 | enum | 0 | 3 | 0 | 0=PWM_mismatch,1=servo_stuck,2=overcurrent,3=timeout |
+| FaultType | 16 | 4 | 1 | 0 | enum | 0 | 4 | 0 | 0=none,1=PWM_mismatch,2=command_timeout,3=latched,4=oscillation |
 | CommandedBrake | 20 | 8 | 1 | 0 | % | 0 | 100 | 0 | Brake % commanded at fault |
 | MeasuredBrake | 28 | 4 | 10 | 0 | % | 0 | 100 | 0 | Measured brake position (coarse) |
 
@@ -320,7 +320,7 @@ All signals use **little-endian** (Intel) byte order. Bit numbering follows the 
 | E2E_AliveCounter | 4 | 4 | 1 | 0 | -- | 0 | 15 | 0 | Alive counter |
 | E2E_DataID | 0 | 4 | 1 | 0 | -- | 12 | 12 | 12 | Data ID = 0x0C |
 | E2E_CRC8 | 8 | 8 | 1 | 0 | -- | 0 | 255 | 0xFF | CRC-8 |
-| RequestType | 16 | 4 | 1 | 0 | enum | 0 | 3 | 0 | 0=motor_cutoff,1=speed_reduce,2=e_stop_fwd |
+| RequestType | 16 | 4 | 1 | 0 | enum | 0 | 3 | 0 | 0=none,1=motor_cutoff,2=speed_reduce,3=e_stop_fwd |
 | Reason | 20 | 4 | 1 | 0 | enum | 0 | 7 | 0 | 0=brake_fault,1=steer_fault,2=lidar_emergency,3=CAN_loss |
 | Reserved | 24 | 8 | -- | -- | -- | -- | -- | 0 | Reserved |
 
@@ -333,8 +333,8 @@ All signals use **little-endian** (Intel) byte order. Bit numbering follows the 
 | E2E_CRC8 | 8 | 8 | 1 | 0 | -- | 0 | 255 | 0xFF | CRC-8 |
 | Distance_cm | 16 | 16 | 1 | 0 | cm | 0 | 1200 | 0 | Measured distance |
 | SignalStrength | 32 | 16 | 1 | 0 | -- | 0 | 65535 | 0 | TFMini-S signal strength |
-| ObstacleZone | 48 | 4 | 1 | 0 | enum | 0 | 3 | 3 | 0=emergency,1=braking,2=warning,3=clear |
-| SensorStatus | 52 | 4 | 1 | 0 | bitmask | 0 | 15 | 0 | bit0=timeout,bit1=range,bit2=stuck,bit3=weak_signal |
+| ObstacleZone | 48 | 4 | 1 | 0 | enum | 0 | 4 | 0 | 0=clear,1=warning,2=braking,3=emergency,4=sensor_fault |
+| SensorStatus | 52 | 4 | 1 | 0 | enum | 0 | 2 | 0 | 0=ok,1=fault,2=degrade_request (fault for 2 s) |
 | Reserved | 56 | 8 | -- | -- | -- | -- | -- | 0 | Reserved |
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-CAN-007 -->

@@ -22,11 +22,6 @@
 
 #include "Std_Types.h"
 
-/* Debug counters for 0x200 Steering_Status tracing (bring-up diagnostics —
- * volatile, permanent instrumentation, debugger/XCP visible) */
-extern volatile uint32 g_dbg_steer_com_send;
-extern volatile uint32 g_dbg_steer_rte_dispatch;
-
 /* ==================================================================
  * API Functions
  * ================================================================== */
@@ -71,8 +66,8 @@ void Swc_FzcCom_Receive(void);
 
 /**
  * @brief  Schedule outgoing CAN message transmissions — cyclic 10ms
- * @note   Heartbeat at 50ms period, event-driven messages (brake fault,
- *         motor cutoff, lidar warning) within 10ms of trigger.
+ * @note   Event messages only: brake fault (0x210) and motor cutoff request
+ *         (0x211), every 10 ms while active and 10 cycles after the release.
  */
 void Swc_FzcCom_TransmitSchedule(void);
 

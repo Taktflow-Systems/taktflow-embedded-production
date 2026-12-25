@@ -290,6 +290,7 @@ void Swc_FzcCanMonitor_Check(void) {  }
 void Swc_FzcCanMonitor_Init(void) {  }
 void Swc_FzcCom_Init(void) {  }
 void Swc_FzcCom_Receive(void) {  }
+void Swc_FzcCom_TransmitSchedule(void) { }
 void Swc_FzcSafety_Init(void) {  }
 void Swc_FzcSafety_MainFunction(void) {  }
 void Swc_FzcSensorFeeder_Init(void) {  }

@@ -167,7 +167,12 @@
 #define CVC_EVT_THERMAL_WARN        17u  /* motor derating 75 % (TSR-009) */
 #define CVC_EVT_THERMAL_LIMP        18u  /* motor derating 50 % */
 #define CVC_EVT_THERMAL_STOP        19u  /* motor derating 0 % */
-#define CVC_EVT_COUNT               20u
+#define CVC_EVT_LIDAR_FAULT         20u  /* no usable distance from the FZC (TSR-021) */
+#define CVC_EVT_COUNT               21u
+
+/* Lidar_Distance (0x220) of the FZC: ObstacleZone from here on brakes, SensorStatus asks for DEGRADED */
+#define CVC_LIDAR_ZONE_BRAKING       2u
+#define CVC_LIDAR_STATUS_DEGRADE     2u
 #define CVC_STATE_INVALID          0xFFu
 
 /* Pedal fault enum */

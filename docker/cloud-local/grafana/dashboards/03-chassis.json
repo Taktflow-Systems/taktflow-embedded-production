@@ -585,24 +585,29 @@
        "type": "value",
        "options": {
         "0": {
-         "text": "EMERGENCY",
-         "color": "red",
+         "text": "CLEAR",
+         "color": "green",
          "index": 0
         },
         "1": {
-         "text": "BRAKING",
-         "color": "orange",
+         "text": "WARNING",
+         "color": "yellow",
          "index": 1
         },
         "2": {
-         "text": "WARNING",
-         "color": "yellow",
+         "text": "BRAKING",
+         "color": "orange",
          "index": 2
         },
         "3": {
-         "text": "CLEAR",
-         "color": "green",
+         "text": "EMERGENCY",
+         "color": "red",
          "index": 3
+        },
+        "4": {
+         "text": "SENSOR FAULT",
+         "color": "purple",
+         "index": 4
         }
        }
       }
@@ -1240,24 +1245,29 @@
        "type": "value",
        "options": {
         "0": {
-         "text": "EMERGENCY",
-         "color": "red",
+         "text": "CLEAR",
+         "color": "green",
          "index": 0
         },
         "1": {
-         "text": "BRAKING",
-         "color": "orange",
+         "text": "WARNING",
+         "color": "yellow",
          "index": 1
         },
         "2": {
-         "text": "WARNING",
-         "color": "yellow",
+         "text": "BRAKING",
+         "color": "orange",
          "index": 2
         },
         "3": {
-         "text": "CLEAR",
-         "color": "green",
+         "text": "EMERGENCY",
+         "color": "red",
          "index": 3
+        },
+        "4": {
+         "text": "SENSOR FAULT",
+         "color": "purple",
+         "index": 4
         }
        }
       }

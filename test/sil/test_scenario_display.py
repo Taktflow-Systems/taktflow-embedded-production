@@ -293,7 +293,7 @@ class TestClickNormalDrive:
 
     def test_lidar_clear(self, snap):
         assert snap["lidar"]["distance_cm"] == 500
-        assert snap["lidar"]["zone"] == 3
+        assert snap["lidar"]["zone"] == 0  # clear
 
 
 # ---------------------------------------------------------------------------
@@ -694,7 +694,7 @@ class TestClickReset:
 
     def test_lidar_default(self, snap):
         assert snap["lidar"]["distance_cm"] == 500
-        assert snap["lidar"]["zone"] == 3
+        assert snap["lidar"]["zone"] == 0  # clear
 
 
 # ---------------------------------------------------------------------------

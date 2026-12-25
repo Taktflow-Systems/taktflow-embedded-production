@@ -41,12 +41,12 @@
 
 #define BUZZER_DIO_CHANNEL     8u    /* Buzzer output pin */
 
-/** Pattern timing in 1ms cycles (1ms per MainFunction call) */
-#define BUZZER_SLOW_ON_CYCLES   500u  /* 500ms on */
-#define BUZZER_SLOW_OFF_CYCLES  500u  /* 500ms off */
-#define BUZZER_FAST_ON_CYCLES   100u  /* 100ms on */
-#define BUZZER_FAST_OFF_CYCLES  100u  /* 100ms off */
-#define BUZZER_SINGLE_ON_CYCLES 100u  /* 100ms single beep */
+/** Pattern timing in calls of the MainFunction, one every 10 ms (SWR-FZC-017) */
+#define BUZZER_SLOW_ON_CYCLES   50u  /* 500ms on */
+#define BUZZER_SLOW_OFF_CYCLES  50u  /* 500ms off */
+#define BUZZER_FAST_ON_CYCLES   10u  /* 100ms on */
+#define BUZZER_FAST_OFF_CYCLES  10u  /* 100ms off */
+#define BUZZER_SINGLE_ON_CYCLES 10u  /* 100ms single beep */
 
 /* ==================================================================
  * Module State
@@ -71,7 +71,7 @@ static uint8 Buzzer_ZoneToPattern(uint8 zone)
             pattern = FZC_BUZZER_SILENT;
             break;
         case FZC_LIDAR_ZONE_WARNING:
-            pattern = FZC_BUZZER_SLOW_REPEAT;
+            pattern = FZC_BUZZER_SINGLE_BEEP;
             break;
         case FZC_LIDAR_ZONE_BRAKING:
             pattern = FZC_BUZZER_FAST_REPEAT;
@@ -80,7 +80,8 @@ static uint8 Buzzer_ZoneToPattern(uint8 zone)
             pattern = FZC_BUZZER_CONTINUOUS;
             break;
         case FZC_LIDAR_ZONE_FAULT:
-            pattern = FZC_BUZZER_FAST_REPEAT;
+            /* A lidar fault counts as an obstacle at 0 cm (SWR-FZC-016) */
+            pattern = FZC_BUZZER_CONTINUOUS;
             break;
         default:
             pattern = FZC_BUZZER_SILENT;
@@ -100,10 +101,13 @@ static uint8 Buzzer_StateToPattern(uint8 state)
 
     switch (state) {
         case FZC_STATE_SAFE_STOP:
-            pattern = FZC_BUZZER_CONTINUOUS;
+            pattern = FZC_BUZZER_FAST_REPEAT;
             break;
         case FZC_STATE_SHUTDOWN:
             pattern = FZC_BUZZER_CONTINUOUS;
+            break;
+        case FZC_STATE_LIMP:
+            pattern = FZC_BUZZER_SLOW_REPEAT;
             break;
         case FZC_STATE_DEGRADED:
             pattern = FZC_BUZZER_SINGLE_BEEP;
@@ -130,7 +134,7 @@ void Swc_Buzzer_Init(void)
 }
 
 /* ==================================================================
- * API: Swc_Buzzer_MainFunction (1ms cyclic)
+ * API: Swc_Buzzer_MainFunction (10ms cyclic)
  * ================================================================== */
 
 void Swc_Buzzer_MainFunction(void)

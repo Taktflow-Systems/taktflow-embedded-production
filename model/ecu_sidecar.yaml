@@ -309,7 +309,12 @@ ecus:
         period_ms: 10
         priority: 3
         wdgm_se_id: 0xFF
-      # Swc_FzcCom_TransmitSchedule: REMOVED — TX auto-pull handles all signal packing
+      # Sends the event messages 0x210 and 0x211 (SWR-FZC-010, -012); periodic messages use the TX auto-pull.
+      Swc_FzcCom_TransmitSchedule:
+        period_ms: 10
+        priority: 4
+        wdgm_se_id: 0xFF
+        keep: true
       Com_MainFunction_Tx:
         period_ms: 10
         priority: 2
