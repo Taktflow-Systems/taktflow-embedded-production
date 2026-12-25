@@ -308,7 +308,7 @@ A fault is latent if:
 | GPIO (E-stop) | 1 | 50% (SC monitors) | 49% (startup test) | 1% | 0.01 | Near-complete coverage |
 | Clock/PLL | 1 | 90% (CSS) | 5% | 5% | 0.05 | CSS is continuous HW monitor |
 | Power/reset | 1 | 85% (BOR) | 0% | 15% | 0.15 | BOR is continuous HW monitor |
-| CAN transceiver | 5 | 95% (SC heartbeat) | 0% | 5% | 0.25 | SC heartbeat is quasi-continuous (50ms) |
+| CAN transceiver | 5 | 95% (SC heartbeat) | 0% | 5% | 0.25 | SC heartbeat is quasi-continuous (20ms, SD-02) |
 | AS5048A x2 | 20 | 99% (dual plausibility) | 0% | 1% | 0.20 | Dual comparison is continuous |
 | TPS3823 | 3 | 0% | 80% (SC heartbeat backup) | 20% | 0.60 | Latent between heartbeat checks |
 | E-stop RC | 1 | 0% | 90% (startup test) | 10% | 0.10 | Latent between startup tests |
@@ -610,7 +610,7 @@ SG-003 (steering) has the smallest margin (2.49 FIT). This is flagged as a risk 
 |------------------|----------------|-----|--------|-------|
 | SM-003: Cross-plausibility | CVC + RZC (external) | 90% | Torque request vs. actual current | 60 ms |
 | SM-005: Kill relay | All safety-critical actuators | 99% | Energize-to-run (HW fail-safe) | Continuous |
-| SM-019: Heartbeat monitoring | CVC, FZC, RZC (external) | 95% | Heartbeat timeout | 150 ms |
+| SM-019: Heartbeat monitoring | CVC, FZC, RZC (external) | 95% | Heartbeat timeout | 60 ms (SD-02, 2026-12-25) |
 | SM-020: External watchdog (TPS3823) | SC CPU | 85% | WDI toggle | 1600 ms max |
 | SM-021: SC self-test + lockstep | CPU, flash, SRAM, ESM | 99% | HW lockstep comparator + BIST | Continuous + startup |
 | Startup relay test | Kill relay, IRLZ44N | 90% | Toggle + sense readback | Power-on |

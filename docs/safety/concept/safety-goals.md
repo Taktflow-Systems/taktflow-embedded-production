@@ -113,6 +113,8 @@ The following hazardous events were identified in the HARA. They are grouped int
 - **FTTI**: 50 ms
 - **Rationale**: Unintended acceleration at any vehicle speed can result in life-threatening consequences (S3). The dual redundant pedal sensors (AS5048A on SPI1 with separate chip selects) enable plausibility checking. If both sensors simultaneously read high due to a common cause fault (e.g., power supply corruption, SPI bus fault), the system must detect the anomaly and transition to the safe state within the FTTI. The ASIL D rating demands the highest level of diagnostic coverage and freedom from interference.
 
+**Accepted risk (2026-12-25, SD-03)**: a current sensor that reads low together with a shorted switch is not seen. Open point until a second current sensor exists.
+
 <!-- HITL-LOCK START:COMMENT-BLOCK-SG2 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** SG-001 is well-defined with a clear safety goal statement, ASIL D assignment, and SS-MOTOR-OFF safe state. The 50 ms FTTI is aggressive but justified in Section 7.2 with a detailed timing budget. The source traces to HE-001 only, but should also reference HE-016 (unintended acceleration at high speed, ASIL C) and HE-017 (unintended vehicle motion from rest, ASIL D) per the HARA safety goals preview. The safe state (motor off, brakes applied) is well-defined and achievable independently by both the RZC (local motor disable) and SC (kill relay). The rationale correctly identifies the common cause fault scenario for dual sensors sharing SPI1.
 <!-- HITL-LOCK END:COMMENT-BLOCK-SG2 -->
@@ -151,6 +153,8 @@ The following hazardous events were identified in the HARA. They are grouped int
 - **Safe State**: SS-MOTOR-OFF -- Motor torque = 0 (fail-safe), H-bridge disabled.
 - **FTTI**: 50 ms
 - **Rationale**: Loss of braking during an active braking manoeuvre can result in collision with a leading vehicle or obstacle, with life-threatening consequences (S3, E4, C3). The safe state removes drive torque as an immediate mitigation -- without motor propulsion, the vehicle decelerates through friction and drag. This is a fail-safe approach where removing the energy source is the primary containment action. The 50 ms FTTI reflects the critical nature of braking loss at speed.
+
+**Accepted risk (2026-12-25, SD-01)**: without any 12 V supply nothing brakes (motor torque is gone too). A lost brake command reacts after 110 ms. Ends with a brake that holds without supply and a faster timeout.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SG5 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** SG-004 addresses the critical loss-of-braking scenario at ASIL D. The safe state (SS-MOTOR-OFF) is a fail-safe approach: removing drive torque as the primary mitigation when the brake actuator fails. This is the correct strategy for a single-actuator brake system with no mechanical fallback. The 50 ms FTTI is tight but justified by the immediate danger of continued driving without braking. One consideration: the safe state description says "Motor torque = 0 (fail-safe), H-bridge disabled" but does not mention brake application -- since the brake servo has failed (that is the triggering fault), the safe state cannot include brake application. This should be explicitly noted in the safe state description to avoid confusion with SS-MOTOR-OFF for SG-001 which does include brake application.
@@ -191,6 +195,8 @@ The following hazardous events were identified in the HARA. They are grouped int
 - **FTTI**: 200 ms
 - **Rationale**: A lidar false negative means an obstacle is present but not detected, and the vehicle does not brake. At moderate speed, this can result in a collision with an obstacle or pedestrian (S3, E3, C2). The safe state initiates a controlled stop when the lidar sensor is determined to be unreliable (stuck value, timeout, or diagnostic failure). The 200 ms FTTI accounts for the time needed to confirm a sensor fault versus a genuine clear path, plus the time to initiate braking.
 
+**Accepted risk (2026-12-25, SD-05)**: a lidar that reads too far inside its range hides the obstacle. Accepted for the demonstrator (closed area, a person at the E-stop) until a second distance sensor exists.
+
 <!-- HITL-LOCK START:COMMENT-BLOCK-SG8 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** SG-007 addresses the lidar false negative scenario (ASIL C). The safe state (controlled stop on sensor failure) is appropriate -- when the sensor is unreliable, the system cannot rely on obstacle detection and must initiate a precautionary stop. The 200 ms FTTI includes time for fault confirmation (distinguishing sensor failure from a genuinely clear path), which is a necessary design consideration to avoid false-positive controlled stops.
 <!-- HITL-LOCK END:COMMENT-BLOCK-SG8 -->
@@ -216,7 +222,7 @@ The following hazardous events were identified in the HARA. They are grouped int
 |---------------|------|-------------|------------------|------------------|
 | SS-MOTOR-OFF | Motor Off | Motor torque set to 0, H-bridge RPWM and LPWM driven low, R_EN and L_EN disabled, brake servo commanded to full braking position, steering servo disabled. | Pedal plausibility failure (SG-001), steering fault (SG-003), loss of braking (SG-004), motor protection trip (SG-006). | RZC (motor control), FZC (brake servo, steering servo disable), CVC (torque request cancelled). |
 | SS-CONTROLLED-STOP | Controlled Stop | Motor torque ramped down over 500 ms (not instantaneous cutoff). Brake servo gradually applied. Steering locked to last valid commanded position. Hazard lights activated via BCM. | Loss of drive torque (SG-002), unintended braking (SG-005), obstacle detection failure (SG-007). | RZC (motor ramp-down), FZC (brake application, steering lock), CVC (state transition), BCM (hazard lights). |
-| SS-SYSTEM-SHUTDOWN | System Shutdown | Kill relay opened by Safety Controller (energize-to-run pattern: relay de-energizes = safe). All power to motor, servos, and actuators removed. Only ECU logic power remains for DTC logging. SC fault LEDs indicate which subsystem failed. | CAN bus total failure, SC failure, E-stop failure, unintended motor reversal (SG-008). | SC (kill relay), all ECUs (power removed from actuators), ICU (fault display). |
+| SS-SYSTEM-SHUTDOWN | System Shutdown | Kill relay opened by Safety Controller (energize-to-run pattern: relay de-energizes = safe). Power to the motor driver and the steering servo removed; the brake servo stays powered (own fused supply, SD-01, 2026-12-25). ECU logic power remains for DTC logging. SC fault LEDs indicate which subsystem failed. | CAN bus total failure, SC failure, E-stop failure, unintended motor reversal (SG-008). | SC (kill relay), all ECUs (power removed from actuators), ICU (fault display). |
 
 ### 6.2 Safe State Detailed Descriptions
 
@@ -280,7 +286,7 @@ The following hazardous events were identified in the HARA. They are grouped int
 **Entry sequence:**
 1. SC detects critical failure (heartbeat timeout, CAN silence, E-stop not responding, plausibility violation).
 2. SC opens kill relay by de-energizing relay coil (GIO_A0 = LOW -> MOSFET OFF -> relay opens).
-3. Kill relay removes 12V power from motor driver, servos, and all actuators.
+3. Kill relay removes 12V power from the motor driver and the steering servo. The brake servo stays powered and the FZC applies the brake.
 4. ECU logic remains powered (3.3V from separate rail) for DTC logging.
 5. SC illuminates appropriate fault LEDs on the panel (GIO_A1-A4).
 6. SC stops feeding its external watchdog (TPS3823). If SC itself is the failure, the external watchdog resets SC within 1.6 seconds (TPS3823 timeout).
@@ -290,6 +296,8 @@ The following hazardous events were identified in the HARA. They are grouped int
 - Full system power cycle (12V supply off, then on).
 - SC performs self-test, verifies CAN bus operational, all ECU heartbeats received.
 - System enters INIT mode before transitioning to RUN.
+
+**Changed 2026-12-25 (SD-01)**: the relay removed power from all actuators, now from motor driver and steering servo; the brake stays powered. Review of the new text by the safety owner is open.
 
 **Verification**: Kill relay must open within 100 ms of SC fault detection. Kill relay de-energization must be tested at every system startup (relay test during INIT mode).
 
@@ -402,11 +410,13 @@ Where:
 
 | Component | Value | Justification |
 |-----------|-------|---------------|
-| T_detect | 50 ms | SC heartbeat monitoring checks each ECU every 50 ms. CAN bus silence detected within one monitoring cycle. |
-| T_react | 5 ms | SC processes fault, initiates kill relay opening. |
+| T_detect | 60 ms | Heartbeats every 20 ms; the SC timeout is 6 cycles of 10 ms, two lost heartbeats in a row are tolerated. |
+| T_react | 20 ms | Confirmation of 2 SC cycles, then the relay command. |
 | T_safe_state | 10 ms | Kill relay opening time (mechanical relay release: 5-10 ms typical for automotive relay). |
-| T_margin | 35 ms | Margin for relay bounce settling and power rail discharge. |
-| **FTTI** | **100 ms** | Sum: 50 + 5 + 10 + 35 = 100 ms. |
+| T_margin | 10 ms | Margin for relay bounce settling and power rail discharge. |
+| **FTTI** | **100 ms** | Sum: 60 + 20 + 10 + 10 = 100 ms. |
+
+**Changed 2026-12-25 (SD-02)**: heartbeat check every 50 ms to a 20 ms heartbeat with 60 ms timeout and 20 ms confirmation. Review of the new text by the safety owner is open.
 
 **Physical justification**: Loss of safety monitoring means the system is operating without its independent watchdog. In the worst case, a hazardous event could occur simultaneously with the monitoring failure. The 100 ms FTTI ensures rapid de-energization before any undetected fault in the zone ECUs can escalate to a hazardous state. At 30 km/h, 100 ms of unmonitored operation results in 0.83 m of travel, which is within acceptable margins given that the kill relay physically removes actuator power.
 
@@ -421,7 +431,7 @@ Where:
 | SG-005 | 200 ms | 20 ms | 10 ms | 100 ms | 70 ms | 10 ms (Swc_Brake / Swc_Lidar) |
 | SG-006 | 500 ms | 50 ms | 10 ms | 10 ms | 430 ms | 10 ms (Swc_CurrentMonitor) |
 | SG-007 | 200 ms | 50 ms | 10 ms | 100 ms | 40 ms | 10 ms (Swc_Lidar) |
-| SG-008 | 100 ms | 50 ms | 5 ms | 10 ms | 35 ms | 50 ms (SC heartbeat) |
+| SG-008 | 100 ms | 60 ms | 20 ms | 10 ms | 10 ms | 20 ms heartbeat, 10 ms SC cycle (SD-02, 2026-12-25) |
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SG11 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** The FTTI justifications are comprehensive, with each safety goal having a detailed timing budget breakdown (T_detect + T_react + T_safe_state + T_margin) and a physical justification relating the FTTI to real-world consequences (speed, distance, acceleration). The budgets are credible: SG-001 and SG-004 at 50 ms are the tightest, reflecting the critical nature of acceleration and braking faults. The physical justifications use correct physics calculations (e.g., v*t for distance, kinematic equations for speed change). The FTTI budget summary table (Section 7.3) provides a quick reference and identifies the diagnostic cycle time for each SG. One concern: SG-008 FTTI = 100 ms, but the FSC timing analysis (Section 7) shows SM-019 (heartbeat monitoring) at 205 ms, which exceeds this FTTI. This inconsistency is acknowledged in the FSC but should also be noted here with a reference to the compensating mechanisms.

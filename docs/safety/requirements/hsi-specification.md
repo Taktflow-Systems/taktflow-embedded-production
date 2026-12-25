@@ -273,7 +273,7 @@ Note: On the Nucleo-64 board, PA5 serves double duty as the onboard LED and SPI1
 | E-stop ISR latency | 10 us | 5 us typical | Event |
 | E-stop debounce | 1 ms | Hardware RC | Event |
 | CAN TX (vehicle state) | 1 ms jitter | 270 us (arbitration) | 100 Hz |
-| CAN TX (heartbeat) | 5 ms jitter | 270 us | 20 Hz |
+| CAN TX (heartbeat) | 5 ms jitter | 270 us | 50 Hz (changed 2026-12-25, SD-02) |
 | OLED update | 50 ms | 30 ms | 5 Hz |
 | Watchdog feed | < 1.6 s period | ~1 us (GPIO toggle) | ~10 Hz |
 | Main loop total | 10 ms | < 8 ms (80% budget) | 100 Hz |
@@ -477,7 +477,7 @@ Total self-test time: < 560 ms.
 | PB1 | MOTOR_L_EN | GPIO | -- | Output | RZC_MOT_LEN | BTS7960 L_EN | 10k pull-down, active HIGH |
 | PB6 | ENCODER_A | TIM4_CH1 | AF2 | Input | RZC_ENC_A | Motor encoder A | 10k pull-up |
 | PB7 | ENCODER_B | TIM4_CH2 | AF2 | Input | RZC_ENC_B | Motor encoder B | 10k pull-up |
-| PA0 | CURRENT_SENSE | ADC1_IN1 | Analog | Input | RZC_ISENSE | ACS723 output | 100 mV/A, mid-rail zero |
+| PA0 | CURRENT_SENSE | ADC1_IN1 | Analog | Input | RZC_ISENSE | Current sensor output | 40 A or more, divided to 3.3 V (SD-27, 2026-12-25; until bought: ACS723) |
 | PA1 | TEMP_NTC1 | ADC1_IN2 | Analog | Input | RZC_NTC1 | NTC #1 (motor winding) | 10k pullup divider |
 | PA2 | TEMP_NTC2 | ADC1_IN3 | Analog | Input | RZC_NTC2 | NTC #2 (board) | 10k pullup divider |
 | PA3 | BATT_VOLTAGE | ADC1_IN4 | Analog | Input | RZC_VBAT | Voltage divider | 47k/10k, Zener clamp |
@@ -847,13 +847,15 @@ Note: GIO_A[4] is used for the TPS3823 WDI (watchdog feed), and GIO_B[1] is used
 | ECU | Power Source | Kill Relay Gate | Behavior on Relay Open |
 |-----|-------------|-----------------|----------------------|
 | CVC | 12V -> Nucleo LDO -> 3.3V | Not gated | Continues operating |
-| FZC | 12V -> Nucleo LDO -> 3.3V | Not gated | Continues operating (servos lose power) |
+| FZC | 12V -> Nucleo LDO -> 3.3V | Not gated | Continues operating (steering servo loses power) |
 | RZC | 12V -> Nucleo LDO -> 3.3V | Not gated | Continues operating (motor driver loses power) |
 | SC | 12V -> Dedicated LDO -> 3.3V | Not gated | Continues operating (controls relay) |
 | Steering servo | 12V actuator rail | **Gated** | Loses power (mechanical hold) |
-| Brake servo | 12V actuator rail | **Gated** | Loses power (mechanical hold) |
+| Brake servo | 12V, own fuse | Not gated | Stays powered, applied by the FZC |
 | BTS7960 | 12V actuator rail | **Gated** | Loses power (motor stops) |
 | Relay coil | 12V main rail | SC GIO_A[0] | De-energized = contacts open |
+
+**Changed 2026-12-25 (SD-01)**: the brake servo moved from the relay gated rail to its own fused supply. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-HSI-SEC8 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Section 8 provides critical cross-ECU integration information. The interrupt priority assignment table correctly places E-stop at highest priority (0) on CVC, with SysTick at priority 2 (required for FreeRTOS). The SC uses FIQ (highest) for ESM lockstep error, ensuring immediate relay de-energize. The power domain dependency table (Section 8.2) is the most critical cross-ECU information: it clearly shows that all ECU compute boards remain powered when the kill relay opens, but actuators (steering servo, brake servo, BTS7960) lose power. This is correct -- ECUs must continue operating to log DTCs and maintain safe state monitoring. The SC's independent power path (not gated by kill relay) is correctly documented. One observation: the CVC, FZC, and RZC are powered via "Nucleo LDO" which is the Nucleo-64 board's onboard 3.3V regulator powered from 12V -- this should be verified for adequate current capacity when all peripherals are active.

@@ -2,12 +2,13 @@
 document_id: XIL-PLAN-DSB
 title: "Plan: driver steering and service brake"
 version: "0.1"
-status: draft for the safety owner
+status: decisions accepted 2026-12-25 (SD-29)
 ---
 
 # Plan: driver steering and service brake
 
-**Status**: PENDING (no code; review by the safety owner is open)
+**Status**: PENDING (no code; D1 to D9 accepted 2026-12-25, SD-29: the software part may start; no parts are
+bought)
 **Created**: 2026-12-25
 **Goal**: step XP-51 of `docs/plans/plan-exploration-platform.md`: the driver steers and uses the service brake through
 the ECUs, and every existing safe-state reaction keeps priority.
@@ -247,17 +248,17 @@ The FZC codes for steering and brake stay. Internal event numbers come from the 
 
 ## 9. Decisions of the safety owner
 
-| ID | Question | Recommended answer |
-|---|---|---|
-| D1 | Which input sensors? | Four AS5048A on SPI1. Build and prove in software first; buying the parts (four sensor boards) is a separate purchase decision |
-| D2 | DBC scale or code scale? | Code follows the DBC (0.01 deg): the DBC is the single source and the message matrix agrees (`can-message-matrix.md:257`) |
-| D3 | Steering in a safe state with a healthy steering path? | Hold the last valid angle while moving, centre at standstill. Driver ignored. A steering fault keeps today's FZC reaction. This changes the present centre override |
-| D4 | Disagreeing brake channels: higher or lower value? | Higher: loss of braking is D, unintended braking is A |
-| D5 | Should the SC check driver brake against the FZC? | Not in this step. Record in the dependent failure analysis that braking has no independent monitor |
-| D6 | Keyboard driving in Godot? | Later, outside judged runs: it is not reproducible |
-| D7 | Accept 110 ms for a lost brake command against 50 ms of SG-004? | Accept for the bench platform as today (note 2 of the concept), recorded again for driver braking |
-| D8 | Are the ratings of HE-021 and HE-022 and the split of ASIL in 5.2 right? | Yes, subject to the dependent failure analysis |
-| D9 | Must the accelerator be released after braking? | Yes: no surprise start when the brake is released |
+| ID | Question | Recommended answer | Answer |
+|---|---|---|---|
+| D1 | Which input sensors? | Four AS5048A on SPI1. Build and prove in software first | accepted 2026-12-25 (SD-29), without the purchase of parts |
+| D2 | DBC scale or code scale? | Code follows the DBC (0.01 deg): the DBC is the single source and the message matrix agrees (`can-message-matrix.md:257`) | accepted 2026-12-25 (SD-29) |
+| D3 | Steering in a safe state with a healthy steering path? | Hold the last valid angle while moving, centre at standstill. Driver ignored. A steering fault keeps today's FZC reaction. This changes the present centre override | accepted 2026-12-25 (SD-29) |
+| D4 | Disagreeing brake channels: higher or lower value? | Higher: loss of braking is D, unintended braking is A | accepted 2026-12-25 (SD-29) |
+| D5 | Should the SC check driver brake against the FZC? | Not in this step. Record in the dependent failure analysis that braking has no independent monitor | accepted 2026-12-25 (SD-29) |
+| D6 | Keyboard driving in Godot? | Later, outside judged runs: it is not reproducible | accepted 2026-12-25 (SD-29) |
+| D7 | Accept 110 ms for a lost brake command against 50 ms of SG-004? | Accept for the bench platform as today (note 2 of the concept), recorded again for driver braking | accepted 2026-12-25 (SD-29) |
+| D8 | Are the ratings of HE-021 and HE-022 and the split of ASIL in 5.2 right? | Yes, subject to the dependent failure analysis | accepted 2026-12-25 (SD-29) |
+| D9 | Must the accelerator be released after braking? | Yes: no surprise start when the brake is released | accepted 2026-12-25 (SD-29) |
 
 ## 10. Steps
 

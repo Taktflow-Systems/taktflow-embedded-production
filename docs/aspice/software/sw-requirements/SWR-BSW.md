@@ -347,7 +347,7 @@ The Com module shall manage signal-level communication over CAN PDUs. The module
 
 (b) **Com_ReceiveSignal(SignalId, SignalDataPtr)**: Extract the signal value from the corresponding PDU receive buffer at the configured bit position and length. Return the most recently received value. If no valid message has been received, return the configured initial value.
 
-(c) **Com_MainFunctionTx()**: Called cyclically (every 10 ms). For each PDU whose transmit deadline has expired, call PduR_ComTransmit to queue the PDU for CAN transmission. Tx deadlines are configured per PDU (10 ms for control, 50 ms for heartbeat, 100 ms for status).
+(c) **Com_MainFunctionTx()**: Called cyclically (every 10 ms). For each PDU whose transmit deadline has expired, call PduR_ComTransmit to queue the PDU for CAN transmission. Tx deadlines are configured per PDU (10 ms for control, 20 ms for heartbeat (changed 2026-12-25 from 50 ms, SD-02, review open), 100 ms for status).
 
 (d) **Com_MainFunctionRx()**: Called cyclically (every 10 ms). For each PDU whose receive deadline has expired (no new message received within the configured timeout), set the PDU's timeout flag and notify the application via Com_CbkRxTOut(PduId).
 
@@ -447,7 +447,7 @@ The Dem module shall implement counter-based debouncing for DTC events. Each eve
 - **Verified by**: TC-BSW-036
 - **Status**: draft
 
-The Dem module shall persist the DTC database to non-volatile memory (dedicated flash sector) on the following events: (a) a DTC status byte changes (testFailed, confirmedDTC transitions), (b) the system transitions to SHUTDOWN (controlled shutdown), (c) a periodic save every 60 seconds during operation. On startup, the Dem shall read the persisted DTC database and restore all DTC entries with their status bytes, occurrence counters, aging counters, and freeze-frame data. The NVM storage shall use a dual-copy CRC-32 protected scheme (same as the vehicle state persistence in SSR-CVC-019) to protect against flash corruption.
+The Dem module shall persist the DTC database to non-volatile memory (dedicated flash sector) on the following events: (a) a DTC status byte changes (testFailed, confirmedDTC transitions), (b) the system transitions to SHUTDOWN (controlled shutdown), (c) a periodic save every 60 seconds during operation, (d) `Dem_ClearAllDTCs`: the cleared state is written (changed 2026-12-25, SD-26, review open). On startup, the Dem shall read the persisted DTC database and restore all DTC entries with their status bytes, occurrence counters, aging counters, and freeze-frame data. The NVM storage shall use a dual-copy CRC-32 protected scheme (same as the vehicle state persistence in SSR-CVC-019) to protect against flash corruption.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-BSW-020 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Traces to SYS-041 and TSR-037 are correct. The triple-trigger persistence strategy (status change, shutdown, periodic 60s) balances data safety with flash wear. The dual-copy CRC-32 scheme provides corruption detection and recovery, which is consistent with SSR-CVC-019. The startup restore of all DTC fields ensures fault history survives power cycles. The dedicated flash sector requirement must be reflected in the linker script (see assumption BSW-A-004). No gaps identified.
@@ -495,10 +495,10 @@ The BswM module shall manage mode-dependent behavior of the BSW and application 
 | R2 | Vehicle state received as DEGRADED | Apply torque limit 75%, apply speed limit 50%, activate BCM hazard lights |
 | R3 | Vehicle state received as LIMP | Apply torque limit 30%, apply speed limit 20%, activate BCM hazard lights |
 | R4 | Vehicle state received as SAFE_STOP | Disable motor PWM, enable brake servo maximum, command steering center |
-| R5 | Vehicle state received as SHUTDOWN | Disable all outputs, stop Com Tx except heartbeat, stop feeding watchdog |
+| R5 | Vehicle state received as SHUTDOWN | Disable all outputs, stop Com Tx except heartbeat; FZC and RZC keep feeding the watchdog (changed 2026-12-25, SD-30, review open) |
 | R6 | CAN bus-off detected | Execute R4 actions locally, suppress CAN Tx |
 | R7 | E-stop received | Execute R4 actions, set local state to SAFE_STOP |
-| R8 | Startup complete | Transition from INIT to RUN (if self-test passed) or SAFE_STOP (if self-test failed) |
+| R8 | Startup complete | Transition from INIT to RUN (if self-test passed; the vehicle state also needs the guard of SWR-CVC-009, SD-14) or SAFE_STOP (if self-test failed) |
 
 The BswM_MainFunction() shall be called every 10 ms to evaluate all rules and execute corresponding actions. The BswM shall accept mode indications from multiple sources: Com (vehicle state CAN message), CanIf (bus-off notification), application SWCs (local fault detection).
 

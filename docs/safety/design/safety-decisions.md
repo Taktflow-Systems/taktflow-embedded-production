@@ -146,6 +146,8 @@ Reading the code for this design changed three answers:
   derating 0. INIT waits; it does not become SAFE_STOP.
 - **Drive lost**: request of at least 5 percent sent, `Motor_Current` valid, `MotorEnable` 0, 5 cycles in a row. It
   covers a distrusted `Vehicle_State`, a critical battery and every other reason of the RZC.
+- **Battery that stays critical**: DEGRADED, LIMP and SAFE_STOP follow each other within 30 ms. LIMP cannot be driven then:
+  the RZC has switched the motor off (SWR-RZC-018), and SAFE_STOP applies the brake.
 - **Fault bits**: a steering or brake fault is present when the status message or the heartbeat of the FZC says so. A
   lost heartbeat keeps its own reaction.
 - **No way back**: `safety-goals.md` 6.2 names the ignition cycle as the only exit of SS-MOTOR-OFF, and FSR-019 allows only

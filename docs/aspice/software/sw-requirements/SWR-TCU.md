@@ -67,7 +67,8 @@ The TCU runs as a Docker container (Linux/POSIX) and accesses the CAN bus via So
 ### 3.3 UDS Addressing
 
 - **Functional addressing**: CAN ID 0x7DF (broadcast to all ECUs)
-- **Physical addressing to TCU**: CAN ID 0x604 (request), 0x644 (response)
+- **Physical addressing to TCU**: CAN ID 0x7E3 (request), 0x7EB (response)
+  (**Changed 2026-12-25 (SD-26)**: 0x604 and 0x644 to 0x7E3 and 0x7EB. Review of the new text by the safety owner is open.)
 - **Physical addressing per ECU**: CAN ID 0x600 (CVC), 0x601 (FZC), 0x602 (RZC), 0x603 (SC)
 - **Response IDs**: Request ID + 0x40 (e.g., 0x600 request -> 0x640 response)
 
@@ -83,7 +84,7 @@ The TCU runs as a Docker container (Linux/POSIX) and accesses the CAN bus via So
 - **Verified by**: TC-TCU-001
 - **Status**: draft
 
-The TCU software shall initialize a SocketCAN interface on startup by: (a) creating a raw CAN socket (AF_CAN, SOCK_RAW, CAN_RAW), (b) binding the socket to the vcan0 interface, (c) configuring CAN filters to accept: functional diagnostic requests (0x7DF), physical diagnostic requests (0x604), vehicle status messages (0x100, 0x301, 0x302, 0x303), heartbeat messages (0x010, 0x011, 0x012), DTC notification messages (0x400), and E-stop (0x001). If initialization fails, the TCU shall log an error and retry every 1 second up to 10 attempts.
+The TCU software shall initialize a SocketCAN interface on startup by: (a) creating a raw CAN socket (AF_CAN, SOCK_RAW, CAN_RAW), (b) binding the socket to the vcan0 interface, (c) configuring CAN filters to accept: functional diagnostic requests (0x7DF), physical diagnostic requests (0x7E3, changed 2026-12-25 from 0x604, SD-26, review open), vehicle status messages (0x100, 0x301, 0x302, 0x303), heartbeat messages (0x010, 0x011, 0x012), DTC notification messages (0x400), and E-stop (0x001). If initialization fails, the TCU shall log an error and retry every 1 second up to 10 attempts.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-TCU-001 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Traces to SYS-031 and SYS-037 are correct. The CAN filter set is comprehensive for a diagnostic gateway node. The filter includes both functional (0x7DF) and physical (0x604) UDS addressing, vehicle data messages for DID/PID serving, and ECU heartbeats. Note: the filter should also include physical addresses for ECU routing (0x600-0x603 per SWR-TCU-012) -- these appear to be missing from the filter list.
@@ -135,7 +136,7 @@ The TCU software shall implement UDS Clear Diagnostic Information (service ID 0x
 | 0xFFFFFF | Clear all DTCs |
 | 0x000000 to 0xFFFFFE | Clear specific DTC group (per SAE J2012 grouping) |
 
-On successful clearing, the TCU shall: (a) reset the fault status byte of matching DTCs to 0x00, (b) reset occurrence counters to 0, (c) remove freeze-frame data for cleared DTCs, (d) send positive response 0x54. Clearing requires Extended Diagnostic Session (0x03) with Security Access level 1 granted.
+On successful clearing, the TCU shall: (a) reset the fault status byte of matching DTCs to 0x00, (b) reset occurrence counters to 0, (c) remove freeze-frame data for cleared DTCs and write the cleared state to NVM (changed 2026-12-25, SD-26, review open), (d) send positive response 0x54. Clearing requires Extended Diagnostic Session (0x03) with Security Access level 1 granted.
 
 **Negative Response Codes (NRC)**:
 - 0x13 (incorrectMessageLengthOrInvalidFormat): Request length not equal to 4 bytes (SID + 3-byte group).
@@ -373,7 +374,7 @@ The TCU software shall respond to OBD-II PID requests (ISO 15031-5 / SAE J1979) 
 | 0x04 | - | Clear Emission-Related DTCs | Clear all | DTC database |
 | 0x09 | 0x02 | VIN | 17-char ASCII | NVM stored |
 
-OBD-II responses shall use CAN ID 0x644 (TCU response). Mode 0x01 PID 0x00 shall report the supported PID bitmask. Unsupported PIDs shall be silently ignored (no negative response per OBD-II convention).
+OBD-II responses shall use CAN ID 0x7EB (TCU response; changed 2026-12-25 from 0x644, SD-26, review open). Mode 0x01 PID 0x00 shall report the supported PID bitmask. Unsupported PIDs shall be silently ignored (no negative response per OBD-II convention).
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-TCU-010 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Trace to SYS-038 is correct. The PID table covers essential Mode 01 vehicle parameters plus Modes 03, 04, and 09 for DTC and VIN access. The OBD-II formulas (e.g., temp + 40, rpm * 4) follow SAE J1979 standard scaling. The silent ignore for unsupported PIDs is per OBD-II convention. One note: Mode 04 (Clear DTCs) via OBD-II does not appear to require Security Access, unlike UDS service 0x14 (SWR-TCU-003) -- clarify if OBD-II clearing should also require security gating or if it follows the less restrictive OBD-II convention.
@@ -417,13 +418,13 @@ The TCU software shall route incoming UDS diagnostic requests based on the CAN I
 | Receive CAN ID | Target | Action |
 |---------------|--------|--------|
 | 0x7DF | Functional (all ECUs) | TCU processes locally; forwards to physical ECUs if service requires hardware access |
-| 0x604 | Physical (TCU) | TCU processes locally |
+| 0x7E3 | Physical (TCU) | TCU processes locally |
 | 0x600 | Physical (CVC) | Forward to CVC via CAN (if CVC supports UDS) |
 | 0x601 | Physical (FZC) | Forward to FZC via CAN (if FZC supports UDS) |
 | 0x602 | Physical (RZC) | Forward to RZC via CAN (if RZC supports UDS) |
 | 0x603 | Physical (SC) | Not supported (SC is listen-only); return NRC 0x11 |
 
-For requests addressed to the TCU (0x604 or 0x7DF), the TCU shall process the request locally using its UDS service handlers. For requests addressed to physical ECUs (0x600-0x603), the TCU shall act as a diagnostic gateway and forward the request on the CAN bus, then relay the response back to the tester.
+For requests addressed to the TCU (0x7E3 or 0x7DF; changed 2026-12-25 from 0x604, SD-26, review open), the TCU shall process the request locally using its UDS service handlers. For requests addressed to physical ECUs (0x600-0x603), the TCU shall act as a diagnostic gateway and forward the request on the CAN bus, then relay the response back to the tester.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-TCU-012 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Trace to SYS-037 is correct. The routing table clearly defines all CAN IDs and their dispatch actions. The NRC 0x11 for SC (0x603) is correct since SC is listen-only. The gateway forwarding for CVC/FZC/RZC depends on open item TCU-O-003 (whether physical ECUs support local UDS). This is a critical architectural decision. The routing reinforces the earlier note that SWR-TCU-001 should include CAN IDs 0x600-0x603 in its filter list.

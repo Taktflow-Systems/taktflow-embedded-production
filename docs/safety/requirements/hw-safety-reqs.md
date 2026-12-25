@@ -241,11 +241,13 @@ The FZC hardware shall provide a PWM output for the brake servo actuator:
 
 1. **PWM output**: TIM2 channel 1 output on PA0, configured for 50 Hz servo PWM.
 2. **Timer capture input**: TIM2 channel 2 input on PA1 (or equivalent), connected to the TIM2 CH1 output via a resistor divider (for feedback measurement of actual PWM output).
-3. **Servo power**: Servo powered from the 6V regulated rail (separate from MCU 3.3V). A dedicated servo power regulator shall source at least 2A continuous.
+3. **Servo power**: Servo powered from the 6V regulated rail (separate from MCU 3.3V), fed from 12V through its own fuse and never behind the kill relay. A dedicated servo power regulator shall source at least 2A continuous.
 4. **Protection**: A 3A fast-blow fuse on the servo power line to protect against servo short circuit. A flyback diode across the servo power lines for inductive load protection.
 5. **Signal level**: PWM output at 3.3V logic level (compatible with standard servo signal input).
 
 **Rationale**: Timer capture feedback enables software verification that the PWM peripheral is producing the commanded output. Separate power rails for servo and MCU prevent servo faults from affecting MCU operation.
+
+**Changed 2026-12-25 (SD-01)**: the brake servo supply is made independent of the kill relay. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-HSR-FZC-002 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies brake servo PWM on TIM2 with timer capture feedback, separate 6V power rail (2A), fuse, and flyback protection. ASIL D is correct per TSR-015. The 85% DC is appropriate -- timer capture verifies PWM output but not servo mechanical response. The separate 6V power rail prevents servo faults from affecting MCU operation (spatial FFI for power). The 3A fuse provides overcurrent protection for servo short circuit. The resistor divider for capture feedback is a practical solution for PWM output verification. Traces to TSR-015 are consistent. No gaps identified.
@@ -367,13 +369,15 @@ The FZC hardware shall provide a piezo buzzer driven by a GPIO pin:
 The RZC hardware shall include an ACS723LLCTR-20AB-T Hall-effect current sensor in the motor supply path:
 
 1. **Placement**: In series with the motor supply line between the BTS7960 output and the motor. The sensor shall measure bidirectional current (positive = forward, negative = reverse).
-2. **Output**: Analog voltage output proportional to current (sensitivity: 100 mV/A for ACS723LLCTR-20AB-T 20A variant, zero-current output: VCC/2 = 1.65V), connected to ADC1 channel 1 (PA0).
+2. **Output**: Analog voltage proportional to current from a sensor that is linear to 40 A or more, supplied inside its data sheet range, output divided to 3.3 V, connected to ADC1 channel 1 (PA0). Until such a sensor is bought the ACS723LLCTR-20AB (a 5 V part) stays and an end reading counts as overcurrent.
 3. **Decoupling**: 100 nF capacitor on VCC pin and 1 nF capacitor on the output pin (for noise filtering without excessive bandwidth reduction, maintaining 80 kHz bandwidth).
 4. **ADC reference**: ADC VREF+ connected to a stable 3.3V reference (internal or external, accuracy +/- 1%).
 5. **PCB layout**: The ACS723 current path shall be on a wide trace (minimum 2 mm for 25A capacity) and the signal output trace shall be routed on a separate layer from the power trace.
 6. **Diverse backup**: The BTS7960 built-in current sense (IS pins) provides a secondary current measurement path with lower accuracy but independent from the ACS723.
 
 **Rationale**: Galvanic isolation between the high-current motor path and the MCU ADC input protects the MCU from motor faults. The ACS723 + BTS7960 combination provides diverse hardware for current monitoring.
+
+**Changed 2026-12-25 (SD-27)**: the 20 A ACS723 at 3.3 V to a sensor of 40 A or more at its own supply with a divider. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-HSR-RZC-001 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies ACS723 Hall-effect current sensor in the motor supply path with ADC connection, decoupling, PCB layout constraints, and BTS7960 IS pins as diverse backup. ASIL A is correct per TSR-006. The 95% DC is well-justified by galvanic isolation plus diverse BTS7960 backup. The PCB layout requirement (2 mm trace width for 25A, signal on separate layer from power) is important for noise immunity. HSR-A-003 correctly flags ACS723 temperature drift vs. the 20% cross-plausibility threshold. HSR-O-002 addresses the need to measure the actual sensitivity vs. temperature curve. The 1 nF output capacitor maintains 80 kHz bandwidth which is more than adequate for 1 kHz sampling. Traces to TSR-006 are consistent. No gaps identified.
@@ -518,14 +522,16 @@ The RZC hardware shall provide battery voltage measurement:
 The SC hardware shall provide a kill relay circuit controlled by GIO_A0 with the following characteristics:
 
 1. **Relay type**: Automotive-grade relay rated for 12V coil, 30A contact (minimum), with gold-flashed contacts for low contact resistance. SPST-NO (single-pole, single-throw, normally-open) configuration.
-2. **Energize-to-run**: The relay coil is energized when GIO_A0 = HIGH (via N-channel MOSFET). When the coil is energized, the relay contacts close, connecting the 12V power bus to the motor driver and servo circuits. When the coil is de-energized (GIO_A0 = LOW, SC power loss, or MOSFET failure), the relay contacts open, disconnecting actuator power. This is inherently fail-safe.
+2. **Energize-to-run**: The relay coil is energized when GIO_A0 = HIGH (via N-channel MOSFET). When the coil is energized, the relay contacts close, connecting the 12V power bus to the motor driver and the steering servo (the brake servo has its own fused supply, not through this relay). When the coil is de-energized (GIO_A0 = LOW, SC power loss, or MOSFET failure), the relay contacts open, disconnecting actuator power. This is inherently fail-safe.
 3. **MOSFET driver**: N-channel MOSFET (e.g., IRFZ44N, VDS >= 55V, RDS_on < 22 mohm) with gate connected to GIO_A0 via 100 ohm series resistor, drain connected to relay coil low side, source connected to ground. A 10k ohm pull-down resistor on the gate ensures the MOSFET is OFF (relay open) when GIO_A0 is floating or the SC is not powered.
 4. **Flyback diode**: 1N4007 (or equivalent fast recovery diode) across the relay coil for inductive kickback protection. The diode shall limit the coil de-energization time to less than 5 ms.
 5. **Relay dropout time**: The relay shall open within 10 ms of coil de-energization (verify with actual relay datasheet; typical automotive relay: 5-8 ms).
 6. **Contact monitoring**: Optional — a relay auxiliary contact or a voltage divider on the load side of the relay can provide software readback of the relay state. If implemented, this provides detection of a welded-contact failure.
-7. **Power path**: The relay shall be rated for the maximum system current (sum of motor driver + servo + auxiliary loads, estimated 30A peak).
+7. **Power path**: The relay shall be rated for the maximum system current (sum of motor driver + steering servo + auxiliary loads, estimated 30A peak).
 
 **Rationale**: The energize-to-run pattern is the gold standard for safety-critical power relays. Any failure of the SC (power loss, firmware hang, GPIO fault, MOSFET failure) results in the relay opening (safe state). The 10k ohm gate pulldown ensures the MOSFET is OFF during power-up sequencing before the SC firmware initializes GIO_A0.
+
+**Changed 2026-12-25 (SD-01)**: "motor driver and servo circuits" to motor driver and steering servo. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-HSR-SC-001 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies the kill relay circuit with energize-to-run design, MOSFET driver with gate pulldown, flyback diode, contact monitoring, and 30A rating. ASIL D is correct per TSR-029. The 99% DC is well-justified by the energize-to-run design (any SC failure = relay opens) plus GPIO readback. The residual risk (relay contacts welded closed) is correctly identified and documented in HSR-A-001 with FMEA reference. The 10k ohm gate pulldown is critical for power-up safety. The optional contact monitoring (item 6) should be made mandatory given ASIL D -- HSR-O-006 tracks this. The 10 ms relay dropout time should be verified on actual hardware (HSR-O-001). Traces to TSR-029 are consistent.
@@ -544,11 +550,13 @@ The SC hardware shall include a TPS3823DBVR external watchdog IC with the follow
 
 1. **Timeout**: CT capacitor for 1.6 second timeout (100 nF, same as other ECUs).
 2. **WDI connection**: Connected to a dedicated TMS570LC43x GIO pin.
-3. **RESET connection**: RESET output connected to the TMS570LC43x nRST pin with 100 nF debounce capacitor.
+3. **RESET connection**: RESET output connected to the TMS570LC43x nRST pin with 100 nF debounce capacitor. It shall not go to nPORRST: a watchdog reset has to give kill reason 11, not look like a power-on.
 4. **Power supply**: VDD on the 3.3V rail with 100 nF decoupling.
 5. **Independence from lockstep**: The TPS3823 provides an independent reset mechanism for faults not detected by the TMS570 lockstep CPU (e.g., clock failure affecting both cores simultaneously, or an oscillator fault that causes both cores to fail identically).
 
 **Rationale**: The external watchdog complements the TMS570 lockstep. Lockstep detects computation errors (cycle-by-cycle comparison). The TPS3823 detects hang conditions (no toggle within timeout). Together they cover complementary fault classes.
+
+**Changed 2026-12-25 (SD-28)**: nRST is stated as the only allowed reset pin. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-HSR-SC-002 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies TPS3823 external watchdog for the TMS570LC43x with the same timeout and configuration as other ECUs. ASIL D is correct per TSR-032. The 85% DC is consistent with other ECU watchdogs. The rationale correctly explains the complementary fault coverage: lockstep detects computation errors, TPS3823 detects hang/clock faults. Item 5 is important -- the TPS3823 catches faults that affect both lockstep cores simultaneously (e.g., common clock failure). The TMS570 nRST connection should be verified against TI reference design for compatibility with the lockstep reset behavior. Traces to TSR-032 are consistent. No gaps identified.
@@ -639,9 +647,11 @@ The SC hardware shall have a power supply path that is independent of the kill r
 2. **Regulator**: A dedicated 3.3V linear regulator (e.g., LM1117-3.3) for the SC, separate from the zone ECU regulators.
 3. **Brown-out detection**: The TMS570LC43x internal supply monitor shall be enabled to detect undervoltage on the 1.2V core rail and 3.3V I/O rail. Undervoltage shall trigger ESM and lockstep-like reset behavior.
 4. **Reverse polarity protection**: A series Schottky diode or P-channel MOSFET on the 12V input to the SC regulator.
-5. **Kill relay isolation**: The kill relay shall only control power to the motor driver and servo circuits, never to the SC. The SC shall be powered as long as the 12V battery is connected.
+5. **Kill relay isolation**: The kill relay shall only control power to the motor driver and the steering servo, never to the SC or the brake servo. The SC shall be powered as long as the 12V battery is connected.
 
 **Rationale**: SC power independence is essential: the SC must remain operational to log DTCs and indicate faults via LEDs after it has opened the kill relay. If the SC lost power when the relay opened, it could not maintain the safe state or provide post-fault diagnostics.
+
+**Changed 2026-12-25 (SD-01)**: the brake servo is taken off the relay. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-HSR-SC-006 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies SC power supply independence from the kill relay, with dedicated 3.3V regulator, brown-out detection, reverse polarity protection, and kill relay isolation. ASIL D is correct per TSR-029/TSR-030. The 90% DC is appropriate -- independent power with brown-out detection provides high coverage, with the residual being complete battery disconnection (which is outside the system boundary). The key architectural insight is that the SC must remain powered after opening the kill relay -- otherwise it could not maintain fault indication or log DTCs. The reverse polarity protection (Schottky or MOSFET) prevents damage from incorrect battery connection during initial hardware assembly. Traces to TSR-029 and TSR-030 are consistent. No gaps identified.

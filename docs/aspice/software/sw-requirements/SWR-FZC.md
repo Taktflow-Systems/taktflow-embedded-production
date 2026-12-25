@@ -90,7 +90,7 @@ The FZC software shall compare the commanded steering angle (received from CVC v
 - **Verification method**: Unit test + fault injection
 - **Status**: draft
 
-The FZC software shall check every steering angle reading for: (a) mechanical range violation (outside -45 to +45 degrees for 2 consecutive cycles = range fault), (b) slew rate violation (change exceeding 3.6 degrees per 10 ms cycle, equivalent to 360 degrees/second = rate fault), (c) AS5048A diagnostic register check every 100 ms for magnetic field or CORDIC errors. On any fault, invoke return-to-center (SWR-FZC-004) and log a DTC.
+The FZC software shall check every steering angle reading for: (a) mechanical range violation (outside -45 to +45 degrees, or a failed SPI reading, for 3 consecutive cycles (30 ms) = fault that disables the servo until a restart, the last angle held meanwhile; changed 2026-12-25 from 2 cycles, SD-10, review open), (b) slew rate violation (change exceeding 3.6 degrees per 10 ms cycle, equivalent to 360 degrees/second = rate fault), (c) AS5048A diagnostic register check every 100 ms for magnetic field or CORDIC errors. On any fault, invoke return-to-center (SWR-FZC-004) and log a DTC.
 
 ---
 
@@ -174,7 +174,9 @@ The FZC software shall command the steering servo via TIM1 channel 1 PWM at 50 H
 - **Verification method**: PIL + hardware test
 - **Status**: draft
 
-The FZC software shall command the brake servo via TIM2 channel 1 PWM at 50 Hz. The duty cycle shall map linearly: 0% braking = 1.0 ms pulse (5% duty at 50 Hz), 100% braking = 2.0 ms pulse (10% duty at 50 Hz). The software shall read back the TIM2 input capture register to measure the actual output pulse width. If |commanded - measured| duty cycle exceeds 2% for 3 consecutive cycles (30 ms), the software shall declare a brake PWM fault.
+The FZC software shall command the brake servo via TIM2 channel 1 PWM at 50 Hz. The duty cycle shall map linearly: 0% braking = 1.0 ms pulse (5% duty at 50 Hz), 100% braking = 2.0 ms pulse (10% duty at 50 Hz). The software shall read back the TIM2 input capture register to measure the actual output pulse width. The expected position follows a slow healthy servo (up to 50 ms behind the command, at least 1% per cycle), for every command. If |expected - measured| exceeds 2% for 3 consecutive cycles (30 ms), the software shall declare a brake PWM fault; a stuck servo is found within 200 ms.
+
+**Changed 2026-12-25 (SD-21)**: command compared directly to comparison with the servo travel model. Review of the new text by the safety owner is open.
 
 ---
 
@@ -213,7 +215,7 @@ The FZC software shall maintain a timestamp of the last valid brake command CAN 
 - **Verification method**: SIL + fault injection
 - **Status**: draft
 
-When the FZC detects a brake servo fault (SWR-FZC-009 PWM mismatch), the software shall transmit both a brake fault CAN message (SWR-FZC-010) and a motor cutoff request CAN message (CAN ID 0x211, E2E protected) within 10 ms. The motor cutoff request shall contain: request type (motor_cutoff = 0x01), reason (brake_fault = 0x02), alive counter (4-bit), CRC-8 (8-bit). The FZC shall continue transmitting the motor cutoff request every 10 ms until the CVC acknowledges receipt or CAN timeout occurs.
+When the FZC detects a brake servo fault (SWR-FZC-009 PWM mismatch), the software shall transmit both a brake fault CAN message (SWR-FZC-010) and a motor cutoff request CAN message (CAN ID 0x211, E2E protected) within 10 ms. The motor cutoff request shall contain: request type (motor_cutoff = 0x01), reason (brake_fault = 0x00, as in the DBC; changed 2026-12-25 from 0x02, SD-25, review open), alive counter (4-bit), CRC-8 (8-bit). The FZC shall continue transmitting the motor cutoff request every 10 ms until the CVC acknowledges receipt or CAN timeout occurs.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-FZC-009-012 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Brake servo requirements SWR-FZC-009 through SWR-FZC-012 cover PWM output with feedback, fault CAN notification, auto-brake on CAN timeout, and loss-of-braking motor cutoff request. All four requirements are correctly ASIL D given the braking safety criticality. The PWM feedback via TIM2 input capture readback (SWR-FZC-009) is a solid diagnostic mechanism with a concrete 2% / 30 ms debounce threshold. Auto-brake on 100 ms CAN timeout (SWR-FZC-011) with a latching release requiring 5 consecutive valid messages is appropriately conservative. SWR-FZC-012 adds defense-in-depth by requesting motor cutoff from CVC when braking fails. Traces to SYS-014/015/016 and TSR-015/016/017 are consistent with the braking safety chain. Minor note: SWR-FZC-010 is marked QM in the ASIL distribution table (Section 18.2) but its traces include TSR-016 and SSR-FZC-009 -- this should be reviewed for ASIL consistency.
@@ -250,11 +252,13 @@ The FZC software shall evaluate the lidar distance against three compile-time co
 | Zone | Threshold | Brake Command | CAN Action | Buzzer |
 |------|-----------|---------------|------------|--------|
 | Emergency | <= 20 cm | 100% | Motor cutoff request (0x211) | Continuous |
-| Braking | <= 50 cm | 50% | Speed reduction (0x220) | Fast beep |
-| Warning | <= 100 cm | None | Warning CAN (0x220) | Single beep |
-| Clear | > 100 cm | Per CVC command | None | Silent |
+| Braking | <= max(50, 20 + v/4 + v*v/500) cm, v in cm/s, at most 400 cm | 50% | Speed reduction (0x220) | Fast beep |
+| Warning | <= braking zone + 50 cm, at least 100 cm | None | Warning CAN (0x220) | Single beep |
+| Clear | beyond the warning zone | Per CVC command | None | Silent |
 
-The software shall always act on the most critical (smallest distance) zone.
+The software shall always act on the most critical (smallest distance) zone. The speed v is `Motor_Status.MotorSpeed_RPM` (the FZC receives it); lost for 300 ms, the braking zone is 400 cm.
+
+**Changed 2026-12-25 (SD-18)**: fixed 50 cm and 100 cm to zones that follow the speed. Review of the new text by the safety owner is open.
 
 ---
 
@@ -280,7 +284,9 @@ The FZC software shall check each valid lidar frame for: (a) range: distance bel
 - **Verification method**: Unit test + SIL
 - **Status**: draft
 
-On any lidar fault (timeout, range, stuck, signal strength), the FZC software shall: (a) substitute distance = 0 cm (triggers emergency zone per SWR-FZC-014), (b) log a DTC via Dem with fault type and last valid reading, (c) if fault persists for 200 consecutive cycles (2 seconds), transmit a degradation request to CVC via CAN. The safe default of 0 cm is fail-closed: sensor failure causes the system to assume the worst case (obstacle at minimum distance).
+On any lidar fault (timeout, range, stuck, signal strength), the FZC software shall: (a) substitute distance = 0 cm (triggers emergency zone per SWR-FZC-014), (b) log a DTC via Dem with fault type and last valid reading, (c) if fault persists for 200 consecutive cycles (2 seconds), transmit a degradation request to CVC via CAN. The safe default of 0 cm is fail-closed: sensor failure causes the system to assume the worst case (obstacle at minimum distance). Bad frames count +2 and good frames -1, a fault at 6; the degradation request ends after 2 s of good frames. The distance is the median of 3 readings; the brake is released after 500 ms and 10 cm.
+
+**Changed 2026-12-25 (SD-22)**: confirmation, 2 s recovery, median and release values added as built. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-FZC-013-016 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Lidar requirements SWR-FZC-013 through SWR-FZC-016 cover UART frame reception, graduated response logic, plausibility checks, and fault safe-default substitution. All four are correctly ASIL C, consistent with lidar being a supplemental safety function (not primary braking/steering). The DMA-based UART reception (SWR-FZC-013) is appropriate for avoiding CPU polling overhead. The graduated response table (SWR-FZC-014) with compile-time static assertions enforcing emergency < braking < warning is a well-designed invariant check. Stuck sensor detection (SWR-FZC-015) with a 50-count / 500 ms threshold is reasonable. The fail-closed safe default of 0 cm (SWR-FZC-016) correctly triggers the worst-case emergency zone, which is the right design for an obstacle detection sensor failure. Traces to SYS-017/018/019/020 and TSR-018/019/020/021 are consistent.
@@ -373,7 +379,7 @@ The FZC software shall implement the E2E protection receive function identically
 - **Verification method**: SIL + integration test
 - **Status**: draft
 
-The FZC software shall transmit a heartbeat CAN message on CAN ID 0x011 every 50 ms (tolerance +/- 5 ms). Payload: ECU ID (0x02, 8-bit), operating mode (4-bit), fault status bitmask (8-bit: bit 0 = steering fault, bit 1 = brake fault, bit 2 = lidar fault, bit 3 = CAN fault, bits 4-7 reserved), alive counter (4-bit), CRC-8 (8-bit). Total: 4 bytes.
+The FZC software shall transmit a heartbeat CAN message on CAN ID 0x011 every 20 ms (tolerance +/- 5 ms; changed 2026-12-25 from 50 ms, SD-02, review open). Payload: ECU ID (0x02, 8-bit), operating mode (4-bit), fault status bitmask (8-bit: bit 0 = steering fault, bit 1 = brake fault, bit 2 = lidar fault, bit 3 = CAN fault, bits 4-7 reserved), alive counter (4-bit), CRC-8 (8-bit). Total: 4 bytes.
 
 ---
 
@@ -405,7 +411,7 @@ The FZC software shall suppress heartbeat transmission under the same conditions
 - **Verification method**: Unit test + fault injection + PIL
 - **Status**: draft
 
-The FZC software shall toggle the TPS3823 WDI pin under the same four-condition check as SWR-CVC-023: main loop complete, stack canary intact, RAM test passed, CAN not bus-off. The toggle shall alternate HIGH/LOW each iteration.
+The FZC software shall toggle the TPS3823 WDI pin under the same four-condition check as SWR-CVC-023: main loop complete, stack canary intact, RAM test passed, CAN not bus-off. The toggle shall alternate HIGH/LOW each iteration. No other condition stops the feed, not SHUTDOWN and not a steering or brake fault (changed 2026-12-25, SD-30, review open).
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-FZC-023 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Watchdog requirement SWR-FZC-023 is correctly ASIL D, consistent with the external watchdog being a last-resort safety mechanism. The four-condition check (main loop, stack canary, RAM test, CAN status) before toggling the TPS3823 WDI mirrors the CVC approach in SWR-CVC-023, ensuring design consistency across zone ECUs. The alternating HIGH/LOW toggle pattern ensures the watchdog detects a stuck GPIO as well as a stuck main loop. Traces to SYS-027, TSR-031, and SSR-FZC-020 are consistent with the watchdog safety chain.
@@ -424,7 +430,9 @@ The FZC software shall toggle the TPS3823 WDI pin under the same four-condition 
 - **Verification method**: SIL + fault injection
 - **Status**: draft
 
-The FZC software shall detect CAN bus loss using the same criteria as SWR-CVC-024 (bus-off, 200 ms silence, error warning sustained 500 ms). On CAN bus loss, the FZC shall: (a) apply auto-brake (100% per SWR-FZC-011), (b) command steering to center (per SWR-FZC-004), (c) activate continuous buzzer. The FZC shall not attempt CAN recovery -- it shall maintain the safe state until power cycle.
+The FZC software shall detect CAN bus loss using the same criteria as SWR-CVC-024 (bus-off, 200 ms silence, error warning sustained 500 ms). On CAN bus loss, the FZC shall: (a) apply auto-brake (100% per SWR-FZC-011), (b) command steering to center (per SWR-FZC-004), (c) activate continuous buzzer. The controller may send again after the bus-off recovery of the CAN protocol (SWR-BSW-004); motor and brake stay latched until power cycle. Before the first frame, silence is judged 2 s after start (HIL builds: 10 s).
+
+**Changed 2026-12-25 (SD-15, SD-16)**: "no recovery" to sending again with latched actuators; start-up time 2 s. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-FZC-024 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** CAN recovery requirement SWR-FZC-024 is correctly ASIL C. The three-pronged safe reaction on CAN bus loss (auto-brake + steering center + continuous buzzer) is comprehensive and appropriate for the FZC's role as the front zone actuator controller. The decision not to attempt CAN recovery (maintain safe state until power cycle) is conservative and correct for a safety-critical zone controller -- recovery attempts could introduce unpredictable behavior. The use of identical detection criteria as SWR-CVC-024 ensures consistent bus loss detection across ECUs. Traces to SYS-034, TSR-038, and SSR-FZC-021 are consistent.
@@ -498,7 +506,7 @@ The FZC software shall transmit the following CAN messages:
 
 | CAN ID | Content | Period | DLC | E2E |
 |--------|---------|--------|-----|-----|
-| 0x011 | FZC heartbeat | 50 ms | 4 | Yes |
+| 0x011 | FZC heartbeat | 20 ms (SD-02, 2026-12-25) | 4 | Yes |
 | 0x210 | Brake fault notification | Event-driven | 4 | Yes |
 | 0x211 | Motor cutoff / steering fault | Event-driven | 6 | Yes |
 | 0x220 | Lidar warning | Event-driven | 4 | Yes |
@@ -549,7 +557,7 @@ The FZC RTOS (FreeRTOS) scheduler shall configure the following runnables:
 | Swc_BrakeMonitor | 10 ms | High (2) | 300 us | D |
 | Swc_LidarMonitor | 10 ms | High (2) | 400 us | C |
 | Swc_CanReceive | 10 ms | High (2) | 300 us | D |
-| Swc_HeartbeatTransmit | 50 ms | Medium (3) | 200 us | C |
+| Swc_HeartbeatTransmit | 20 ms (SD-02, 2026-12-25) | Medium (3) | 200 us | C |
 | Swc_WatchdogFeed | 100 ms | Medium (3) | 100 us | D |
 | Swc_BuzzerDriver | 10 ms | Low (4) | 100 us | QM |
 

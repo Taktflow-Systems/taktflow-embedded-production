@@ -160,7 +160,7 @@ All seven ECU nodes (CVC, FZC, RZC, SC, BCM, ICU, TCU) and the Raspberry Pi gate
 | SC listen-only mode | SC CAN is in listen-only (silent) mode via DCAN TEST register bit 3. SC cannot transmit on the bus, therefore SC cannot corrupt the bus or contribute to bus overload. SC monitoring is a passive observer. | High -- SC independence from bus failure is preserved for monitoring function. SC can detect bus silence and activate kill relay. |
 | E2E protection | CRC-8 + alive counter + data ID on all safety-critical messages (SM-004). Detects corruption, loss, delay, and repetition. | High -- for message-level faults. Does not help with total bus loss (detected via timeout instead). |
 | Timeout-based safe defaults | Every receiving ECU implements CAN message timeout with safe default: RZC (torque = 0), FZC (auto-brake + steer-center), CVC (transition to SAFE_STOP). | High -- each ECU independently achieves a safe state on CAN timeout. |
-| Kill relay backup | SC detects CAN silence (all heartbeats missing) within 200 ms and opens kill relay, removing all actuator power. | High -- ultimate hardware-enforced safe state. |
+| Kill relay backup | SC detects CAN silence (all heartbeats missing) within 80 ms (SD-02) and opens kill relay, removing motor and steering power; the brake servo stays powered (SD-01). | High -- ultimate hardware-enforced safe state. |
 | CAN ID priority assignment | Safety-critical messages (E-stop: 0x001, heartbeats: 0x010-0x013) use highest CAN priority (lowest ID numbers). Less likely to be starved by bus overload. | Moderate -- helps with bus overload but not total bus loss. |
 
 #### 6.1.5 Residual Risk Assessment
@@ -168,7 +168,7 @@ All seven ECU nodes (CVC, FZC, RZC, SC, BCM, ICU, TCU) and the Raspberry Pi gate
 **Total CAN bus loss** (wire break, short-to-ground, dual termination failure):
 - All ECUs detect CAN timeout within their configured timeout periods (100-200 ms).
 - All ECUs transition to safe defaults (torque=0, auto-brake, steer-center).
-- SC opens kill relay within 200 ms + debounce.
+- SC opens kill relay 80 ms after the last heartbeat (SD-02, 2026-12-25); the FZC brakes on the lost command.
 - System enters SHUTDOWN within 300 ms of total CAN loss.
 
 **Residual risk**: During the 100-200 ms detection window, each ECU operates with its last received commands. If the last torque command was non-zero, the motor continues running for up to 200 ms. At maximum platform speed (assumed 30 km/h = 8.3 m/s), 200 ms = 1.7 m of travel. FZC auto-brake reduces this distance after 100 ms.
@@ -239,20 +239,24 @@ Loss of 12V removes power from all components. All safety goals are affected.
 
 | Mitigation | Mechanism | Effectiveness |
 |------------|-----------|---------------|
-| **Energize-to-run relay pattern** | Kill relay is wired as normally-open, energized by SC to close. Loss of 12V de-energizes relay, which opens, removing power from motor and servos. This means 12V loss = safe state (all actuators de-powered). | **High** -- 12V loss is inherently safe by design. |
+| **Energize-to-run relay pattern** | Kill relay is wired as normally-open, energized by SC to close. Loss of 12V de-energizes relay, which opens, removing power from motor and steering servo. The brake servo has its own fused supply and does not pass the relay (SD-01, 2026-12-25). Loss of the whole 12V supply removes motor torque and braking alike. | **Partial** -- no driven motion, but nothing brakes. |
 | SC power path independence | SC's 3.3V supply is derived from the TMS570 LaunchPad's onboard regulator, which is powered from the same 12V rail. However, the SC's kill relay control GPIO defaults to LOW on power loss (relay opens). | Moderate -- SC loses power simultaneously, but relay behavior is correct (opens on power loss). |
 | ECU brown-out detection | STM32G474RE and TMS570LC43x have internal brown-out detection (BOD/POR). If voltage drops below threshold, MCU enters reset rather than operating in undefined state. | High -- prevents undefined MCU behavior during power dip. |
-| No 12V battery buffer | The system does not have a battery buffer or supercapacitor to ride through 12V dropouts. This is a deliberate design choice: power loss = instant safe state, no need to ride through. | Acceptable -- power loss is safe by design. |
+| No 12V battery buffer | The system does not have a battery buffer or supercapacitor to ride through 12V dropouts. This is a deliberate design choice for motor torque; braking is lost with it (accepted risk, SD-01). | Accepted risk. |
 
 #### 6.3.5 Residual Risk Assessment
 
-**12V supply loss**: All components lose power simultaneously. The kill relay opens (safe state). Motor stops (no power). Servos coast to neutral (no power). ECUs reset (BOD). This is a safe condition.
+**12V supply loss**: All components lose power simultaneously. The kill relay opens. Motor stops (no power). Servos coast to neutral (no power), so **nothing brakes**. ECUs reset (BOD). Accepted for the demonstrator (SD-01, SG-004, ASIL D) until a brake holds without supply.
+
+**Brake independence (D5, 2026-12-25)**: braking has no independent monitor. The SC receives no brake frame and can no longer release or remove a brake by opening the relay; a brake applied by mistake stays applied (SG-005, ASIL A, braking wins over release).
+
+**Changed 2026-12-25 (SD-01, SD-29)**: brake servo on its own supply; meaning of a lost 12 V supply; no brake monitor. Review of the new text by the safety owner is open.
 
 **12V voltage sag (brownout, not full loss)**: Partial voltage reduction could cause MCU brownouts (reset) while motor/servos remain partially powered. MCU reset triggers external watchdog timeout and SC heartbeat loss. SC opens kill relay. Motor/servo power removed.
 
-**Residual risk**: Minimal. 12V loss is inherently safe due to the energize-to-run relay pattern. Partial brownout is covered by BOD + SC heartbeat monitoring. The only concern is a very narrow voltage range where MCUs are impaired but relay remains energized (marginal voltage). Mitigation: relay coil voltage is specified with dropout voltage well above MCU BOD threshold.
+**Residual risk**: 12V loss removes braking (see above); driven motion is excluded by the energize-to-run relay. Partial brownout is covered by BOD + SC heartbeat monitoring. The only concern is a very narrow voltage range where MCUs are impaired but relay remains energized (marginal voltage). Mitigation: relay coil voltage is specified with dropout voltage well above MCU BOD threshold.
 
-**Acceptance**: Residual risk is acceptable. The energize-to-run pattern converts power loss from a hazard into an inherent safe state.
+**Acceptance**: Accepted for the demonstrator only, with the brake loss named above as the open point.
 
 ---
 
@@ -467,7 +471,7 @@ System enters SHUTDOWN -- safe but unnecessary availability loss
 | Stage | Detection | Mechanism | Time to Detect |
 |-------|-----------|-----------|---------------|
 | 1 | Babbling node | CAN protocol bus-off mechanism (128 error frames = bus-off, ~2 ms at 500 kbps). | ~2 ms |
-| 2 | Heartbeat delays | SM-019: Heartbeat timeout (150 ms + 50 ms debounce = 200 ms). | 200 ms |
+| 2 | Heartbeat delays | SM-019: Heartbeat timeout (60 ms + 20 ms confirmation = 80 ms, SD-02). | 80 ms |
 | 3 | SC evaluates bus state | SC monitors total bus activity pattern. If SC sees messages from the babbling node but not from others, it can distinguish babbling from total bus failure. | Implementation-dependent |
 
 #### 7.2.3 Mitigation Effectiveness
@@ -661,7 +665,7 @@ CVC stuck in INIT prevents all driving. This is a fail-safe condition (no motion
 | CF-ID | Primary Mitigation | Coverage Rating | Secondary Mitigation | Combined Coverage |
 |-------|-------------------|-----------------|---------------------|-------------------|
 | CF-001 | RZC overcurrent cutoff (SM-002) | High (95%) | BTS7960 HW overcurrent (43A) | Very High (99.5%) |
-| CF-002 | CAN bus-off mechanism (~2 ms) | Very High (99%) | SC heartbeat debounce (50 ms) | Very High (99.9%) |
+| CF-002 | CAN bus-off mechanism (~2 ms) | Very High (99%) | SC heartbeat confirmation (20 ms, SD-02) | Very High (99.9%) |
 | CF-003 | Graduated lidar response | High (90%) | Brake ramp limiting | High (95%) |
 | CF-004 | Overcurrent debounce (10 ms) | High (95%) | Controlled stop coordination | Very High (99%) |
 | CF-005 | INIT timeout (5 seconds) | High (95%) | External watchdog (TPS3823, 1.6 s) | Very High (99%) |

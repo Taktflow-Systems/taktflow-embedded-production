@@ -184,7 +184,7 @@ The derating shall include a 10 degree C hysteresis on recovery (motor re-enable
 - **Allocation**: FZC
 - **Status**: draft
 
-The system shall continuously monitor the steering angle feedback sensor (AS5048A) and detect a steering position fault when any of the following conditions persist for more than 50 ms:
+The system shall continuously monitor the steering angle feedback sensor (AS5048A) and detect a steering position fault when any of the following conditions persist for more than 50 ms (conditions 1 and 3) or for three readings in a row, 30 ms (conditions 2 and 4; then the servo is disabled until a restart):
 
 1. The absolute difference between the commanded steering angle and the measured steering angle exceeds 5 degrees.
 2. The measured steering angle is outside the valid mechanical range (-45 to +45 degrees).
@@ -192,6 +192,8 @@ The system shall continuously monitor the steering angle feedback sensor (AS5048
 4. The SPI communication with the steering angle sensor fails (CRC error, timeout, or no response).
 
 **Rationale**: Steering angle feedback is the primary means of detecting servo runaway, mechanical binding, or sensor failure. The 50 ms debounce prevents false detection from transient servo oscillation during normal position tracking. The 5-degree threshold accounts for servo settling time and mechanical compliance.
+
+**Changed 2026-12-25 (SD-10)**: one bad reading could disable the servo, now three in a row (30 ms). Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-FSR006 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement is comprehensive with four distinct fault detection conditions (position error, range, slew rate, SPI comms), each verifiable. ASIL D is correct for SG-003 (unintended steering). The 50 ms debounce and 5-degree threshold are reasonable for servo tracking dynamics. Traces down to TSR-010 and TSR-011 are consistent. Concern: with only a single AS5048A sensor on steering (unlike dual pedal sensors), the diagnostic coverage relies heavily on command-vs-feedback comparison. Consider whether this single-sensor approach meets ASIL D SPFM requirements or if ASIL decomposition should be formally documented.
@@ -296,13 +298,15 @@ The system shall autonomously apply maximum braking force if no valid brake comm
 
 The system shall continuously monitor the forward distance via the TFMini-S lidar sensor and implement a graduated response based on three distance thresholds:
 
-1. **Warning zone** (calibratable, default: 100 cm): The system shall activate an audible warning (buzzer) and transmit a warning CAN message to the CVC.
-2. **Braking zone** (calibratable, default: 50 cm): The system shall request speed reduction via CAN and apply partial braking.
+1. **Warning zone** (50 cm before the braking zone, at least 100 cm): The system shall activate an audible warning (buzzer) and transmit a warning CAN message to the CVC.
+2. **Braking zone** (speed dependent: d = max(50, 20 + v/4 + v*v/500) cm with v in cm/s, at most 400 cm): The system shall request speed reduction via CAN and apply partial braking.
 3. **Emergency zone** (calibratable, default: 20 cm): The system shall request immediate motor cutoff via CAN and apply maximum braking force.
 
-The distance thresholds shall be adjustable at compile time and shall maintain the relationship: emergency < braking < warning.
+The distance thresholds shall be adjustable at compile time and shall maintain the relationship: emergency < braking < warning. The speed comes from `Motor_Status.MotorSpeed_RPM`; when it is lost for 300 ms, the braking zone is 400 cm.
 
 **Rationale**: Graduated response provides proportional reaction to obstacle proximity. Warning allows the operator to react. Partial braking provides automated assistance. Emergency braking is the last resort to prevent collision. Compile-time adjustability allows tuning for different demonstration environments.
+
+**Changed 2026-12-25 (SD-18)**: fixed 100 cm and 50 cm to distances that follow the speed. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-FSR011 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement is verifiable with three clearly defined distance thresholds (100/50/20 cm) and corresponding graduated responses. ASIL C is appropriate for SG-007 trace. The invariant constraint (emergency < braking < warning) prevents misconfiguration. Traces down to TSR-018 and TSR-019 are consistent. The compile-time adjustability is reasonable for a demonstration platform. Consider whether runtime-adjustable thresholds would be needed for different operational scenarios, and if so, what validation safeguards would be required.
@@ -377,9 +381,11 @@ Safety-critical CAN messages include: pedal position, torque request, torque sta
 - **Allocation**: CVC, FZC, RZC
 - **Status**: draft
 
-Each zone ECU (CVC, FZC, RZC) shall transmit a heartbeat CAN message at a fixed interval of 50 ms (tolerance: +/- 5 ms). The heartbeat message shall include the ECU identifier, the alive counter, the current operating mode, and a CRC-8 for E2E protection.
+Each zone ECU (CVC, FZC, RZC) shall transmit a heartbeat CAN message at a fixed interval of 20 ms (tolerance: +/- 5 ms). The heartbeat message shall include the ECU identifier, the alive counter, the current operating mode, and a CRC-8 for E2E protection.
 
-**Rationale**: Heartbeat messages enable the Safety Controller to detect ECU failures (processor hang, CAN transceiver fault, power loss). The 50 ms interval provides detection within 150 ms (3 missed heartbeats). The operating mode field enables the SC to verify that all ECUs are in the expected state.
+**Rationale**: Heartbeat messages enable the Safety Controller to detect ECU failures (processor hang, CAN transceiver fault, power loss). The 20 ms interval provides detection within 60 ms (two lost heartbeats are tolerated in a row). The operating mode field enables the SC to verify that all ECUs are in the expected state.
+
+**Changed 2026-12-25 (SD-02)**: heartbeat period 50 ms to 20 ms, detection 150 ms to 60 ms. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-FSR014 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement is verifiable with clear interval (50 ms +/- 5 ms), message content (ECU ID, alive counter, mode, CRC-8), and allocation to all zone ECUs. ASIL C is appropriate for SG-008 (independent monitoring). The E2E protection on heartbeat messages is correct. Traces down to TSR-025 and TSR-026 are consistent. The 50 ms interval enabling 150 ms detection (3 missed heartbeats) is well-reasoned for the architecture. No gaps identified.
@@ -395,13 +401,15 @@ Each zone ECU (CVC, FZC, RZC) shall transmit a heartbeat CAN message at a fixed 
 - **Allocation**: SC
 - **Status**: draft
 
-The Safety Controller shall independently monitor the heartbeat CAN messages from each zone ECU (CVC, FZC, RZC) and detect a heartbeat timeout when no valid heartbeat message (passing E2E check) is received from any single ECU within 150 ms (3 times the heartbeat interval). On heartbeat timeout detection, the SC shall:
+The Safety Controller shall independently monitor the heartbeat CAN messages from each zone ECU (CVC, FZC, RZC) and detect a heartbeat timeout when no valid heartbeat message (passing E2E check) is received from any single ECU within 60 ms (3 times the heartbeat interval). On heartbeat timeout detection, the SC shall:
 
 1. Illuminate the fault LED corresponding to the failed ECU.
-2. Wait for a confirmation period of 50 ms (to avoid false triggers from CAN bus contention).
+2. Wait for a confirmation period of 20 ms (to avoid false triggers from CAN bus contention).
 3. If the heartbeat is still absent after the confirmation period, de-energize the kill relay (open circuit), forcing the system into the safe state.
 
-**Rationale**: The 150 ms timeout (3 missed heartbeats) provides sufficient margin for CAN bus scheduling jitter while enabling timely detection of ECU failure. The 50 ms confirmation period reduces false-positive relay trips caused by transient CAN bus overload. The SC operates in CAN listen-only mode and cannot corrupt the bus.
+**Rationale**: The 60 ms timeout (two lost heartbeats in a row are tolerated) provides sufficient margin for CAN bus scheduling jitter while enabling timely detection of ECU failure. The relay command follows the last heartbeat by 80 ms and the contacts open 5 ms later (SG-008: 100 ms). The 20 ms confirmation period reduces false-positive relay trips caused by transient CAN bus overload. The SC operates in CAN listen-only mode and cannot corrupt the bus.
+
+**Changed 2026-12-25 (SD-02)**: timeout 150 ms to 60 ms, confirmation 50 ms to 20 ms, last heartbeat to relay command 80 ms. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-FSR015 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement is verifiable with clear timeout (150 ms), confirmation period (50 ms), and explicit reaction sequence (LED, wait, kill relay). ASIL C is appropriate for SG-008. The two-stage detection (timeout + confirmation) reduces false positives while maintaining timely response. Total detection time is 150+50=200 ms, which should be verified against SG-008 FTTI (100 ms) — this exceeds the FTTI. The rationale acknowledges this and relies on SC self-test and lockstep for faster coverage of SC-internal faults, but this should be explicitly documented in the FTTI compliance analysis. Traces down to TSR-027 and TSR-028 are consistent.
@@ -417,17 +425,20 @@ The Safety Controller shall independently monitor the heartbeat CAN messages fro
 - **Allocation**: SC
 - **Status**: draft
 
-The Safety Controller shall de-energize the kill relay (open circuit, removing 12V power from motor driver and servo circuits) within 5 ms of any of the following conditions being confirmed:
+The Safety Controller shall de-energize the kill relay (open circuit, removing 12V power from the motor driver and the steering servo; the brake servo has its own fused supply and stays powered) within 5 ms of any of the following conditions being confirmed:
 
 1. Heartbeat timeout from any zone ECU (after confirmation period per FSR-015).
 2. Cross-plausibility fault between torque request and actual motor current (SM-003).
 3. SC self-test failure during startup or runtime.
 4. SC lockstep CPU core comparison error (hardware-detected).
 5. SC external watchdog timeout (TPS3823 reset — implies SC firmware hang that survived lockstep detection).
+6. No valid `Motor_Current` frame for 100 ms while the relay is closed (kill reason 12).
 
-The kill relay shall use an energize-to-run configuration: the relay coil must be actively held energized to allow power flow. Any loss of SC control (power loss, MCU hang, GPIO fault) inherently results in relay de-energization (safe state). The relay shall not be re-energized without a complete system power cycle and successful startup self-test.
+The kill relay shall use an energize-to-run configuration: the relay coil must be actively held energized to allow power flow. Any loss of SC control (power loss, MCU hang, GPIO fault) inherently results in relay de-energization (safe state). The relay shall not be re-energized without a complete system power cycle and successful startup self-test. The relay shall close only when the self-test has passed, each of the three zone heartbeats was valid within its timeout and the motor current is at or below the creep threshold. A start that is not a power-on shall keep the relay open (reason 11). The SC cannot release a brake that is applied by mistake.
 
 **Rationale**: The kill relay is the ultimate hardware-enforced safety boundary. Its energize-to-run design ensures that any SC failure — including complete power loss — results in the safe state. The 5 ms reaction time is achievable because relay de-energization requires only de-asserting a GPIO pin (the relay dropout time is the limiting factor). The re-energization lockout prevents automated recovery from a potentially dangerous state.
+
+**Changed 2026-12-25 (SD-01, SD-06, SD-17)**: the relay cut "motor driver and servo circuits", now motor driver and steering servo only; lost Motor_Current and the close conditions added. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-FSR016 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement is comprehensive with five explicit trigger conditions, energize-to-run design philosophy, and power-cycle lockout. ASIL D is correct given traces to SG-001, SG-003, SG-004, and SG-008. The energize-to-run pattern is the gold standard for safety relays — any SC failure inherently results in safe state. The 5 ms reaction time is achievable for GPIO de-assertion. Traces down to TSR-029 and TSR-030 are consistent. The requirement correctly addresses lockstep errors, watchdog timeouts, and self-test failures as trigger conditions. Concern: relay contact welding (stuck closed) is a residual risk that should be addressed in the FMEA with PMHF contribution.
@@ -506,7 +517,7 @@ The system shall remain in SAFE_STOP until the E-stop button is released AND a m
 
 The CVC shall maintain a deterministic vehicle state machine with the following states: INIT, RUN, DEGRADED, LIMP, SAFE_STOP, SHUTDOWN. The state machine shall enforce the following rules:
 
-1. **Valid transitions only**: The state machine shall reject any transition not defined in the transition table. Only the following forward transitions are permitted: INIT to RUN (self-test passed), RUN to DEGRADED (minor fault), DEGRADED to LIMP (persistent fault), LIMP to SAFE_STOP (critical fault), SAFE_STOP to SHUTDOWN (controlled power-down). The only reverse transition is DEGRADED to RUN (all faults cleared and recovery timer expired).
+1. **Valid transitions only**: The state machine shall reject any transition not defined in the transition table. Only the following forward transitions are permitted: INIT to RUN (self-test passed, 5 s hold, both zone heartbeats, no active fault and the relay reported closed), RUN to DEGRADED (minor fault), DEGRADED to LIMP (persistent fault), LIMP to SAFE_STOP (critical fault), SAFE_STOP to SHUTDOWN (controlled power-down). The only reverse transition is DEGRADED to RUN (all faults cleared and recovery timer expired). RUN reaches LIMP only over DEGRADED, and LIMP holds until a restart. SAFE_STOP never returns to INIT; the way out is a power cycle. From RUN, DEGRADED and LIMP, torque asked and the motor off for 50 ms leads to SAFE_STOP. An active fault (E-stop, pedal, brake, steering or motor fault, motor cutoff, critical battery, derating 0) keeps the machine in INIT.
 2. **E-stop override**: The E-stop transitions from any state directly to SAFE_STOP.
 3. **SC override**: The SC can force SHUTDOWN from any state (kill relay de-energize).
 4. **State broadcast**: The current vehicle state shall be broadcast on CAN every 10 ms, with E2E protection.
@@ -515,6 +526,8 @@ The CVC shall maintain a deterministic vehicle state machine with the following 
 Each state shall define the maximum permitted operational limits (torque, speed, steering range, steering rate) as specified in the FSC degradation concept (Section 5.2).
 
 **Rationale**: A deterministic state machine with restricted transitions prevents the system from entering an undefined or unsafe operating mode. State persistence prevents "reset-washing" of faults. The E-stop and SC overrides provide independent paths to the safe state regardless of the software state.
+
+**Changed 2026-12-25 (SD-07, SD-12, SD-13, SD-14)**: INIT to RUN needed the self-test only, now also no active fault and the relay closed; LIMP and SAFE_STOP have no way back; drive lost added. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-FSR019 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement is comprehensive, covering all six vehicle states, valid transitions, E-stop/SC overrides, CAN broadcast, and NVM persistence. ASIL D is correct given traces to all 8 safety goals. The explicit transition table with only one reverse transition (DEGRADED to RUN) enforces monotonic progression toward safer states. State persistence preventing "reset-washing" is an important safety feature. Traces down to TSR-035, TSR-036, and TSR-037 are consistent. The 10 ms state broadcast rate with E2E protection ensures timely state synchronization across all ECUs. No gaps identified — this is a well-designed state management requirement.
@@ -579,11 +592,13 @@ Additionally, the system shall prevent simultaneous activation of both RPWM and 
 - **Allocation**: SC
 - **Status**: draft
 
-The Safety Controller shall continuously compare the torque request (CAN message from CVC) against the actual motor current (CAN message from RZC) using a calibratable torque-to-current lookup table. The SC shall detect a cross-plausibility fault when the measured current deviates from the expected current (based on the torque request) by more than 20% (calibratable threshold) for a continuous period of 50 ms.
+The Safety Controller shall continuously compare the torque request (CAN message from CVC) against the actual motor current (CAN message from RZC) using a calibratable torque-to-current lookup table. The SC shall detect a cross-plausibility fault when the measured current deviates from the expected current (based on the torque request) as follows: measured > expected + max(20% of expected, 1000 mA) for 50 ms; measured < half of expected - 2000 mA for 500 ms; request 0 and more than 500 mA for 30 ms. A lost `Motor_Current` (no valid frame for 100 ms, relay closed) opens the relay; a lost `Vehicle_State` (200 ms) makes the request count as 0.
 
 On cross-plausibility fault detection, the SC shall de-energize the kill relay (per FSR-016).
 
 **Rationale**: Cross-plausibility provides an independent, diverse check on the motor control path. It detects faults that are not caught by the CVC's pedal sensor monitoring (SM-001) or the RZC's current monitoring (SM-002), such as: software faults in torque calculation, CAN message corruption that passes E2E checks (extremely unlikely but non-zero probability), or BTS7960 driver faults that cause current without a corresponding torque request. The SC's independence (different vendor, different architecture, listen-only CAN) ensures this check cannot be defeated by a common-cause fault affecting the STM32 ECUs.
+
+**Changed 2026-12-25 (SD-03, SD-04, SD-06, SD-11)**: one band of 20% to the three checks above, with the loss of both inputs. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-FSR022 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement is well-specified with a calibratable torque-to-current lookup table, 20% threshold, and 50 ms debounce. ASIL C is appropriate for SG-001 trace. The SC's architectural independence (different vendor TI vs ST, different architecture lockstep vs single-core, listen-only CAN) provides strong common-cause failure resistance. Traces down to TSR-041 and TSR-042 with SM-003 are consistent. The 20% threshold should be validated against motor transient dynamics during acceleration/deceleration ramps, and the lookup table accuracy across the operating temperature range of the ACS723 sensor. No significant gaps identified.
@@ -690,7 +705,7 @@ The system shall transition to SAFE_STOP and shall not resume normal operation u
 - **Allocation**: SC (detection and reaction)
 - **Status**: draft
 
-The Safety Controller shall independently monitor the CVC torque command (CAN 0x101, TorqueRequest signal) and the RZC motor current measurement (CAN 0x301, MotorCurrent_mA signal). If all of the following conditions are true for 2 or more consecutive SC main cycles (20 ms):
+The Safety Controller shall independently monitor the CVC torque request (`Vehicle_State_TorqueRequest`, CAN 0x100 byte 4) and the RZC motor current measurement (CAN 0x301, MotorCurrent_mA signal). If all of the following conditions are true for 3 or more consecutive SC main cycles (30 ms):
 
 1. CVC torque command = 0 (no driver-intended propulsion),
 2. Motor current > 500 mA (significant current flow indicating motor activation),
@@ -698,6 +713,8 @@ The Safety Controller shall independently monitor the CVC torque command (CAN 0x
 then the SC shall open the kill relay (SM-005) within 5 ms of detection, transitioning the system to SS-MOTOR-OFF (SAFE_STOP). The SC shall log DTC 0xE312 (standstill creep fault).
 
 The system shall not resume normal operation until a manual restart sequence is performed and the fault condition is no longer present.
+
+**Changed 2026-12-25 (SD-11, SD-23)**: creep guard 20 ms to 30 ms; the torque signal is byte 4 of 0x100. Review of the new text by the safety owner is open.
 
 **Rationale**: HE-017 (ASIL D) identifies the hazard of unintended vehicle motion from rest when the motor runs at full power uncontrolled (malfunction MB-006: BTS7960 FET short-circuit or PWM stuck). This fault occurs downstream of the CVC torque command — the CVC correctly commands zero torque, but the motor driver hardware activates regardless. Only an independent monitor (SC) comparing the commanded torque against the actual motor current can detect this class of fault. The 20 ms detection window (2 cycles) provides debounce against transient current spikes from back-EMF during motor deceleration. The 500 mA threshold is well above the motor's standstill leakage current (~10 mA) but low enough to detect a FET short before significant vehicle motion occurs.
 
@@ -744,7 +761,7 @@ The system shall not resume normal operation until a manual restart sequence is 
 | ID | Assumption | Impact |
 |----|-----------|--------|
 | FSR-A-001 | Calibratable thresholds (pedal, steering, current, temperature) will be determined during integration testing | Default values are engineering estimates; final values require hardware characterization |
-| FSR-A-002 | CAN message cycle times (10 ms for control, 50 ms for heartbeat) are achievable with the specified bus load | CAN bus utilization analysis needed during TSC phase |
+| FSR-A-002 | CAN message cycle times (10 ms for control, 20 ms for heartbeat; changed 2026-12-25, SD-02) are achievable with the specified bus load | CAN bus utilization analysis needed during TSC phase |
 | FSR-A-003 | The TPS3823 watchdog timeout (1.6 s) is appropriate for the application | Timeout value determined by external capacitor; confirmed during hardware integration |
 | FSR-A-004 | MPU-enforced memory isolation is correctly configured on all STM32G474 ECUs | Required for FFI between ASIL D and QM tasks |
 
