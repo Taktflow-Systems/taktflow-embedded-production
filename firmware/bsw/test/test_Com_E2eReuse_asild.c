@@ -73,11 +73,30 @@ void test_counter_wraps_backwards(void)
     TEST_ASSERT_EQUAL_UINT8(0u, send());
 }
 
+/** @verifies SWR-BSW-016 : the same on the cyclic send path of Com_MainFunction_Tx (T10) */
+void test_cyclic_frame_that_replaces_a_waiting_one_keeps_its_counter(void)
+{
+    uint16 i;
+    for (i = 0u; (i < 10000u) && (last_counter < 2u); i++) {
+        Com_MainFunction_Tx();  /* past the start-up delay */
+    }
+    TEST_ASSERT_EQUAL_UINT8(2u, last_counter);
+    frame_waits = TRUE;
+    Com_MainFunction_Tx();
+    TEST_ASSERT_EQUAL_UINT8(2u, last_counter);
+    Com_MainFunction_Tx();
+    TEST_ASSERT_EQUAL_UINT8(2u, last_counter);
+    frame_waits = FALSE;
+    Com_MainFunction_Tx();
+    TEST_ASSERT_EQUAL_UINT8(3u, last_counter);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_counter_steps_by_one_for_frames_that_left);
     RUN_TEST(test_replaced_frame_keeps_its_counter);
     RUN_TEST(test_counter_wraps_backwards);
+    RUN_TEST(test_cyclic_frame_that_replaces_a_waiting_one_keeps_its_counter);
     return UNITY_END();
 }

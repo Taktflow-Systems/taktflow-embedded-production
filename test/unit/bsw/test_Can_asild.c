@@ -70,6 +70,10 @@ void Can_Hw_Stop(void)
     mock_hw_started = FALSE;
 }
 
+/* Places of the mock hardware: a frame leaves at once unless mock_tx_full */
+static Can_IdType mock_done[64];
+static uint8      mock_done_count;
+
 Std_ReturnType Can_Hw_Transmit(Can_IdType id, const uint8* data, uint8 dlc)
 {
     if (mock_tx_full || (mock_tx_count >= MOCK_TX_MAX)) {
@@ -81,6 +85,9 @@ Std_ReturnType Can_Hw_Transmit(Can_IdType id, const uint8* data, uint8 dlc)
     }
     mock_tx_dlc[mock_tx_count] = dlc;
     mock_tx_count++;
+    if (mock_done_count < 64u) {
+        mock_done[mock_done_count++] = id;
+    }
     return E_OK;
 }
 
@@ -97,6 +104,19 @@ boolean Can_Hw_Receive(Can_IdType* id, uint8* data, uint8* dlc)
     mock_rx_read_idx++;
     return TRUE;
 }
+
+uint8 Can_Hw_TxPlaces(void) { return 32u; }
+boolean Can_Hw_TxKeepsOrder(void) { return TRUE; }
+boolean Can_Hw_TxDone(Can_IdType* id, boolean* sent)
+{
+    if (mock_done_count == 0u) {
+        return FALSE;
+    }
+    *id = mock_done[--mock_done_count];
+    *sent = TRUE;
+    return TRUE;
+}
+void Can_Hw_TxAbort(Can_IdType id) { (void)id; }
 
 boolean Can_Hw_IsBusOff(void)
 {
@@ -149,6 +169,7 @@ static Can_ConfigType test_config;
 
 void setUp(void)
 {
+    mock_done_count = 0u;
     Can_DeInit();
 
     /* Reset all mock state */
@@ -304,22 +325,42 @@ void test_Can_Write_invalid_dlc_fails(void)
     TEST_ASSERT_EQUAL(CAN_NOT_OK, ret);
 }
 
-/** @verifies SWR-BSW-002 */
-void test_Can_Write_tx_full_returns_busy(void)
+/** @verifies SWR-BSW-002 : a full hardware keeps the frame and sends it later (T11) */
+void test_Can_Write_tx_full_is_sent_later(void)
 {
     Can_Init(&test_config);
     Can_SetControllerMode(0u, CAN_CS_STARTED);
-
     mock_tx_full = TRUE;
 
-    Can_PduType pdu;
-    uint8 data[] = {0x01};
-    pdu.id = 0x100u;
-    pdu.length = 1u;
-    pdu.sdu = data;
+    uint8 data[] = {0x5A};
+    Can_PduType pdu = { 0x100u, 1u, data };
+    TEST_ASSERT_EQUAL(CAN_OK, Can_Write(0u, &pdu));
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_tx_count);
 
-    Can_ReturnType ret = Can_Write(0u, &pdu);
+    mock_tx_full = FALSE;
+    Can_MainFunction_Write();
+    TEST_ASSERT_EQUAL_UINT8(1u, mock_tx_count);
+    TEST_ASSERT_EQUAL_HEX32(0x100u, mock_tx_ids[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x5Au, mock_tx_data[0][0]);
+}
+
+/** @verifies SWR-BSW-002 : a full queue is still refused */
+void test_Can_Write_full_queue_returns_busy(void)
+{
+    Can_Init(&test_config);
+    Can_SetControllerMode(0u, CAN_CS_STARTED);
+    mock_tx_full = TRUE;
+
+    uint8 data[] = {0x01};
+    Can_PduType pdu = { 0x7E8u, 1u, data };
+    Can_ReturnType ret = CAN_OK;
+    uint8 accepted = 0u;
+    while ((ret == CAN_OK) && (accepted < 100u)) {
+        ret = Can_Write(CAN_HTH_QUEUED, &pdu);
+        accepted += (ret == CAN_OK) ? 1u : 0u;
+    }
     TEST_ASSERT_EQUAL(CAN_BUSY, ret);
+    TEST_ASSERT_EQUAL_UINT8(16u, accepted);
 }
 
 /* ==================================================================
@@ -700,7 +741,8 @@ int main(void)
     RUN_TEST(test_Can_Write_not_started_fails);
     RUN_TEST(test_Can_Write_null_pdu_fails);
     RUN_TEST(test_Can_Write_invalid_dlc_fails);
-    RUN_TEST(test_Can_Write_tx_full_returns_busy);
+    RUN_TEST(test_Can_Write_tx_full_is_sent_later);
+    RUN_TEST(test_Can_Write_full_queue_returns_busy);
 
     /* Read tests (SWR-BSW-003) */
     RUN_TEST(test_Can_MainFunction_Read_processes_message);

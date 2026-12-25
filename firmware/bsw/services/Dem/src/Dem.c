@@ -27,6 +27,9 @@ extern Std_ReturnType PduR_Transmit(PduIdType TxPduId,
 /* ---- NvM block ID for DTC persistence ---- */
 #define DEM_NVM_BLOCK_ID            1u
 
+/* SWR-BSW-018: 8 bit, saturating. The end of counting also ends the broadcasts and writes of a flickering fault */
+#define DEM_OCCURRENCE_MAX          255u
+
 /* ---- DTC-to-UDS code mapping (configurable per ECU via Dem_SetDtcCode) ---- */
 static uint32 dem_dtc_codes[DEM_MAX_EVENTS] = {
     0xC00100u, /* 0:  Pedal plausibility */
@@ -56,6 +59,9 @@ static uint32 dem_dtc_codes[DEM_MAX_EVENTS] = {
  * (e.g. NvM-restored DTCs at boot vs. runtime faults) to broadcast. */
 static uint32 dem_broadcast_occ[DEM_MAX_EVENTS];
 
+/* The present failure is counted; ends when testFailed clears (ISO 14229: one occurrence per 0 to 1) */
+static boolean dem_counted[DEM_MAX_EVENTS];
+
 /* ---- Internal State ---- */
 
 typedef struct {
@@ -84,6 +90,7 @@ void Dem_Init(const void* ConfigPtr)
         dem_events[i].statusByte        = 0u;
         dem_events[i].occurrenceCounter = 0u;
         dem_broadcast_occ[i]            = 0u;
+        dem_counted[i]                  = FALSE;
     }
     dem_ecu_id = 0u;
     dem_broadcast_pdu_id = 0xFFFFu;  /* Unconfigured sentinel */
@@ -102,7 +109,9 @@ void Dem_Init(const void* ConfigPtr)
     for (i = 0u; i < DEM_MAX_EVENTS; i++) {
         dem_events[i].debounceCounter = 0;
         dem_events[i].statusByte      = 0u;
-        /* occurrenceCounter preserved from NvM */
+        if (dem_events[i].occurrenceCounter > DEM_OCCURRENCE_MAX) {
+            dem_events[i].occurrenceCounter = DEM_OCCURRENCE_MAX;  /* stored by an older build */
+        }
     }
 }
 
@@ -138,9 +147,12 @@ void Dem_ReportErrorStatus(Dem_EventIdType EventId,
         ev->statusByte |= DEM_STATUS_PENDING_DTC;
 
         /* Confirm DTC when threshold reached */
-        if (ev->debounceCounter >= DEM_DEBOUNCE_FAIL_THRESHOLD) {
+        if ((ev->debounceCounter >= DEM_DEBOUNCE_FAIL_THRESHOLD) && (dem_counted[EventId] == FALSE)) {
+            dem_counted[EventId] = TRUE;
             ev->statusByte |= DEM_STATUS_CONFIRMED_DTC;
-            ev->occurrenceCounter++;
+            if (ev->occurrenceCounter < DEM_OCCURRENCE_MAX) {
+                ev->occurrenceCounter++;
+            }
 #ifdef SIL_DIAG
             (void)fprintf(stderr, "[DEM] CONFIRMED ev=%u dtc=0x%06X occ=%u\n",
                           (unsigned)EventId, (unsigned)dem_dtc_codes[EventId],
@@ -158,6 +170,7 @@ void Dem_ReportErrorStatus(Dem_EventIdType EventId,
         /* Clear testFailed when counter reaches zero (healed) */
         if (ev->debounceCounter <= 0) {
             ev->statusByte &= (uint8)(~DEM_STATUS_TEST_FAILED);
+            dem_counted[EventId] = FALSE;
         }
 
         /* Clamp at pass threshold */
@@ -217,6 +230,7 @@ Std_ReturnType Dem_ClearAllDTCs(void)
         dem_events[i].statusByte        = 0u;
         dem_events[i].occurrenceCounter = 0u;
         dem_broadcast_occ[i]            = 0u;
+        dem_counted[i]                  = FALSE;
     }
     SchM_Exit_Dem_DEM_EXCLUSIVE_AREA_0();
 
@@ -285,14 +299,14 @@ void Dem_MainFunction(void)
             }
 
             /* Pack DTC_Broadcast frame — DBC layout (little-endian):
-             *   Byte 0-1: DTC_Broadcast_Number (16-bit LE, bit 7|16@1+)
+             *   Byte 0-1: DTC_Broadcast_Number (16 bit, high byte first, bit 7|16@0+)
              *   Byte 3:   DTC_Broadcast_Status (8-bit, bit 24|8)
              *   Byte 4:   DTC_Broadcast_ECU_Source (8-bit, bit 32|8)
              *   Byte 5:   DTC_Broadcast_OccurrenceCount (8-bit, bit 40|8)
              *   Byte 6:   DTC_Broadcast_FreezeFrame0 (8-bit, bit 48|8)
              *   Byte 7:   DTC_Broadcast_FreezeFrame1 (8-bit, bit 56|8)
              * DTC code is 24-bit UDS but DBC Number field is 16-bit.
-             * Pack lower 16 bits in LE: byte0=low, byte1=high. */
+             * Lower 16 bits, high byte first. */
             {
                 uint16 dtc_16 = (uint16)(dtc_code & 0xFFFFu);
                 pdu_data[0] = (uint8)((dtc_16 >> 8u) & 0xFFu);  /* DTC high byte */

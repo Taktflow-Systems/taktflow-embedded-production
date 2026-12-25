@@ -27,7 +27,7 @@ CFLAGS += -Iecual/CanIf/include -Iecual/PduR/include -Iecual/IoHwAb/include
 CFLAGS += -Iservices/Com/include -Iservices/Dcm/include -Iservices/Dem/include
 CFLAGS += -Iservices/E2E/include -Iservices/WdgM/include -Iservices/BswM/include
 CFLAGS += -Iservices/NvM/include -Iservices/SchM/include -Iservices/Det/include
-CFLAGS += -Iservices/CanTp/include
+CFLAGS += -Iservices/CanTp/include -Iservices/CanSM/include
 CFLAGS += -Irte/include
 CFLAGS += -Ios/include
 
@@ -128,8 +128,12 @@ $(TEST_DIR)/build/test_%: $(TEST_DIR)/test_%.c $(UNITY_SRC) | $(TEST_DIR)/build
 $(TEST_DIR)/build/test_Can_TxPath_asild: $(TEST_DIR)/test_Can_TxPath_asild.c $(MCAL_DIR)/Can/src/Can.c $(UNITY_SRC) | $(TEST_DIR)/build
 	$(CC) $(CFLAGS) $(COV_CFLAGS) $< $(MCAL_DIR)/Can/src/Can.c $(DET_SRC) $(SCHM_SRC) $(UNITY_SRC) -o $@ $(COV_LDFLAGS)
 
-$(TEST_DIR)/build/test_Can_Hw_STM32_asild: $(TEST_DIR)/test_Can_Hw_STM32_asild.c ../platform/stm32/src/Can_Hw_STM32.c $(UNITY_SRC) | $(TEST_DIR)/build
-	$(CC) $(CFLAGS) $(COV_CFLAGS) -I../../test/unit/bsw/fake_hal $< $(UNITY_SRC) -o $@ $(COV_LDFLAGS)
+$(TEST_DIR)/build/test_Can_Hw_STM32_asild: $(TEST_DIR)/test_Can_Hw_STM32_asild.c ../platform/stm32/src/Can_Hw_STM32.c $(MCAL_DIR)/Can/src/Can.c $(UNITY_SRC) | $(TEST_DIR)/build
+	$(CC) $(CFLAGS) $(COV_CFLAGS) -I../../test/unit/bsw/fake_hal $< $(MCAL_DIR)/Can/src/Can.c $(DET_SRC) $(SCHM_SRC) $(UNITY_SRC) -o $@ $(COV_LDFLAGS)
+
+# The configuration tables of the Com test name only the fields they use
+$(TEST_DIR)/build/test_Com_asild: $(TEST_DIR)/test_Com_asild.c $(SERVICES_DIR)/Com/src/Com.c $(SERVICES_DIR)/E2E/src/E2E.c $(UNITY_SRC) | $(TEST_DIR)/build
+	$(CC) $(CFLAGS) -Wno-missing-field-initializers $(COV_CFLAGS) $< $(SERVICES_DIR)/Com/src/Com.c $(SERVICES_DIR)/E2E/src/E2E.c ../../test/unit/bsw/stubs_com_test.c $(UNITY_SRC) -o $@ $(COV_LDFLAGS)
 
 $(TEST_DIR)/build/test_Com_E2eReuse_asild: $(TEST_DIR)/test_Com_E2eReuse_asild.c $(SERVICES_DIR)/Com/src/Com.c $(UNITY_SRC) | $(TEST_DIR)/build
 	$(CC) $(CFLAGS) $(COV_CFLAGS) $< $(SERVICES_DIR)/Com/src/Com.c $(SERVICES_DIR)/E2E/src/E2E.c ../../test/unit/bsw/stubs_com_test.c $(UNITY_SRC) -o $@ $(COV_LDFLAGS)
