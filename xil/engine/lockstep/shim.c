@@ -51,6 +51,8 @@ struct slot {
     uint8_t generation;          /* of the slot, so that a confirmation never reaches a later socket */
     struct can_filter filters[FILTERS];
     struct xp_frame rx[XP_FRAMES];
+    int tell_drops;                /* SO_RXQ_OVFL set */
+    uint32_t drops, before[XP_FRAMES]; /* frames a full ring lost, and how many before each waiting frame */
     struct xp_dgram *dgrams; /* XP_DGRAMS entries, UDP only */
 };
 
@@ -148,7 +150,7 @@ static void put(const void *msg, size_t len)
 void xil_refuse(const char *call)
 {
     unsigned char msg[sizeof(struct xp_head) + XP_TEXT];
-    struct xp_head head = { XP_REFUSE, 0, 0, 0, 0 };
+    struct xp_head head = { XP_REFUSE, 0, 0, 0, 0, 0, 0 };
     boot();
     head.extra = (uint32_t)snprintf((char *)msg + sizeof head, XP_TEXT, "refused call: %s", call);
     if (head.extra >= XP_TEXT) head.extra = XP_TEXT - 1;
@@ -182,8 +184,14 @@ static void queue_frame(const struct xp_frame *f)
         struct slot *s = &S.slots[i];
         if (s->kind != CAN_SOCKET || (s->bus != f->bus && s->bus != ALL_BUSES)) continue;
         if ((confirm_only && s != sender) || (s == sender && !s->own)) continue;
-        if (s->count == XP_FRAMES || !wanted(s, f->id)) continue;
-        s->rx[(s->head + s->count++) % XP_FRAMES] = *f;
+        if (!wanted(s, f->id)) continue;
+        if (s->count == XP_FRAMES) {
+            s->drops++;
+            continue;
+        }
+        uint32_t at = (s->head + s->count++) % XP_FRAMES;
+        s->rx[at] = *f;
+        s->before[at] = s->drops;
     }
 }
 
@@ -217,7 +225,7 @@ static int next_message(struct xp_head *head, int fds[2])
 /* This process becomes the new world: its own connection, folder, open files and edge map. */
 static void become_copy(const int fds[2], int nfds, const char *dir)
 {
-    struct xp_head ready = { XP_FORKED, 0, (uint64_t)getpid(), 0, 0 };
+    struct xp_head ready = { XP_FORKED, 0, (uint64_t)getpid(), 0, 0, 0, 0 };
     prctl(PR_SET_PDEATHSIG, 9);
     if (getppid() != (pid_t)atol(getenv("XIL_PARENT"))) die("the engine is gone");
     if (dup2(fds[0], S.fd) < 0) die("the copy has no connection");
@@ -231,7 +239,7 @@ static void become_copy(const int fds[2], int nfds, const char *dir)
 /* The program stands between two steps here, so the copy starts from exactly the state of its source. */
 static void branch(const struct xp_head *head, const int fds[2], int nfds)
 {
-    struct xp_head cloned = { XP_CLONED, 0, 0, 0, 0 };
+    struct xp_head cloned = { XP_CLONED, 0, 0, 0, 0, 0, 0 };
     char dir[XP_DIR];
     pid_t pid;
     snprintf(dir, sizeof dir, "%.*s", (int)head->extra, (const char *)S.buf + sizeof *head);
@@ -259,6 +267,7 @@ static void take_grant(void)
     memcpy(S.queued, p, sizeof S.queued);
     p += sizeof S.queued;
     for (uint32_t i = 0; i < head.nframes; i++, p += sizeof(struct xp_frame)) queue_frame((const struct xp_frame *)p);
+    for (int i = 0; i < SLOTS; i++) S.slots[i].drops += head.missed; /* they came after the last one that found room */
     for (uint32_t i = 0; i < head.extra; i++, p += sizeof(struct xp_dgram)) queue_dgram((const struct xp_dgram *)p);
     for (uint32_t i = 0; i < head.npoke; i++, p += sizeof(struct xp_poke)) {
         struct xp_poke poke;
@@ -270,7 +279,7 @@ static void take_grant(void)
 /* Hand over what was sent and the probe values, then block until the kernel grants time again. */
 static void step(uint64_t until)
 {
-    struct xp_head head = { XP_WAIT, S.ntx, until > S.now ? until : S.now + 1, 0, 0 };
+    struct xp_head head = { XP_WAIT, S.ntx, until > S.now ? until : S.now + 1, 0, 0, 0, 0 };
     unsigned char *p = S.buf + sizeof head;
     memcpy(p, S.tx, S.ntx * sizeof *S.tx);
     p += S.ntx * sizeof *S.tx;
@@ -551,6 +560,10 @@ int setsockopt(int fd, int level, int name, const void *value, socklen_t len)
     struct slot *s = slot_of(fd);
     if (!s) return REAL(setsockopt)(fd, level, name, value, len);
     if (level == SOL_SOCKET && (name == SO_RCVBUF || name == SO_RCVBUFFORCE || name == SO_REUSEADDR)) return 0;
+    if (level == SOL_SOCKET && name == SO_RXQ_OVFL && s->kind == CAN_SOCKET && len == sizeof(int)) {
+        s->tell_drops = *(const int *)value != 0;
+        return 0;
+    }
     if (level == SOL_CAN_RAW && (name == CAN_RAW_RECV_OWN_MSGS || name == CAN_RAW_LOOPBACK) && s->kind == CAN_SOCKET) {
         if (len != sizeof(int)) {
             errno = EINVAL;
@@ -643,7 +656,8 @@ static void sender(const struct slot *s, int flags, struct sockaddr *addr, sockl
     *alen = size;
 }
 
-/* As SocketCAN: MSG_DONTROUTE for a frame of this host, MSG_CONFIRM for one this socket sent. */
+/* As SocketCAN: MSG_DONTROUTE for a frame of this host, MSG_CONFIRM for one this socket sent, and with SO_RXQ_OVFL
+ * the number of frames the full socket lost before this one. */
 ssize_t recvmsg(int fd, struct msghdr *msg, int flags)
 {
     struct slot *s = slot_of(fd);
@@ -659,8 +673,16 @@ ssize_t recvmsg(int fd, struct msghdr *msg, int flags)
         memcpy(msg->msg_iov[i].iov_base, buf + at, n);
         at += n;
     }
+    size_t space = msg->msg_controllen;
     msg->msg_flags = 0;
     msg->msg_controllen = 0;
+    if (s->kind == CAN_SOCKET && s->tell_drops && s->before[next] && space >= CMSG_SPACE(sizeof(uint32_t))) {
+        msg->msg_controllen = CMSG_SPACE(sizeof(uint32_t));
+        struct cmsghdr *c = CMSG_FIRSTHDR(msg);
+        *c = (struct cmsghdr){ .cmsg_len = CMSG_LEN(sizeof(uint32_t)), .cmsg_level = SOL_SOCKET,
+                               .cmsg_type = SO_RXQ_OVFL };
+        memcpy(CMSG_DATA(c), &s->before[next], sizeof(uint32_t));
+    }
     if (s->kind == CAN_SOCKET && s->rx[next].from) {
         int from = s->rx[next].from & 0x7F;
         msg->msg_flags = MSG_DONTROUTE;

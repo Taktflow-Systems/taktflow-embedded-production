@@ -29,6 +29,7 @@ struct xp_head {
     uint64_t time_us; /* on the clock of the node */
     uint32_t extra;   /* GRANT: datagrams; WAIT: probe bytes; REFUSE, FORK: text bytes */
     uint32_t npoke;
+    uint32_t missed, pad; /* GRANT: frames that found no room while the program slept */
 };
 
 /* a GRANT carries after its head one byte per bus: how many frames of the node still wait for it */

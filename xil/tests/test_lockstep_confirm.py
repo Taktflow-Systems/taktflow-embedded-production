@@ -52,6 +52,28 @@ int main(void)
     int t = timerfd_create(CLOCK_MONOTONIC, 0);
     uint64_t expired;
     if (own && setsockopt(a, SOL_CAN_RAW, CAN_RAW_RECV_OWN_MSGS, &on, sizeof on)) exit(11);
+    if (getenv("STUB_SLEEPY")) { /* reads its socket only once, late: how many frames came, how many were lost */
+        uint32_t lost = 0, got = 0;
+        struct timespec nap = {1, 0};
+        char control[CMSG_SPACE(sizeof lost)];
+        struct can_frame f;
+        struct iovec io = {&f, sizeof f};
+        if (setsockopt(a, SOL_SOCKET, SO_RXQ_OVFL, &on, sizeof on)) exit(14);
+        for (int round = 0; round < 2; round++) {
+            uint16_t told[2];
+            nanosleep(&nap, NULL);
+            for (;;) {
+                struct msghdr msg = {.msg_iov = &io, .msg_iovlen = 1, .msg_control = control,
+                                     .msg_controllen = sizeof control};
+                if (recvmsg(a, &msg, MSG_DONTWAIT) != sizeof f) break;
+                got++;
+                if (CMSG_FIRSTHDR(&msg)) memcpy(&lost, CMSG_DATA(CMSG_FIRSTHDR(&msg)), sizeof lost);
+            }
+            told[0] = (uint16_t)got;
+            told[1] = (uint16_t)lost;
+            put(report, 0x602, (uint8_t *)told, sizeof told);
+        }
+    }
     if (!loop && setsockopt(a, SOL_CAN_RAW, CAN_RAW_LOOPBACK, &off, sizeof off)) exit(12);
     timerfd_settime(t, 0, &ts, NULL);
     for (;;) {
@@ -108,6 +130,24 @@ def test_own_frames_come_back_confirmed_after_they_left_the_bus(stub):
     got = run(engine, 45)
     engine.close()
     assert set(reports(got, 0)) == {(0, 3)} and set(reports(got, 1)) == {(0, 2)}
+
+
+def test_a_full_socket_tells_with_the_next_frame_how_many_it_lost(stub):
+    engine = started([node(stub, STUB_SLEEPY="1")])
+    engine.apply(Stimulus("bus.inject", {"id": 0x321, "data": "01", "period_ms": 1}, 0))
+    got = run(engine, 2050)
+    engine.close()
+    first, second = (tuple(int.from_bytes(f.data[i:i + 2], "little") for i in (0, 2)) for f in frames(got, 0x602))
+    assert first == (999, 0) or first == (1000, 0)
+    assert second[1] == 0
+
+    engine = started([node(stub, STUB_SLEEPY="1")])
+    engine.apply(Stimulus("bus.flood", {"id": 0x7FF}, 0))
+    got = run(engine, 2050)
+    engine.close()
+    first, second = (tuple(int.from_bytes(f.data[i:i + 2], "little") for i in (0, 2)) for f in frames(got, 0x602))
+    assert first == (1024, 0)  # the loss came after the last frame that waited: nothing tells it yet
+    assert second[0] == 2048 and second[1] > 1000
 
 
 def test_without_loopback_no_socket_of_the_node_gets_the_frame(stub):

@@ -16,7 +16,7 @@ from typing import Any, Protocol
 
 from xil.contract import Event
 
-_HEAD = struct.Struct("<IIQII")  # struct xp_head of protocol.h
+_HEAD = struct.Struct("<IIQIIII")  # struct xp_head of protocol.h
 _FORK, _FORKED, _CLONED = 4, 5, 6
 
 
@@ -164,7 +164,7 @@ def _fork(source: State, made: State, index: int, name: str, stall_s: float) -> 
     given = [theirs.fileno()] + ([] if made.edges[index] is None else [made.edges[index]])
     with mine, theirs:
         with socket.socket(fileno=os.dup(source.kernel.xk_fd(source.world, index))) as program:
-            socket.send_fds(program, [_HEAD.pack(_FORK, 0, 0, len(path), 0) + path], given)
+            socket.send_fds(program, [_HEAD.pack(_FORK, 0, 0, len(path), 0, 0, 0) + path], given)
         theirs.close()
         mine.settimeout(stall_s)
         made.processes[index] = _copied(mine, name)

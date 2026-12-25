@@ -41,7 +41,7 @@ struct node {
     uint64_t frozen_until, restart_at; /* kernel time; restart_at NEVER when none */
     uint64_t clock_g, clock_l, clock_until;
     int64_t ppm;
-    uint32_t nframes, ndgrams, npokes, nprobes;
+    uint32_t nframes, ndgrams, npokes, nprobes, missed;
     uint32_t jitter; /* most microseconds a wake-up may be late; 0: never */
     uint64_t rng;
     struct xp_frame frames[XP_FRAMES];
@@ -109,7 +109,7 @@ static void node_off(struct xk *k, int i)
     if (n->fd >= 0) close(n->fd);
     n->fd = -1;
     n->alive = 0;
-    n->nframes = n->ndgrams = n->npokes = 0;
+    n->nframes = n->ndgrams = n->npokes = n->missed = 0;
 }
 
 void xk_free(struct xk *k)
@@ -193,7 +193,8 @@ static int send_grant(struct xk *k, struct node *n)
 {
     uint64_t late = to_local(n, k->now);
     int thawed = n->frozen_until != 0;
-    struct xp_head head = { XP_GRANT, n->nframes, thawed && late > n->wake ? late : n->wake, n->ndgrams, n->npokes };
+    struct xp_head head = { XP_GRANT, n->nframes, thawed && late > n->wake ? late : n->wake, n->ndgrams, n->npokes,
+                            n->missed, 0 };
     uint8_t queued[BUSES] = { 0 };
     unsigned char *p = k->buf + sizeof head;
     ssize_t sent;
@@ -210,7 +211,7 @@ static int send_grant(struct xk *k, struct node *n)
     p += n->ndgrams * sizeof *n->dgrams;
     memcpy(p, n->pokes, n->npokes * sizeof *n->pokes);
     p += n->npokes * sizeof *n->pokes;
-    n->nframes = n->ndgrams = n->npokes = 0;
+    n->nframes = n->ndgrams = n->npokes = n->missed = 0;
     do sent = send(n->fd, k->buf, (size_t)(p - k->buf), MSG_NOSIGNAL);
     while (sent < 0 && errno == EINTR);
     return sent == (ssize_t)(p - k->buf) ? 0 : -1;
@@ -468,7 +469,11 @@ static void deliver(struct xk *k, uint32_t to, uint8_t src, const struct xp_fram
 {
     for (uint32_t i = 0; i < k->nnodes; i++) {
         struct node *n = &k->nodes[i];
-        if (!(to >> i & 1u) || !n->alive || n->nframes == XP_FRAMES) continue;
+        if (!(to >> i & 1u) || !n->alive) continue;
+        if (n->nframes == XP_FRAMES) {
+            n->missed++;
+            continue;
+        }
         n->frames[n->nframes] = *f;
         if (i != src) n->frames[n->nframes].from = 0;
         n->nframes++;

@@ -62,6 +62,8 @@ first, CPU 0 last. The calling thread is pinned only inside `start` and `advance
   never left. Without this a flood left thousands of injected frames queued, which then held the bus after its end
   and filled the room of all nodes.
 * A frame reaches the other CAN sockets of its sender too, not the socket that sent it.
+* `SO_RXQ_OVFL` tells with the next frame how many a full socket lost. A program that slept is told the number for all
+  of its sockets, whatever their filters.
 * A socket holds 1024 frames or 32 datagrams; `SO_RCVBUF` is accepted and ignored, so a slow program loses fewer
   frames than with a default Linux socket.
 * `send` and `bus.inject` have the sender `test`. `send(..., to=[...])` delivers at once, takes no bus time and
