@@ -60,7 +60,7 @@ P5; the bench last. The critical path is XP-10, XP-12, XP-20, XP-32, XP-33.
 | XP-40 | Show campaigns, coverage, findings, live worlds and replays. | BUILT, independent review pending (XP-70) |
 | XP-41 | Feed the existing telemetry stack. | BUILT, never run against a broker or Grafana |
 | XP-50 | Step a Godot world in lockstep. | BUILT, independent review pending (XP-70) |
-| XP-51 | Let the driver steer and brake through the ECUs. | OPEN |
+| XP-51 | Let the driver steer and brake through the ECUs. | PLAN WRITTEN, waits for decisions D1 to D9 of the safety owner |
 | XP-60 | Run worlds on wall-clock time. | PARTLY: works on a virtual bus; start-and-idle fails in sil-realtime on a loaded host (cycle time, RUN and DEGRADED alternate) |
 | XP-61 | Describe boards as data. | BUILT, independent review pending (XP-70) |
 | XP-62 | Read the same probes over XCP. | BUILT, independent review pending (XP-70) |
@@ -460,7 +460,7 @@ Godot as a plant.
 ### XP-51
 
 - **Goal**: Let the driver steer and brake through the ECUs.
-- **Status**: OPEN
+- **Status**: PLAN WRITTEN (`docs/plans/plan-driver-steer-brake.md`), waits for decisions D1 to D9 of the safety owner
 - **Inputs**: `docs/safety/concept/hara.md`; `firmware/ecu/cvc/src/Swc_CvcCom.c`
 - **Deliverables**:
   - requirement, architecture and firmware change for driver steering and service brake input, as its own plan `docs/plans/plan-driver-steer-brake.md`

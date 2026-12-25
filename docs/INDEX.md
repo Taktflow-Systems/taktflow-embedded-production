@@ -188,6 +188,7 @@ Every document must be registered here. If it is not in this index, it does not 
 |----------|------|--------|
 | Architecture | [platform/ARCHITECTURE.md](platform/ARCHITECTURE.md) | active |
 | Plan | [plans/plan-exploration-platform.md](plans/plan-exploration-platform.md) | active |
+| Plan: driver steering and braking | [plans/plan-driver-steer-brake.md](plans/plan-driver-steer-brake.md) | draft |
 | Use of the platform | [../xil/README.md](../xil/README.md) | active |
 | Godot as a plant | [platform/godot.md](platform/godot.md) | active |
 | Import of the old scenarios | [platform/legacy-import.md](platform/legacy-import.md) | active |
@@ -238,11 +239,11 @@ Every document must be registered here. If it is not in this index, it does not 
 | Status | Count | Description |
 |--------|-------|-------------|
 | active | 14 | Reference docs and execution plans |
-| draft | 8 | Content exists, under development |
+| draft | 9 | Content exists, under development |
 | planned | 39 | Registered, not yet authored |
 | template | 2 | Reusable templates |
 | baselined | 0 | Approved, under change control |
-| **Total** | **63** | |
+| **Total** | **64** | |
 
 ---
 
