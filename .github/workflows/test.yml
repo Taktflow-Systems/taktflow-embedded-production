@@ -68,6 +68,7 @@ jobs:
             -Ifirmware/bsw/include \
             -Ifirmware/bsw/services/CanSM/include \
             -Ifirmware/bsw/services/Det/include \
+            -Ifirmware/bsw/mcal/Can/include \
             -Ifirmware/lib/vendor/unity \
             -o test_cansm \
             test/unit/bsw/test_CanSM_asild.c \
