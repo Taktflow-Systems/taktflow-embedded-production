@@ -92,7 +92,7 @@ def _state_kept(row, ctx, where):
                 _whole(row, "from_ms", where), _whole(row, "to_ms", where))
 
 
-def _signal_range(row, ctx, where):
+def _in_range(row, ctx, where):
     signal = ctx.signal(row["signal"], where)
     low, high = _number(row, "min", where), _number(row, "max", where)
     if low is None and high is None:
@@ -101,8 +101,17 @@ def _signal_range(row, ctx, where):
     def inside(value: float) -> bool:
         return (low is None or value >= low) and (high is None or value <= high)
 
-    return Held("signal_range", signal, observe_signal(signal, inside),
-                _whole(row, "from_ms", where, 0), _whole(row, "to_ms", where))
+    return signal, observe_signal(signal, inside)
+
+
+def _signal_range(row, ctx, where):
+    signal, observe = _in_range(row, ctx, where)
+    return Held("signal_range", signal, observe, _whole(row, "from_ms", where, 0), _whole(row, "to_ms", where))
+
+
+def _signal_seen(row, ctx, where):
+    signal, observe = _in_range(row, ctx, where)
+    return Seen("signal_seen", signal, observe, _whole(row, "after_ms", where), _whole(row, "within_ms", where))
 
 
 def _frame_seen(row, ctx, where):
@@ -169,6 +178,7 @@ _CHECKS = {
     "state_reached": (_state_reached, {"state"}, {"within_ms", "after_ms"}),
     "state_kept": (_state_kept, {"state", "from_ms"}, {"to_ms"}),
     "signal_range": (_signal_range, {"signal"}, {"min", "max", "from_ms", "to_ms"}),
+    "signal_seen": (_signal_seen, {"signal"}, {"min", "max", "within_ms", "after_ms"}),
     "frame_seen": (_frame_seen, {"message"}, {"within_ms", "after_ms"}),
     "frame_absent": (_frame_absent, {"message", "from_ms"}, {"to_ms"}),
     "dtc_seen": (_dtc_seen, {"number"}, {"within_ms"}),

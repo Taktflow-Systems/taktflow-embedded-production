@@ -30,9 +30,10 @@ expect:
   signal: Motor_Status.MotorSpeed_RPM
   max: 0
   from_ms: 9500
-- check: frame_seen
-  message: Motor_Current
-  after_ms: 11500
+- check: signal_seen
+  signal: Motor_Current.Phase_mA
+  min: 20001
+  after_ms: 6500
   within_ms: 1000
 - check: frame_seen
   message: Motor_Status
@@ -48,7 +49,4 @@ verifies:
 - SWR-BSW-016
 notes: 'Imported from test/sil/scenarios/sil_007_overcurrent_motor.yaml, old id SIL-007.
 
-  Lost: check 1 (dtc_broadcast): the sending ECU (source 3) is not checked.
-
-  Lost: check 4 (can_message): the value of motor_current has no threshold; only presence
-  is checked.'
+  Lost: check 1 (dtc_broadcast): the sending ECU (source 3) is not checked.'

@@ -18,15 +18,12 @@ expect:
   state: SAFE_STOP
   within_ms: 2000
   after_ms: 6000
-- check: frame_seen
-  message: Steering_Status
-  after_ms: 9500
-  within_ms: 1000
-- check: signal_range
+- check: signal_seen
   signal: Steering_Status.SteerFaultStatus
   min: 1
   max: 1
-  from_ms: 9500
+  after_ms: 6000
+  within_ms: 1000
 verifies:
 - SWR-FZC-002
 notes: 'Imported from test/sil/scenarios/sil_008_sensor_disagreement.yaml, old id

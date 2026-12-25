@@ -379,7 +379,9 @@ class _Judge:
     def _on_can_message(self, verdict: dict, label: str) -> None:
         message = _message(verdict["can_id"]).name
         name = verdict.get("field")
-        if name is None:
+        if name is not None and name.startswith(f"{message}_"):
+            self._value(verdict, message, *_signal(verdict["can_id"], name.removeprefix(f"{message}_")))
+        elif name is None:
             self._presence(message, verdict)
         elif name not in FIELDS:
             self._presence(message, verdict)
@@ -405,6 +407,11 @@ class _Judge:
             low = round(verdict["expected_above"] + dbc_signal.scale, 3)
         if "expected_below" in verdict:
             high = round(verdict["expected_below"] - dbc_signal.scale, 3)
+        if verdict.get("match") == "any":
+            row = {"check": "signal_seen", "signal": signal, "min": low, "max": high, "after_ms": self._trigger(verdict),
+                   "within_ms": int(verdict.get("within_ms", PRESENT_MS))}
+            self.checks.append({key: value for key, value in row.items() if value is not None})
+            return
         from_ms = self._from(verdict)
         if self.old_id == "SIL-014":
             from_ms = START_MS + 2 * PRESENT_MS
@@ -416,14 +423,20 @@ class _Judge:
 
     def _on_signal_range(self, verdict: dict, label: str) -> None:
         message = _message(verdict["can_id"])
-        start = 8 * int(verdict.get("byte_offset", 0))
-        dbc_signal = next((s for s in message.signals if s.start == start and "E2E" not in s.name), None)
-        if dbc_signal is None:
-            dbc_signal = message.get_signal_by_name(f"{message.name}_{MAIN_SIGNAL[message.frame_id]}")
         low, high = _first(verdict, "min_value", "min"), _first(verdict, "max_value", "max")
-        physical = [None if raw is None else round(raw * dbc_signal.scale + dbc_signal.offset, 3) for raw in (low, high)]
+        if "field" in verdict:  # the repaired spelling names the signal and gives physical values
+            dbc_signal, physical = message.get_signal_by_name(verdict["field"]), [low, high]
+        else:
+            dbc_signal = self._raw_signal(message, 8 * int(verdict.get("byte_offset", 0)))
+            physical = [None if raw is None else round(raw * dbc_signal.scale + dbc_signal.offset, 3)
+                        for raw in (low, high)]
         self._seen(message.name, self.end, PRESENT_MS)
         self._range(f"{message.name}.{dbc_signal.name.removeprefix(message.name + '_')}", self.end, *physical)
+
+    @staticmethod
+    def _raw_signal(message: Any, start: int) -> Any:
+        found = next((s for s in message.signals if s.start == start and "E2E" not in s.name), None)
+        return found or message.get_signal_by_name(f"{message.name}_{MAIN_SIGNAL[message.frame_id]}")
 
     def _on_motor_shutdown(self, verdict: dict, label: str) -> None:
         from_ms = self._trigger(verdict) + int(verdict.get("within_ms", 5000))

@@ -22,7 +22,7 @@ ACTIONS = {
     "bus.drop", "bus.delay", "bus.corrupt", "bus.replay", "bus.inject", "bus.flood", "node.kill", "node.restart",
     "node.freeze", "node.clock",
 }
-CHECKS = {"state_reached", "state_kept", "signal_range", "frame_seen", "frame_absent", "dtc_seen", "no_dtc"}
+CHECKS = {"state_reached", "state_kept", "signal_range", "signal_seen", "frame_seen", "frame_absent", "dtc_seen", "no_dtc"}
 NODES = {"cvc", "fzc", "rzc", "sc", "bcm", "icu", "tcu"}
 
 

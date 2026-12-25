@@ -43,14 +43,11 @@ expect:
 - check: state_reached
   state: RUN
   within_ms: 6000
-- check: frame_seen
-  message: Motor_Temperature
-  after_ms: 20000
-  within_ms: 1000
-- check: signal_range
+- check: signal_seen
   signal: Motor_Temperature.WindingTemp1_C
   min: 80.1
-  from_ms: 20000
+  after_ms: 10000
+  within_ms: 1000
 - check: frame_seen
   message: Motor_Status
   after_ms: 25000
