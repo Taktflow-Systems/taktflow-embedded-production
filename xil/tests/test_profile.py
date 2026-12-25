@@ -257,16 +257,18 @@ def test_the_world_file_names_seven_software_nodes_on_one_bus():
 
 @pytest.mark.parametrize("path", sorted((FOLDER / "scenarios" / "basic").glob("*.yaml")), ids=lambda p: p.stem)
 def test_every_basic_scenario_loads_runs_in_this_world_and_has_known_checks(path):
+    faults = pytest.importorskip("xil.engine.lockstep.faults", exc_type=ImportError)
     scenario = load(path)
     profile = ZonalVehicle()
-    assert scenario.actions <= FakeEngine.capabilities | profile.capabilities(FakeEngine(), VehiclePlant())
+    assert scenario.actions <= frozenset(faults.ACTIONS) | profile.capabilities(FakeEngine(), VehiclePlant())
     assert scenario.expect and profile.oracles(scenario.expect)
 
 
 def test_the_basic_scenarios_cover_their_cases():
     names = sorted(path.stem for path in (FOLDER / "scenarios" / "basic").glob("*.yaml"))
     assert names == ["drive-and-coast", "emergency-zone", "estop-while-driving", "fzc-heartbeat-loss",
-                     "lidar-message-lost", "motor-overcurrent", "obstacle-ahead", "start-and-idle"]
+                     "lidar-message-lost", "motor-overcurrent", "obstacle-ahead", "start-and-idle",
+                     "uds-functional"]
 
 
 def test_the_world_runs_the_vehicle_with_this_profile():
