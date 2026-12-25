@@ -1,0 +1,229 @@
+---
+document_id: SAFETY-DECISIONS-001
+title: "Design: decisions on the open safety questions"
+version: "1.0"
+status: active
+---
+
+# Design: decisions on the open safety questions
+
+The exploration platform found defects and 35 open questions (`docs/platform/reports/drive-chain.md`, rows O, R and
+S). This document gives the answer to each question, the reason, and the design that carries it out.
+
+- **Approval**: the safety owner ordered on 2026-12-25 that the proposed answers are documented and carried out.
+- **Still to do by the safety owner**: the review of the changed requirement texts. The old review comments in the
+  requirement documents (`HITL-LOCK` blocks) speak about the old texts.
+- **Not approved**: buying parts. Decisions that need a new part say what holds until then.
+- **Not proven**: every number here is judged in the simulated world. No board has run it.
+- Carried out by `docs/plans/plan-safety-decisions.md`.
+
+## 1. Overview
+
+| Id | Question | Decision | Rows |
+|---|---|---|---|
+| SD-01 | What brakes when the kill relay opens | The brake servo gets its own fused supply; the relay cuts motor and steering | TSR-029 |
+| SD-02 | Lost heartbeat takes 130 ms, SG-008 gives 100 ms | Heartbeats every 20 ms; the SC opens the relay 80 ms after the last one | O2 |
+| SD-03 | Shorted switch at low torque is not seen | Too much current: 20 %, at least 1000 mA, 50 ms | R37 |
+| SD-04 | A hot motor opens the relay | Derating is a cap, as TSR-009 says; too little current is judged after 500 ms | R17 |
+| SD-05 | Lidar reads too far inside its range | Accepted for the demonstrator; needs a second sensor | R36 |
+| SD-06 | Lost `Motor_Current` or `Vehicle_State` at the SC | A lost `Motor_Current` opens the relay after 100 ms; a lost `Vehicle_State` counts as torque 0 | R23 |
+| SD-07 | The RZC switches the motor off and the CVC does not know | The CVC reads `Motor_Current.MotorEnable`: torque asked and motor off for 50 ms gives SAFE_STOP | R32, R33 |
+| SD-08 | Lost `Motor_Temperature` | DEGRADED | R34 |
+| SD-09 | Lost `Steering_Status` or `Brake_Status` | The CVC also reads the fault bits of `FZC_Heartbeat` | R35 |
+| SD-10 | One bad steering reading disables the servo | Three readings in a row (30 ms), then the latch | R30 |
+| SD-11 | Creep guard has no margin | 30 ms instead of 20 ms | R2 |
+| SD-12 | The CVC leaves SAFE_STOP by itself | Never back to INIT; the way out is a power cycle | R31 |
+| SD-13 | RUN to LIMP, LIMP after cooling | Only over DEGRADED; LIMP holds until a restart | R13 |
+| SD-14 | RUN with an active fault | A fault that is present blocks INIT to RUN | R8 |
+| SD-15 | Bus-off "no recovery" | The controller may send again; motor and brake stay latched | R6 |
+| SD-16 | Start-up times of 1, 2 and 5 s | 2 s everywhere | S12, R1, F6 |
+| SD-17 | Conditions to close the relay | Approved as built, written into the requirements | R18 |
+| SD-18 | Too fast to stop for an obstacle | The braking distance follows the speed | R21 |
+| SD-19 | The vehicle drives on by itself after an obstacle | The pedal has to be released first | R20 |
+| SD-20 | Slower check of a stuck brake in a lidar stop | Approved: no torque is asked for in that stop, SS-MOTOR-OFF holds already | R22 |
+| SD-21 | Brake step reported as a fault while the servo travels | The travel model of the lidar stop applies to every brake step | O4 |
+| SD-22 | Lidar one in three, 2 s recovery, servo allowances, event windows of 3 | Approved as built | R20, R22, R27 |
+| SD-23 | Meaning of byte 4 of 0x100 | It is the torque request | O3 |
+| SD-24 | Derating told within 10 ms | 200 ms, a motor heats over seconds | R14 |
+| SD-25 | Documents with different time limits | `safety-goals.md` wins; for the codes of 0x211 the DBC wins | conflicts in `rules.yaml` |
+| SD-26 | Diagnostic addresses and trouble codes | TCU 0x7E3 and 0x7EB; 24 bit codes; cleared counters are stored | R24, R25 |
+| SD-27 | Range of the motor current sensor | A sensor of 40 A or more, at its own supply, with a divider | R3 |
+| SD-28 | Watchdog wiring of the SC | Its reset must not look like a power-on | R18 |
+| SD-29 | Driver steering and braking, D1 to D9 | All nine proposals accepted | XP-51 |
+| SD-30 | An RZC with an overcurrent stops feeding its watchdog | It keeps feeding; new row R38, found while writing this | R38 |
+
+## 2. Corrections to the first answers
+
+Reading the code for this design changed three answers:
+
+- **SD-04**: the first answer was that the CVC lowers its request by the derating. The RZC would then derate the lower
+  request again. TSR-009 and SSR-RZC-007 ask for a *maximum* current of 75 or 50 percent of the rated 25 A. The code
+  multiplied the request instead. That is a defect: a request of 40 percent is below the cap and must not change.
+- **SD-08**: the first answer said 300 ms. `Com` reports the loss with its own receive deadline, so the CVC uses that
+  report and needs no second timer.
+- **SD-09**: `CVC_SIG_FZC_COMM_STATUS` and `FZC_Heartbeat.FaultStatus` share one RTE slot (`Cvc_App.h`, sidecar). `Com`
+  writes the lost-message flag over the fault bits, and a steering fault (bit 0) reads as "message lost". The two get
+  slots of their own. `RZC_Heartbeat` has the same defect.
+
+## 3. Design
+
+### 3.1 Supply and relay (SD-01, SD-17, SD-28)
+
+```
+12 V --+-- fuse -- kill relay -- motor bridge (BTS7960), steering servo
+       +-- fuse ---------------- brake servo
+       +-- regulators ---------- ECUs
+```
+
+- With the relay open the SC still removes motor torque and steering without help of another unit.
+- The brake is applied by the FZC: on the command of the CVC (SHUTDOWN after `SC_Status`), on a lost `Brake_Command`
+  within 100 ms, and on an E-stop.
+- **What the SC loses**: it can no longer release a brake that is applied by mistake. SG-005 is ASIL A, SG-004 is ASIL D:
+  braking wins.
+- **What stays open**: with the whole 12 V supply lost nothing brakes. The dependent failure analysis records it.
+- The plant model gives the brake servo its own supply. `plant.brake_supply` switches it off, so that the loss of this
+  supply can be explored too.
+- The relay closes only when the self-test has passed, each of the three heartbeats was valid within its timeout and
+  the motor current is at or below the creep threshold. A start that is not a power-on keeps it open (reason 11).
+- The watchdog of the SC must reset it through `nRST`, not `nPORRST`. On a board: a watchdog reset has to give reason 11.
+
+### 3.2 Heartbeats (SD-02)
+
+| Quantity | Old | New |
+|---|---|---|
+| Period of 0x010, 0x011, 0x012 | 50 ms | 20 ms |
+| SC timeout | 10 cycles of 10 ms | 6 cycles |
+| SC confirmation | 3 cycles | 2 cycles |
+| Last heartbeat to relay command | 130 ms | 80 ms |
+| Relay | 5 ms | 5 ms |
+| Lost heartbeats tolerated in a row | 1 | 2 |
+
+- A heartbeat may come 20 ms late after two lost ones before the timeout of 60 ms.
+- Bus load: three messages, 30 more frames a second each, about 130 bits: 12 kbit/s, 2.4 percent of 500 kbit/s.
+- The SC counts receptions for "stuck in DEGRADED" and "two fault bits": 100 becomes 250 and 20 becomes 50, so that the
+  times stay 5 s and 1 s.
+- HIL builds keep their long timeouts.
+
+### 3.3 Current check of the Safety Controller (SD-03, SD-04, SD-06, SD-11)
+
+| Check | Condition | Time | Reaction |
+|---|---|---|---|
+| Too much current | measured > expected + max(20 % of expected, 1000 mA) | 5 cycles, 50 ms | relay open |
+| Too little current | measured < half of expected - 2000 mA | 50 cycles, 500 ms | relay open |
+| Current without request | request 0 and more than 500 mA | 3 cycles, 30 ms | relay open |
+| `Motor_Current` lost | relay closed, no valid frame for 100 ms | 10 cycles | relay open, reason 12 |
+| `Vehicle_State` lost | no valid frame for 200 ms | 20 cycles | the request counts as 0, so the third check judges |
+
+- **Why two sides**: too much current is unintended torque (SG-001, 50 ms). Too little is lost torque (SG-002) or a
+  sensor that reads low. Opening the relay at once is the wrong answer to a motor that protects itself.
+- **Why half**: the lowest derating that still drives is 50 percent.
+- **Why 1000 mA**: the noise of the measurement is about 100 mA, a ramp step of the pedal is 0.5 percent a cycle (125 mA),
+  and the measured value is up to 40 ms old. 500 mA of delay plus noise leaves a factor of two.
+- **Not covered**: a current sensor that reads low together with a shorted switch. That needs a second sensor.
+- "Expected value near zero" in SSR-SC-011 is replaced by this table.
+
+### 3.4 Motor protection of the RZC (SD-04, SD-24, SD-30)
+
+- `Swc_Motor`: torque = min(request, mode limit, derating percent). The derating no longer multiplies.
+- The derating is told to the CVC with `Motor_Temperature` every 100 ms; the requirement becomes 200 ms.
+- **Watchdog**: SWR-RZC-023 names four conditions: main loop complete, stack canary, RAM test, not bus-off. The code also
+  stopped feeding for overcurrent, overtemperature, a direction fault and SHUTDOWN. The reset after 1.6 s clears the
+  overcurrent latch and the motor may start again. The extra conditions go away, as in the FZC (R30).
+
+### 3.5 Vehicle state machine of the CVC (SD-07 to SD-09, SD-12 to SD-14, SD-19)
+
+| From | Event | To | Change |
+|---|---|---|---|
+| INIT | self-test passed, 5 s hold, both heartbeats, **no active fault, relay reported closed** | RUN | new guard |
+| RUN | battery critical | DEGRADED, next cycle LIMP | was LIMP at once |
+| LIMP | faults cleared, messages back | none | both ways removed |
+| RUN, DEGRADED, LIMP | **torque asked, motor off for 50 ms** | SAFE_STOP | new event `CVC_EVT_DRIVE_LOST` |
+| RUN | `Motor_Temperature` lost | DEGRADED | new |
+| SAFE_STOP | faults cleared | none | was INIT |
+| SAFE_STOP | vehicle stopped | SHUTDOWN | exists in the table; raised when the speed is below 30 rpm for 1 s |
+
+- **Active fault** for the new guard: E-stop, pedal, brake, steering or motor fault, motor cutoff, critical battery,
+  derating 0. INIT waits; it does not become SAFE_STOP.
+- **Drive lost**: request of at least 5 percent sent, `Motor_Current` valid, `MotorEnable` 0, 5 cycles in a row. It
+  covers a distrusted `Vehicle_State`, a critical battery and every other reason of the RZC.
+- **Fault bits**: a steering or brake fault is present when the status message or the heartbeat of the FZC says so. A
+  lost heartbeat keeps its own reaction.
+- **No way back**: `safety-goals.md` 6.2 names the ignition cycle as the only exit of SS-MOTOR-OFF, and FSR-019 allows only
+  SHUTDOWN. Decision 4 of `vsm-state-machine.md` is withdrawn. The demonstration build without production timing keeps the
+  automatic recovery (`CVC_SAFE_STOP_AUTO_RECOVERY` in its platform header), because nobody can cycle its ignition. A
+  target build that sets it does not compile.
+- **After an obstacle or a cutoff request**: the torque stays 0 until the pedal was in its dead zone once.
+
+### 3.6 Front zone: steering, brake, obstacle (SD-10, SD-18, SD-20 to SD-22)
+
+- **Steering**: a failed SPI reading or a command out of range counts; three cycles in a row disable the servo for good.
+  Meanwhile the last angle is held. The plausibility check keeps its own 50 ms.
+- **Brake feedback**: the expected position follows a slow healthy servo, up to 50 ms behind the command and at least 1
+  percent a cycle, for every command and not only in a lidar stop. The start of a stuck servo is found within 200 ms, a
+  position that moves away without a command within 30 ms.
+- **Obstacle**: the braking zone starts at a distance that depends on the speed *v* in cm/s:
+
+  `d = max(50, 20 + v/4 + v*v/500)` cm, at most 400 cm
+
+  - 20 cm: the emergency zone stays free. `v/4`: 125 ms mean delay of the servo to 50 percent, 100 ms age of the speed,
+    25 ms processing. `v*v/500`: 2.5 m/s2, half brake of the simulated vehicle.
+  - 0.72 m/s gives 50 cm, 1.4 m/s 94 cm, 1.77 m/s 127 cm, 3.35 m/s (top speed) 328 cm.
+  - The warning zone starts 50 cm earlier, at 100 cm or more. The emergency zone stays 20 cm.
+  - The speed is `Motor_Status.MotorSpeed_RPM`; the FZC becomes a receiver. Lost for 300 ms: 400 cm.
+  - Mass, brake force, wheel and gear are assumptions of the simulation. They have to be measured on the vehicle.
+- **Watchdog**: bus-off is added to the conditions, SHUTDOWN is taken out (SWR-FZC-023).
+
+### 3.7 Lidar that reads too far (SD-05)
+
+- A constant offset inside the range passes every check. Comparing the closing speed with the wheel speed does not help: a
+  constant offset does not change the closing speed.
+- Only a second distance sensor finds it. Until then the risk is accepted for the demonstrator: closed area, a person at
+  the E-stop. The hazard stays on the list of open points of SG-007.
+
+### 3.8 Start-up (SD-16)
+
+One value, 2 s: silence of the bus and missing heartbeats are judged 2 s after the start of the unit, or from the first
+frame on. Peers send after about 500 ms. HIL builds keep 10 s.
+
+### 3.9 Diagnostics (SD-23, SD-25, SD-26)
+
+- `Vehicle_State_TorqueLimit` becomes `Vehicle_State_TorqueRequest`. Layout and values stay.
+- `DTC_Broadcast_Number` uses bytes 0 to 2 (24 bit); byte 2 was free. Receivers take the full code.
+- The TCU answers on 0x7EB instead of 0x644 and SWR-TCU names 0x7E3 as its request.
+- `Dem_ClearAllDTCs` writes the cleared state to NvM.
+
+### 3.10 Hardware (SD-01, SD-05, SD-27, SD-28)
+
+Nothing is bought by this document.
+
+| Need | Requirement |
+|---|---|
+| Supply of the brake servo | own fuse, not behind the kill relay |
+| Motor current sensor | linear to 40 A or more, supplied inside its data sheet range, output divided to 3.3 V |
+| Second current sensor for the SC | open point of SG-001 |
+| Second distance sensor | range 0.1 to 4 m, other principle than the lidar |
+| SC watchdog | reset output to `nRST` |
+
+## 4. Order of time limits (SD-25)
+
+`docs/safety/concept/safety-goals.md` section 5.1 is the source. `ftti-complete.md` and the DBC check of the pipeline follow it:
+
+| Goal | Limit |
+|---|---|
+| SG-001 unintended acceleration | 50 ms |
+| SG-002 loss of torque | 200 ms |
+| SG-003 steering | 100 ms |
+| SG-004 loss of braking | 50 ms |
+| SG-005 unintended braking | 200 ms |
+| SG-006 motor protection | 500 ms |
+| SG-007 obstacle | 200 ms |
+| SG-008 monitoring, heartbeats, E-stop | 100 ms |
+
+## 5. Accepted risks
+
+| Risk | Goal | Why accepted | Ends with |
+|---|---|---|---|
+| Lidar reads too far inside its range | SG-007, C | demonstrator, closed area, person at the E-stop | second distance sensor |
+| Current sensor reads low and a switch is shorted | SG-001, D | two faults | second current sensor |
+| No brake without any 12 V supply | SG-004, D | motor torque is gone too | brake that holds without supply |
+| Lost brake command reacts after 110 ms | SG-004, D | note 2 of the functional safety concept | faster timeout with the brake input of XP-51 |
