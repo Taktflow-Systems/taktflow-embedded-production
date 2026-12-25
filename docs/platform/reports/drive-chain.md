@@ -87,7 +87,7 @@ added after this report (`brake_with_open_relay`, `current_within_request`) fail
 | R8 | CVC enters RUN with a fault latched in INIT and leaves it within 10 ms. FSR-019 and SSR-CVC-016 allow it: INIT to RUN needs the self-test only, and SWR-CVC bars RUN only for a persisted safe state. | Recorded. Safety owner: whether active faults shall block RUN. |
 | R9 | FaultMask 32 during INIT: pedal stuck detection fired on a resting pedal. The POSIX stub swept the pedal by 7 counts per read (below the 10 of the stuck check) and the released pedal of the gateway was 0x0000. | Fixed. CVC: stuck only when one sensor is frozen while the other moved (SWR-CVC-004); 0x0000 or 0x3FFF for 3 cycles is a sensor fault (SSR-CVC-005, `test_Swc_Pedal_asild`). Simulation: a released pedal reads 410 and full travel ends at 15973. No document gives a rest angle: the offset is a choice. A full pedal now maps to position 975. |
 | R10 | The SC compared the alive counter with the last accepted frame, not with the last received one (SWR-SC-003, TSR-024). After one lost frame every further frame failed, three failures opened the relay for good. Found with shifted start times. | Fixed (`test_e2e_one_lost_frame_does_not_kill`). The E2E library of the other ECUs was right. |
-| R11 | The SC reads its mailboxes every 10 ms and 0x001 comes every 10 ms. With jitter two frames fall into one cycle, the first is overwritten, and three such cycles count as three failures in a row: 1 of 40 starts with 0.1 ms jitter lost the relay at 0.6 s. | Open. Safety owner: TSR-024 asks for a step of exactly 1, the DBC allows 3 (`E2E_MaxDeltaCounter`) and the other ECUs use it. Recommended: the same limit in the SC, or a faster mailbox read. |
+| R11 | The SC reads its mailboxes every 10 ms and 0x001 comes every 10 ms. With jitter two frames fall into one cycle, the first is overwritten, and three such cycles count as three failures in a row: 1 of 40 starts with 0.1 ms jitter lost the relay at 0.6 s. | Fixed, the step stays exactly 1 (TSR-024): the main loop copies the mailboxes while it waits for the tick (`SC_CAN_Poll`, 3 frames per mailbox), and the 10 ms cycle judges each frame in order (`test_sc_main_poll_asild`, `test_sc_can_asild`, `test_sc_timing_target_asild`). An active E-Stop frame counts even if a later one of the cycle is inactive. The POSIX layer keeps 4 frames per mailbox. Wall clock, private vcan: sg7 failed 2 of 9 starts (reason 9 seen), the new SC passed 10 of 10. Not run on a board. |
 | R12 | TSR-009: at 60 to 79 degC the CVC stayed in RUN while the RZC derated to 75 %. `Motor_Temperature.DeratingPercent` reached the CVC and nothing read it. | Fixed: 75 % gives DEGRADED, 50 % LIMP (from RUN over DEGRADED, FSR-019 rule 1), 0 % SAFE_STOP (`test_Swc_VehicleState_asild`, rule `derating_degrades_state`). |
 | R13 | TSR-009 and FSR-019 disagree after cooling: the temperature table would give DEGRADED or RUN again, FSR-019 has no way back from LIMP. | LIMP is held. Safety owner. |
 | R14 | SSR-RZC-007 and TSR-009 ask for the state change at the CVC within 10 ms; `Motor_Temperature` is sent every 100 ms and the RZC monitors at 100 ms. | Open. Safety owner. |
@@ -99,7 +99,11 @@ added after this report (`brake_with_open_relay`, `current_within_request`) fail
 | R19 | A node whose low priority frames lose arbitration fills its transmit path (64 frames in the simulation), then its heartbeat is refused too (findings c440ea52, 2ef6743c, 12fbd9a9). | Fixed, see below; the three findings pass with the set round7. |
 | R20 | SSR-FZC-012, SG-007: the FZC classified the obstacle zones and did not react; the vehicle drove into the obstacle. | Fixed, see "R20" below (`obstacle-ahead`, `emergency-zone`, `lidar-message-lost`; unit tests of FZC and CVC). |
 | R21 | From 60 % pedal (1.77 m/s) the vehicle hits the obstacle: 50 cm allow a stop from about 1.4 m/s, 100 cm from about 2.2 m/s (calculated from the plant parameters). | Safety owner: speed limit, earlier threshold or faster brake. |
-| R22 | During a lidar stop the brake feedback check follows a travel model of the servo, so a stuck servo is found within 200 ms instead of 30 ms (ASIL D). O4 stays for all other brake steps. | Safety owner has to approve. |
+| R22 | During a lidar stop the brake feedback check allows what a healthy servo can do (up to 50 ms behind the command, at least 1 % per cycle), so a stuck servo is found within 200 ms instead of 30 ms (ASIL D), also under a moving command. It needs commands that leave the stuck position for 100 ms or longer; a servo stuck where the command returns within 50 ms is not told apart. O4 stays for all other brake steps. | Safety owner has to approve, with the 50 ms. |
+| R23 | A bus flood from identifier 0x300 on keeps `Motor_Current` (0x301) from the SC, while the heartbeats pass. A shorted bridge then drives 26 A and the relay stays closed: SSR-SC-018 asks not to judge a value older than 100 ms, and no other check asks for the message. | Open. Safety owner: treat a lost 0x301 as a fault of its own, for example open the relay after 100 ms without it. |
+| R24 | `Dem` counted every report of a lasting fault as a new occurrence, broadcast it and wrote NvM every 100 ms; the FZC in a wall-clock world ran at a third of its rate. SWR-BSW-018. | Fixed: one occurrence per change from healed to failed, at most 255 (`test_Dem_asilb`). Open: `Dem_ClearAllDTCs` does not write NvM, so old counts return after a restart; the DBC carries 16 of the 24 bits of a DTC. |
+| R25 | No ECU answered diagnostic requests on the functional address 0x7DF (SWR-CVC-033, SWR-FZC-030, SWR-TCU-012), and nothing served OBD. | Fixed: CVC, FZC, RZC and TCU, single frames, negative answers only 0x12 and 0x13; OBD modes 01, 03, 04 and 09 in the TCU. Open: SWR-TCU names 0x604 as physical request of the TCU, the DBC 0x7E3; the message matrix names 0x7EB as its response, the DBC 0x644. |
+| R26 | `_memInit_` in `sc_startup.S` changes r4 to r6 and r11 without restoring them; by reading, the power-on path initializes the RAM twice. | Open, harmless for the kept reset cause. Not run on a board. |
 
 With the set round5 (platform copy of the commit 9ec14dd2 plus this pedal gateway and rule file, world `sil.yaml`):
 `start-and-idle` and `drive-and-coast` pass; `estop-while-driving` and `motor-overcurrent` fail
@@ -121,13 +125,21 @@ With the set round5 (platform copy of the commit 9ec14dd2 plus this pedal gatewa
   the relay state.
 - Safety owner: SSR-SC-006 and SSR-SC-016 ask only for the self-test before the close, so the heartbeat and
   current conditions and reason 11 should be written into them. The heartbeat monitor still waits for its own
-  grace. On a board, check that `PORST` is set at power-on with the TPS3823 wired, and that nothing reads
-  `SYSESR` first. Not run on a board.
+  grace.
+- TMS570: the HALCoGen startup clears `SYSESR` before `main` (finding T2). `sc_startup.S` keeps the value from
+  the reset vector in a no-init word, used once; a start that skips the vector (debugger) has no cause and stays
+  open. On a board, check: power-on closes; watchdog, pin and software reset do not. Also check how the TPS3823
+  is wired: on `nPORRST` its reset would look like a power-on. Not run on a board.
 
 ## R20: obstacle chain
 
 - FZC: 50 % brake up to 50 cm, 100 % up to 20 cm or on a lidar fault; the higher of CVC command and lidar request
   wins; median of 3 readings; release after 500 ms and 10 cm. At 30 % pedal (0.72 m/s) it stops 0.27 m short.
+- Lidar faults are counted leaky (+2 faulty, -1 good, fault at 6): more than one bad frame in three brakes. The
+  degradation request comes after 2 s of a distrusted sensor and ends after 2 s of good frames.
+- Brake feedback during a stop: see R22. The stop ends when the obstacle is gone and the brake is released, or
+  1.2 s after it while the command still moves. A healthy servo more than about 60 ms late would be called faulty.
+- Safety owner: SSR-FZC-014 does not mention the confirmation delay, the one in three limit or the 2 s recovery.
 - `Swc_FzcCom_TransmitSchedule` is scheduled every 10 ms again and sends only the event messages: 0x210 with a brake
   fault and 0x211 with a cutoff request, every 10 ms while active and ten times with the value 0 afterwards. Before,
   neither message was ever sent.
