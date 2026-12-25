@@ -1313,16 +1313,16 @@ def test_a_replayed_vehicle_state_hides_the_safe_state_and_the_commands_of_the_c
 
 
 def test_a_heartbeat_that_alone_shows_the_safe_state_may_lag_by_its_period():
-    """Campaign c004-sil: 0x100 delayed and 0x103 dropped leave the heartbeat, which comes every 50 ms."""
+    """Campaign c004-sil: 0x100 delayed and 0x103 dropped leave the heartbeat, which comes every 20 ms (SD-02)."""
     def answered(at_ms, *lost):
         items = [mode(900, RUN), truth(900, relay_closed=1), brake_cmd(990, 0), frame(1000, "Brake_Fault", FaultType=1),
                  *every(10, 1300, lambda t: mode(t, RUN), start_ms=1001)]
-        items += [frame(t, "CVC_Heartbeat", OperatingMode=SAFE_STOP if t >= at_ms else RUN) for t in range(960, 1300, 50)]
+        items += [frame(t, "CVC_Heartbeat", OperatingMode=SAFE_STOP if t >= at_ms else RUN) for t in range(960, 1300, 20)]
         items += [stimulus(995, "bus.drop", id=CTX.messages[name].id) for name in lost]
         return rule("brake_fault_event_reaction", items, 1300)
 
     assert answered(1060, "Vehicle_State", "Brake_Command") is PASS
-    assert answered(1110, "Vehicle_State", "Brake_Command") is FAIL  # one beat later it was late in any case
+    assert answered(1080, "Vehicle_State", "Brake_Command") is FAIL  # one beat later it was late in any case
     assert answered(1060, "Vehicle_State") is FAIL  # Brake_Command would have shown it in time
     assert answered(1060, "Brake_Command") is FAIL
 
@@ -1604,6 +1604,20 @@ def test_the_creep_guard_opens_the_relay_after_30_ms():
         return rule("uncommanded_current", flow + [truth(1000 + after_ms, motor_current_ma=0, relay_closed=0)], 1300)
 
     assert opened(30) is not FAIL and opened(40) is PASS and opened(50) is FAIL
+
+
+@pytest.mark.parametrize("cause, slowest", [
+    (stimulus(995, "bus.drop", id=0x301), 140), (stimulus(995, "node.kill", node="rzc"), 140),
+    (stimulus(995, "bus.drop", id=0x302), 40)], ids=["message-lost", "sender-down", "other-message"])
+def test_without_the_current_message_the_relay_opens_after_the_100_ms_of_the_loss(cause, slowest):
+    """SD-06: what the SC cannot see it cannot judge, so the lost message itself opens the relay."""
+    def opened(after_ms):
+        base = [mode(900, RUN), truth(900, relay_closed=1, motor_current_ma=0),
+                frame(900, "Torque_Request", Command_pct=0), cause]
+        flow = base + held(1000, 990 + after_ms, motor_current_ma=600, relay_closed=1)
+        return rule("uncommanded_current", flow + [truth(1000 + after_ms, motor_current_ma=0, relay_closed=0)], 1500)
+
+    assert opened(slowest) is PASS and opened(slowest + 10) is FAIL
 
 
 @pytest.mark.parametrize("name", ["motor_current_lost", "vehicle_state_lost_current"])

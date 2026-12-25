@@ -3,6 +3,7 @@ name: found-recovery-to-init
 notes: >-
   Campaign 001, 78acbf31b88ccb0b. Five seconds after the fault is gone the CVC leaves SAFE_STOP for INIT and RUN.
   FSR-019 allows only SHUTDOWN, vsm-state-machine.md decision 4 asks for INIT (drive-chain.md R31).
+  Solved by SD-12.
 verifies: [SSR-CVC-016]
 duration_ms: 13500
 steps:

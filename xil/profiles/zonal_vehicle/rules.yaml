@@ -269,10 +269,10 @@ rules:
           any:
             - {signal: Brake_Command.BrakeForceCmd, eq: 100}
             - {signal: CVC_Heartbeat.OperatingMode, in: [SAFE_STOP, SHUTDOWN]}
-      # With both messages gone the heartbeat is the only sign, and it comes every 50 ms.
+      # With both messages gone the heartbeat is the only sign, and it comes every 20 ms.
       - for: [Vehicle_State, Brake_Command]
         response: {signal: CVC_Heartbeat.OperatingMode, in: [SAFE_STOP, SHUTDOWN]}
-        lag_ms: 50
+        lag_ms: 20
     limit_ms: 100
     unless: *down_cvc
 
@@ -415,6 +415,12 @@ rules:
               - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
       hold_ms: 30
     response: *relay_open
+    # SD-06: without Motor_Current the SC cannot see the current, it opens for the lost message after 100 ms.
+    stand_ins:
+      - for: Motor_Current
+        by: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.flood, node.kill, node.freeze, node.restart]
+        response: *relay_open
+        lag_ms: 100
     limit_ms: 40
     unless: *down_shorted
 

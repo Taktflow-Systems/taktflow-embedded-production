@@ -3,6 +3,7 @@ name: found-derating-message-lost
 notes: >-
   Campaign 001, 9ba3b88c8572d554. Without Motor_Temperature the CVC stays in RUN while the RZC derates (drive-
   chain.md R34).
+  Solved by SD-08.
 verifies: [TSR-009]
 duration_ms: 7500
 steps:
