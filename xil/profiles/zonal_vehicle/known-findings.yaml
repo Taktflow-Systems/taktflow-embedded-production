@@ -1,0 +1,5 @@
+# Findings the nightly exploration does not fail on. One row per accepted finding:
+#   - signature: "the signature exactly as in finding.json"
+#     reason: "why it is accepted for now, with the issue that tracks it"
+schema: xil.known-findings/1
+findings: []

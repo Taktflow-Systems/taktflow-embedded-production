@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: Apache-2.0
+"""One worker process: one world, one scenario at a time, driven over a pipe."""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+import signal
+import traceback
+from collections.abc import Callable, Mapping
+from multiprocessing.connection import Connection
+from pathlib import Path
+from typing import Any
+
+from xil import registry
+from xil.contract import RunResult, Status
+from xil.explore.seam import recorder_sinks
+from xil.explore.shrink import shrink
+from xil.scenario import from_dict
+from xil.world import World, load_manifest
+
+
+def failures(result: RunResult) -> list[dict[str, Any]]:
+    """The failing verdicts, one per signature."""
+    out: dict[str, dict[str, Any]] = {}
+    for verdict in result.verdicts:
+        if verdict.status is Status.FAIL:
+            signature = verdict.signature or f"{verdict.oracle}:"
+            out.setdefault(signature, {"signature": signature, "oracle": verdict.oracle, "message": verdict.message,
+                                       "requirement": verdict.requirement, "t_us": verdict.t_us})
+    return [out[key] for key in sorted(out)]
+
+
+def outcome(result: RunResult) -> dict[str, Any]:
+    return {"status": result.status.value, "failures": failures(result), "features": sorted(result.features),
+            "trace_hash": result.trace_hash, "simulated_us": result.simulated_us,
+            "reproducible": result.reproducible, "bindings": dict(result.info.get("bindings", {}))}
+
+
+def differs(first: Mapping[str, Any], second: Mapping[str, Any]) -> bool:
+    def key(item: Mapping[str, Any]) -> tuple:
+        return item["status"], [row["signature"] for row in item["failures"]], item["trace_hash"]
+
+    return key(first) != key(second)
+
+
+def _run(world: World, job: Mapping[str, Any], beat: Callable[[], None]) -> dict[str, Any]:
+    """Run once; a failing scenario is run a second time before anybody calls it a finding."""
+    scenario = from_dict(job["scenario"])
+    first = outcome(world.run(scenario))
+    if first["status"] == Status.FAIL.value:
+        beat()
+        first["second"] = outcome(world.run(scenario))
+    return first
+
+
+def _shrink(world: World, job: Mapping[str, Any], beat: Callable[[], None], stop: Any) -> dict[str, Any]:
+    """The runs of the search are not recorded; the smallest failing scenario is, for replay and the console."""
+    simulated = [0]
+
+    def fails(candidate) -> bool:
+        beat()
+        try:
+            result = world.run(candidate)
+        except Exception:  # a candidate the world cannot survive is not this failure
+            return False
+        simulated[0] += result.simulated_us
+        return job["signature"] in [row["signature"] for row in failures(result)]
+
+    sinks, world.sinks = world.sinks, []
+    try:
+        best, runs = shrink(from_dict(job["scenario"]), fails, job["space"], job["max_runs"], job["settle_ms"],
+                            stop.is_set)
+    finally:
+        world.sinks = sinks
+    if sinks and best.id != job["scenario_id"]:
+        beat()
+        simulated[0] += world.run(best).simulated_us
+    return {"scenario": best.to_dict(), "runs": runs, "simulated_us": simulated[0], "complete": not stop.is_set()}
+
+
+def _detach() -> None:
+    """Ctrl-C and SIGTERM are the parent's business. A handler, not SIG_IGN: child programs must not inherit it."""
+    if hasattr(os, "setsid"):
+        os.setsid()
+    for number in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(number, lambda *_args: None)
+
+
+def build_world(manifest_path: str, cpu: int, store: str) -> World:
+    manifest = load_manifest(manifest_path)
+    if manifest.engine == "lockstep":
+        manifest = dataclasses.replace(manifest, engine_options={**manifest.engine_options, "cpu": cpu})
+    return World(manifest, recorder_sinks(Path(store)) if store else [])
+
+
+def _serve(pipe: Connection, stop: Any, build: Callable[[], World]) -> None:
+    world = build()
+    try:
+        pipe.send(("ready", None))
+        while (job := pipe.recv()) is not None:
+            try:
+                if job["kind"] == "run":
+                    pipe.send(("done", _run(world, job, lambda: pipe.send(("beat", None)))))
+                else:
+                    pipe.send(("done", _shrink(world, job, lambda: pipe.send(("beat", None)), stop)))
+            except Exception as exc:  # the scenario must not be lost, whatever the world raised
+                pipe.send(("error", {"type": type(exc).__name__, "detail": traceback.format_exc(limit=8)}))
+                world.close()
+                world = build()
+    finally:
+        world.close()
+
+
+def main(pipe: Connection, stop: Any, manifest_path: str, cpu: int, store: str, parts: Mapping) -> None:
+    """Entry of a spawned worker. parts are the parent's registry additions; an empty store records nothing."""
+    _detach()
+    try:
+        for kind, table in parts.items():
+            for name, factory in table.items():
+                registry.register(kind, name, factory)
+        _serve(pipe, stop, lambda: build_world(manifest_path, cpu, store))
+    except (EOFError, BrokenPipeError):
+        pass
+    except Exception:  # the world cannot be built: the parent has to say so
+        pipe.send(("broken", traceback.format_exc(limit=8)))
