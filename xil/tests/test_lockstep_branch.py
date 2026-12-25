@@ -12,8 +12,19 @@ from pathlib import Path
 import pytest
 
 from xil.contract import BranchingEngine, Event, Probe, Stimulus
-from xil.tests.test_lockstep import (ECUS, PEDAL_PORT, REPO, _children, compile_stub, drive, ecu_folder, ecu_nodes,
-                                     frames, node, started)
+from xil.tests.test_lockstep import (
+    ECUS,
+    PEDAL_PORT,
+    REPO,
+    _children,
+    compile_stub,
+    drive,
+    ecu_folder,
+    ecu_nodes,
+    frames,
+    node,
+    started,
+)
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux") or not shutil.which("gcc"),
                                 reason="the lockstep engine needs Linux and gcc")

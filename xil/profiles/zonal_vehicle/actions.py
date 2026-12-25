@@ -14,7 +14,6 @@ import struct
 from typing import Any
 
 from gateway.fault_inject.pedal_udp import ESTOP_ACTIVATE, ESTOP_CLEAR, PEDAL_NEUTRAL_ANGLE, pedal_pct_to_angle
-
 from xil.contract import Engine, Stimulus, Unsupported
 from xil.profiles.zonal_vehicle.codec import database
 from xil.profiles.zonal_vehicle.plant import SENSORS

@@ -10,8 +10,18 @@ from pathlib import Path
 from typing import Any
 
 from xil.contract import Frame, Oracle
-from xil.oracle.rules import (TRUTH, Context, Held, MessageInfo, RuleError, Seen, TransitionTable, build_rules,
-                              check_keys, observe_signal)
+from xil.oracle.rules import (
+    TRUTH,
+    Context,
+    Held,
+    MessageInfo,
+    RuleError,
+    Seen,
+    TransitionTable,
+    build_rules,
+    check_keys,
+    observe_signal,
+)
 from xil.profiles.zonal_vehicle.vsm import REPO, read_state_machine
 
 RULES = Path(__file__).with_name("rules.yaml")

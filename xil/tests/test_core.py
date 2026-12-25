@@ -3,7 +3,7 @@
 
 import pytest
 
-from xil.contract import (BranchingEngine, Engine, FeatureExtractor, Oracle, Plant, Profile, Status, Verdict)
+from xil.contract import BranchingEngine, Engine, FeatureExtractor, Oracle, Plant, Profile, Status, Verdict
 from xil.scenario import Scenario, ScenarioError, dump, from_dict, load
 from xil.testing.toy import ToyEngine, ToyPlant, ToyProfile, toy_manifest
 from xil.world import ManifestError, World, manifest_from_dict, overall

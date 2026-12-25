@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from xil import registry
-from xil.contract import (Binding, Event, Frame, NodeSpec, RunResult, Sink, Status, Stimulus, Unsupported, Verdict)
+from xil.contract import Binding, Event, Frame, NodeSpec, RunResult, Sink, Status, Stimulus, Unsupported, Verdict
 from xil.oracle.core import NodeAlive
 from xil.scenario import Scenario
 

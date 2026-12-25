@@ -4,8 +4,7 @@
 import pytest
 
 from xil.contract import Probe, Stimulus
-from xil.tests.test_lockstep import (compile_stub, ecu_world, frames, node, pytestmark, run,  # noqa: F401
-                                     started)
+from xil.tests.test_lockstep import compile_stub, ecu_world, frames, node, pytestmark, run, started  # noqa: F401
 
 
 @pytest.fixture(scope="module")

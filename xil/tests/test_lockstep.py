@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from xil.contract import Binding, Engine, Event, Frame, NodeSpec, Probe
+from xil.contract import Binding, Engine, Event, Frame, NodeSpec, Probe, Stimulus
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux") or not shutil.which("gcc"),
                                 reason="the lockstep engine needs Linux and gcc")
@@ -405,13 +405,15 @@ def test_one_world_is_at_least_five_times_real_time():
 
 
 def test_fault_memory_of_one_run_is_invisible_to_the_next():
-    """A run without sensor frames stores faults; the next run of the same world must still start clean."""
+    """A run that loses the FZC heartbeat stores a fault; the next run of the same world must still start clean."""
     if ecu_folder() is None:
         pytest.skip("no ECU programs")
     hashes, stored = [], []
     for _ in range(2):
         engine = started(ecu_nodes(), ecus=ecu_folder())
-        hashes.append(trace_hash(run(engine, 8000)))
+        items = run(engine, 6000)
+        engine.apply(Stimulus("bus.drop", {"id": 0x011}))
+        hashes.append(trace_hash(items + run(engine, 9000)))
         stored.append(sorted(str(p.relative_to(engine.folder_of_run)) for p in engine.folder_of_run.rglob("nvm_*")))
         engine.close()
     assert stored[0] and stored[0] == stored[1]
