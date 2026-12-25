@@ -13,7 +13,7 @@ SIL host (sil.taktflow-systems.com)                 cloud host (bench laptop)
                                                             |  mTLS, CN telegraf
                                                        telegraf         MQTT -> InfluxDB (IoT Rule stand-in)
                                                        influxdb         bucket vehicle 30 d, bucket pipeline 7 d
-                                                       grafana          8 dashboards, 7 alert rules, control forms
+                                                       grafana          9 dashboards, 7 alert rules, control forms
   /api/fault/*, /api/test/*  <====== HTTPS (443) ===== gateway :3000    nginx: Grafana + /sil-api/ (control, same origin)
 ```
 
@@ -52,6 +52,9 @@ InfluxDB bucket `vehicle` (org `taktflow`, 30 days):
 | `test_run` | `taktflow/test/result` | `run_id` | `passed`, `failed`, `total`, `duration_sec` |
 | `test_case` | `taktflow/test/result` (`results[]`) | `run_id`, `id`, `sg`, `asil`, `he` | `passed` (1/0), `duration_sec`, `label`, `injection` |
 | `cloud_connector` | `taktflow/cloud/status` | | `connected` (1/0), `msgs_sent`, `msgs_buffered`, `uptime_s` |
+| `xil_status` | `taktflow/xil/<world>/status` (retained) | `world` | `state`, `age_s`, `runs`, `runs_per_minute`, `simulated_hours`, `speed`, `corpus`, `workers`, outcome counts |
+| `xil_coverage` | `taktflow/xil/<world>/coverage` | `world` | `features`, `findings`, `corpus`, `group_<prefix>` |
+| `xil_finding` | `taktflow/xil/<world>/finding` | `world`, `hash`, `requirement`, `class` | `signature`, `message`, `count`: sent when new or counted again |
 
 Bucket `pipeline` (7 days): Telegraf's own `internal_*` metrics (gathered, written, dropped, errors).
 
@@ -71,9 +74,26 @@ peak occurrence count). The gateway also publishes one `taktflow/alerts/dtc/<cod
 | CAN signal explorer | Pick messages and signals (variables), trend them, latest values, raw frames |
 | CAN bus matrix | Every decoded SIL CAN signal with its latest value, raw payload per message |
 | Data pipeline health | Link, data age, forward rate, buffer, Telegraf throughput and drops, points per measurement, alert list |
+| Exploration campaign | One world at a time: campaign state, data age, runs, speed, features, findings, outcomes, finding list |
 
 Annotations on every dashboard: first sighting of each DTC (red) and finished E2E runs (blue).
 The JSON files in `grafana/dashboards` are the source; provisioned dashboards are read-only in the UI.
+
+## Exploration campaign
+
+The campaign of `xil/` is not part of the SIL, so its publisher goes to the cloud broker itself and not through the
+connector. It reads the campaign's state folder and needs `paho-mqtt`:
+
+```
+python -m xil.monitor.mqtt --state <state folder> --broker <cloud host> --cafile root-CA.pem --cert xil.crt --key xil.key
+```
+
+The certificate's CN is the user in `mosquitto.acl`: `taktflow-xil` may only write `taktflow/xil/#`. The setup script
+does not issue that certificate yet; sign one with the local CA, or use the device certificate, which may write
+`taktflow/#`. The broker's certificate must name the address given with `--broker`.
+
+To publish on the SIL broker instead (user `xil` in `gateway/mosquitto/acl`, password in `XIL_MQTT_PASSWORD`), add that
+user to the password file and `taktflow/xil/#` to `CLOUD_FORWARD_TOPICS`, so that the connector carries the topics.
 
 ## Control (Grafana → SIL)
 

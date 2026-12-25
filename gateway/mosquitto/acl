@@ -9,3 +9,7 @@ topic readwrite taktflow/#
 # (vehicle/dtc/new), retained telemetry (vehicle/telemetry) — consumed by
 # the cloud connector and the SIL/HIL verdict checkers.
 topic readwrite vehicle/#
+
+# Exploration campaign on this broker: its own topics only (needs a password entry for "xil").
+user xil
+topic write taktflow/xil/#

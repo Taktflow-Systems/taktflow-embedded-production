@@ -1,6 +1,7 @@
 """Contract between the connector and the self-hosted cloud stack (docker/cloud-local)."""
 
 import re
+import sys
 import tomllib
 from pathlib import Path
 
@@ -12,6 +13,12 @@ TELEGRAF = REPO / "docker" / "cloud-local" / "telegraf.conf"
 ACL = REPO / "docker" / "cloud-local" / "mosquitto.acl"
 SETUP = REPO / "scripts" / "cloud-local-setup.sh"
 BRIDGE = REPO / "gateway" / "cloud_connector" / "bridge.py"
+EDGE_ACL = REPO / "gateway" / "mosquitto" / "acl"
+XIL_DASHBOARD = REPO / "docker" / "cloud-local" / "grafana" / "dashboards" / "09-exploration.json"
+XIL_FILTER = "taktflow/xil/#"
+
+sys.path.insert(0, str(REPO))
+from xil.monitor import mqtt as xil_mqtt  # noqa: E402 - the publisher is the source of the topic names
 
 
 def _compose_default(var: str) -> str:
@@ -47,7 +54,49 @@ def test_every_ingested_topic_is_forwarded(topic):
         # Signals are forwarded per CAN message; at least one message must be.
         assert any(f.startswith("taktflow/can/") for f in forwarded)
         return
+    if _covered(topic, XIL_FILTER):
+        # The campaign publishes to the cloud broker itself (mutual TLS), so the connector does not carry it.
+        assert topic.startswith("taktflow/xil/") and f"topic write {XIL_FILTER}" in _acl_block(ACL, "taktflow-xil")
+        return
     assert any(_covered(topic, f) for f in forwarded), f"{topic} is ingested but never forwarded"
+
+
+def _acl_block(path: Path, user: str) -> list[str]:
+    """The permission lines of one user in a mosquitto ACL file."""
+    lines, inside = [], False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("user "):
+            inside = line.split() == ["user", user]
+        elif inside and line.startswith("topic "):
+            lines.append(line.strip())
+    return lines
+
+
+def _xil_inputs() -> list[dict]:
+    conf = tomllib.loads(TELEGRAF.read_text(encoding="utf-8"))
+    return [p for p in conf["inputs"]["mqtt_consumer"] if str(p.get("name_override", "")).startswith("xil_")]
+
+
+@pytest.mark.parametrize("kind", xil_mqtt.KINDS)
+def test_each_campaign_topic_is_ingested_with_its_world(kind):
+    published = xil_mqtt.topic("sil", kind)
+    inputs = [p for p in _xil_inputs() if any(_covered(published, f) for f in p["topics"])]
+    assert [p["name_override"] for p in inputs] == [f"xil_{kind}"]
+    parsing = inputs[0]["topic_parsing"][0]
+    assert parsing["topic"] in inputs[0]["topics"] and parsing["tags"].split("/")[2] == "world"
+
+
+@pytest.mark.parametrize("path, user", [(ACL, "taktflow-xil"), (EDGE_ACL, "xil")], ids=["cloud", "edge"])
+def test_the_campaign_identity_may_only_write_its_own_topics(path, user):
+    assert _acl_block(path, user) == [f"topic write {XIL_FILTER}"]
+
+
+def test_exploration_dashboard_reads_only_ingested_measurements_per_world():
+    text = XIL_DASHBOARD.read_text(encoding="utf-8")
+    used = set(re.findall(r'r\._measurement == \\"(\w+)\\"', text))
+    assert used == {p["name_override"] for p in _xil_inputs()}
+    for panel in _dashboard(XIL_DASHBOARD)["panels"]:
+        assert all("r.world" in target["query"] for target in panel["targets"]), panel["title"]
 
 
 def test_acl_device_user_matches_device_id():
