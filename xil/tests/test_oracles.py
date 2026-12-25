@@ -1254,6 +1254,18 @@ def test_a_brake_fault_event_with_the_value_no_fault_asks_nothing():
     assert rule("brake_fault_event_reaction", event(1), 1500) is FAIL
 
 
+def test_a_brake_fault_event_among_forged_ones_leaves_the_periodic_status():
+    """Invalid frames on 0x210 make the CVC distrust it (TSR-024); 0x201 has its own rule. A flood elsewhere is no excuse."""
+    def run(name, can_id):
+        items = [mode(900, RUN), truth(900, relay_closed=1), stimulus(950, "bus.flood", id=can_id),
+                 frame(1000, "Brake_Fault", FaultType=1), frame(1010, "Brake_Status", BrakeFaultStatus=1), mode(1200, RUN)]
+        return rule(name, items, 1500)
+
+    assert run("brake_fault_event_reaction", CTX.messages["Brake_Fault"].id) is not FAIL
+    assert run("brake_fault_reaction", CTX.messages["Brake_Fault"].id) is FAIL
+    assert run("brake_fault_event_reaction", 0x303) is FAIL
+
+
 def test_braking_on_invalid_commands_or_a_lidar_fault_that_cannot_be_reported_is_asked_for():
     def braked(*disturbance):
         items = [mode(100, RUN), *commands(100, 2000, 0), truth(100, brake_pct=0, obstacle_m=10.0), *disturbance]

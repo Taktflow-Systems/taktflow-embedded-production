@@ -306,7 +306,11 @@ rules:
     response: *safe
     stand_ins: *mode_hidden
     limit_ms: 50
-    unless: [*cvc_dead, *down_cvc]
+    unless:
+      - *cvc_dead
+      - *down_cvc
+      # Invalid frames on 0x210 itself: the CVC must distrust it (TSR-024), brake_fault_reaction judges 0x201.
+      - {all: [{stimulus: [bus.flood, bus.inject, bus.replay], with: {id: 528}}]}
 
   - id: relay_status_agrees
     kind: agreement
