@@ -96,7 +96,7 @@ added after this report (`brake_with_open_relay`, `current_within_request`) fail
 | S12 | Arming the CAN monitor without any frame takes 1 s on the RZC, 2 s on the CVC and 5 s on the FZC; peers send after 500 ms, so an RZC that boots about 0.5 s before all peers latches the motor off until power cycle. No requirement gives these times. | Open. Safety owner: set one start-up time and record it. |
 | R17 | A motor derating under load opens the relay: from 70 degC at 40 % pedal the RZC lowers the current to 75 %, the CVC still asks for 40 %, and the SC plausibility check trips about 50 ms after the change, before the CVC can react (SHUTDOWN instead of DEGRADED). Same with the set round4b. | Open. Safety owner: the SC has to know the derating, or the CVC has to lower its request first. |
 | R18 | A restarted Safety Controller closed the relay at once and its plausibility and creep guards were blind for the start-up grace; with a shorted bridge 26 A flowed again (finding 3cc7e817). SSR-SC-006, -007, -018. | Fixed, see below (`test_sc_start_interlock_asild`, `test_sc_hw_posix_qm`); the finding passes. |
-| R19 | A node whose low priority frames lose arbitration fills its transmit path (64 frames in the simulation), then its heartbeat is refused too (findings c440ea52, 2ef6743c, 12fbd9a9). | Open, not fixed; all three still fail. See below. |
+| R19 | A node whose low priority frames lose arbitration fills its transmit path (64 frames in the simulation), then its heartbeat is refused too (findings c440ea52, 2ef6743c, 12fbd9a9). | Fixed, see below; the three findings pass with the set round7. |
 
 With the set round5 (platform copy of the commit 9ec14dd2 plus this pedal gateway and rule file, world `sil.yaml`):
 `start-and-idle` and `drive-and-coast` pass; `estop-while-driving` and `motor-overcurrent` fail
@@ -111,7 +111,8 @@ With the set round5 (platform copy of the commit 9ec14dd2 plus this pedal gatewa
   relay still closes once after a power-on (no current can be seen while it is open) and the creep guard opens it.
 - A start that is not a power-on (TMS570 `SYSESR` without `PORST`) latches the relay open, reason 11 in
   `SC_Status`. POSIX: `SC_RESET_CAUSE` or a file named by `SC_RESET_CAUSE_FILE`; nothing said means power-on.
-  The simulation sets neither today, so `node.restart` still counts as a power cycle.
+  `node.restart` with `reset: <cause>` starts the program with the environment of its option `restart_env`; without
+  `reset` it is a power cycle. The profile does not use it yet.
 - HIL keeps the immediate close: there the relay also powers the CAN transceivers.
 - With the set round6 the CVC starts as before (`start-and-idle`, `drive-and-coast` pass). No other ECU reads
   the relay state.
@@ -122,13 +123,28 @@ With the set round5 (platform copy of the commit 9ec14dd2 plus this pedal gatewa
 
 ## R19: transmit path
 
-The driver cannot fix this alone on POSIX. The bus sends a node's pending frames in identifier order, so the
-heartbeat would win, but all 64 places are taken by older low priority frames and the driver gets no
-confirmation that a frame left (the simulation refuses `CAN_RAW_RECV_OWN_MSGS`). Proposed: (1) the simulation
-delivers own frames with `MSG_CONFIRM`, as SocketCAN does; (2) `Can` keeps one pending frame per identifier,
-newest data wins, and confirms through the driver; (3) FDCAN uses queue mode (priority by identifier) instead of
-FIFO mode, with one of its three buffers kept for safety messages. Also: `Can_MainFunction_Write` is not
-scheduled on FZC and RZC, so their software queue is never drained.
+- The simulation returns own frames as Linux SocketCAN does: `CAN_RAW_RECV_OWN_MSGS`, `CAN_RAW_LOOPBACK`,
+  `recvmsg` with `MSG_CONFIRM` and `MSG_DONTROUTE`. A program that does not ask sees no difference.
+- `Can` keeps one waiting frame per identifier (newest data wins) and hands frames over in identifier order. A place
+  is free again when the driver reports it (`Can_Hw_TxDone`). One place is kept for safety frames.
+- The handle of the CanIf table (`hth`) is generated: 2 queued (no E2E, event or no cycle: DTC, UDS, XCP, door
+  lock), 1 safety (E2E or ASIL), 0 normal. Queued frames keep their order per identifier, 16 may wait per
+  identifier and 32 together. The hand-written BCM table marks the door lock as queued too.
+- A waiting E2E frame that is replaced never left, so `Com` uses its alive counter again (`Can_CancelPending`).
+- FDCAN: queue mode, three buffers; a waiting frame with a lower identifier aborts the highest one, which is sent
+  later (without this, two stuck frames would hold back frames that win the bus). bxCAN does the same. Unit test
+  against a fake HAL only; **not run on a board**. The TMS570 SC does not use `Can`.
+- POSIX and QNX give 32 places, not 3: a socket cannot take a frame back, and the bus of the simulation already
+  picks the lowest identifier of everything a node handed over, which is what three buffers with abort do.
+- `Can_MainFunction_Write` now runs every 1 ms on FZC and RZC (FZC gets a 1 ms task).
+- Open: a confirmation that the kernel of a real Linux drops (socket overflow) leaves that identifier waiting until
+  the controller restarts; the POSIX driver empties the socket when it looks, which makes this unlikely. An aborted
+  frame that is replaced by newer data leaves a step of 2 in the alive counter (boards only).
+
+Set round7 against round6 (world `sil.yaml`, profile of the branch): the three findings pass (no heartbeat late);
+`start-and-idle`, `drive-and-coast` pass and `estop-while-driving`, `motor-overcurrent`, `fzc-heartbeat-loss` fail
+the same rules at the same times. Without a flood the frame counts and bus bits of the two basic runs are equal;
+trace hashes may differ.
 
 ## R17: two options for the safety owner (no code)
 

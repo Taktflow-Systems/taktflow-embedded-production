@@ -190,6 +190,8 @@ class LockstepEngine:
         ifaces, mask = self._wires[index]
         env = {"XIL_NOW": str(self.kernel.xk_local(live.world, index)), "XIL_IFACES": ifaces,
                "XIL_PROBES": ",".join(self._wanted[index]), "LD_PRELOAD": str(self._shim)}
+        if index in live.causes:
+            env.update(self.programs[index].restart_env[live.causes[index]])
         if self._carry[index] and live.edges[index] is None:
             live.edges[index] = branch.edge_map(edges.SIZE)
         log = self.folder_of_run / f"{name}.log"
@@ -345,8 +347,13 @@ class LockstepEngine:
     def probe_of(self, key: str) -> Probe | None:
         return self._probes[key][0] if key in self._probes else None
 
-    def switch_off(self, index: int, restart_at: int) -> None:
-        """End the node's program; restart_at native.NEVER leaves it off."""
+    def switch_off(self, index: int, restart_at: int, cause: str | None = None) -> None:
+        """End the node's program; restart_at native.NEVER leaves it off. cause: a reset, not a power cycle."""
+        if cause is not None and cause not in self.programs[index].restart_env:
+            raise ValueError(f"argument 'reset': node {self._names[index]} has no 'restart_env' for {cause!r}")
+        self._states[0].causes.pop(index, None)
+        if cause is not None:
+            self._states[0].causes[index] = cause
         self._states[0].stop(index)
         self.kernel.xk_off(self.world, index, restart_at)
 

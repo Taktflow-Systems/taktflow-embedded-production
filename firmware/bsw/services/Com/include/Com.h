@@ -130,6 +130,7 @@ typedef struct {
 
 /* ---- External dependencies ---- */
 extern Std_ReturnType PduR_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr);
+extern Std_ReturnType PduR_CancelTransmit(PduIdType TxPduId);
 
 /* ---- API Functions ---- */
 

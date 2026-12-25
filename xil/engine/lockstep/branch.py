@@ -71,6 +71,7 @@ class State:
     edges: list[int | None]
     now_us: int = 0
     news: list[Event] = field(default_factory=list)
+    causes: dict[int, str] = field(default_factory=dict)  # node -> reset cause of its next start; none: power-on
 
     def stop(self, index: int) -> None:
         process, self.processes[index] = self.processes[index], None
@@ -113,7 +114,7 @@ def copy(source: State, folder: Path, names: list[str], stall_s: float) -> State
     if not world:
         raise MemoryError("no memory for a copy of the world")
     made = State(source.kernel, world, folder, [None] * len(names), [None] * len(names), source.now_us,
-                 list(source.news))
+                 list(source.news), dict(source.causes))
     try:
         folder.mkdir()
         for index, name in enumerate(names):

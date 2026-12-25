@@ -49,6 +49,13 @@ Std_ReturnType PduR_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr)
     return E_OK;
 }
 
+__attribute__((weak))
+Std_ReturnType PduR_CancelTransmit(PduIdType TxPduId)
+{
+    (void)TxPduId;
+    return E_NOT_OK;
+}
+
 /* Dem stub (weak) */
 __attribute__((weak))
 void Dem_ReportErrorStatus(uint8 EventId, uint8 EventStatus)

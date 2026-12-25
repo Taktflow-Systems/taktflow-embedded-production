@@ -51,6 +51,10 @@ static struct sockaddr_in mcast_addr;
 static uint32 tx_history[TX_HISTORY_SIZE];
 static uint8  tx_history_idx = 0u;
 
+/* Identifiers handed over and not yet reported by Can_Hw_TxDone */
+static Can_IdType can_qnx_done[32];
+static uint8      can_qnx_done_count = 0u;
+
 /* ---- API Implementation ---- */
 
 Std_ReturnType Can_Hw_Init(uint32 baudrate)
@@ -178,10 +182,40 @@ Std_ReturnType Can_Hw_Transmit(Can_IdType id, const uint8* data, uint8 dlc)
         tx_history[tx_history_idx] = id;
         tx_history_idx = (tx_history_idx + 1u) % TX_HISTORY_SIZE;
         can_tx_count++;
+        if (can_qnx_done_count < 32u) {
+            can_qnx_done[can_qnx_done_count++] = (Can_IdType)id;
+        }
         return E_OK;
     }
 
     return E_NOT_OK;
+}
+
+/* The message queue of the driver takes a frame at once: nothing stays in a place */
+boolean Can_Hw_TxKeepsOrder(void)
+{
+    return TRUE;
+}
+
+uint8 Can_Hw_TxPlaces(void)
+{
+    return 32u;
+}
+
+boolean Can_Hw_TxDone(Can_IdType* id, boolean* sent)
+{
+    if ((id == NULL_PTR) || (sent == NULL_PTR) || (can_qnx_done_count == 0u)) {
+        return FALSE;
+    }
+    can_qnx_done_count--;
+    *id = can_qnx_done[can_qnx_done_count];
+    *sent = TRUE;
+    return TRUE;
+}
+
+void Can_Hw_TxAbort(Can_IdType id)
+{
+    (void)id;
 }
 
 boolean Can_Hw_Receive(Can_IdType* id, uint8* data, uint8* dlc)

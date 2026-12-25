@@ -26,6 +26,8 @@ static uint8          mock_pdur_last_dlc;
 static uint8          mock_pdur_tx_count;
 static Std_ReturnType mock_pdur_tx_result;
 
+Std_ReturnType PduR_CancelTransmit(PduIdType TxPduId) { (void)TxPduId; return E_NOT_OK; }
+
 Std_ReturnType PduR_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr)
 {
     mock_pdur_last_pdu_id = TxPduId;

@@ -95,6 +95,11 @@ Std_ReturnType PduR_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr)
     return CanIf_Transmit(TxPduId, PduInfoPtr);
 }
 
+Std_ReturnType PduR_CancelTransmit(PduIdType TxPduId)
+{
+    return CanIf_CancelTransmit(TxPduId);
+}
+
 Std_ReturnType PduR_DcmTransmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr)
 {
     /* DCM transmit path — route through generic PduR_Transmit */

@@ -64,6 +64,14 @@ static const Com_RxPduConfigType test_rx_pdus[] = {
 
 static Com_ConfigType test_config;
 
+static boolean mock_cancel_removes = FALSE;
+
+Std_ReturnType PduR_CancelTransmit(PduIdType TxPduId)
+{
+    (void)TxPduId;
+    return (mock_cancel_removes == TRUE) ? E_OK : E_NOT_OK;
+}
+
 void setUp(void)
 {
     mock_pdur_tx_count = 0u;

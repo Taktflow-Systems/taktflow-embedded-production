@@ -150,17 +150,17 @@ static ssize_t mock_sendto(int sockfd, const void* buf, size_t len,
     return mock_sendto_retval;
 }
 
-static ssize_t mock_recvfrom(int sockfd, void* buf, size_t len,
-                              int flags, void* src, uint32* addrlen)
+static int mock_rx_own = 0;
+
+static ssize_t mock_recv(int fd, struct can_frame* frame, boolean* own)
 {
-    (void)sockfd; (void)flags; (void)src; (void)addrlen;
+    (void)fd;
     if (!mock_rx_available) {
         errno = mock_errno_val != 0 ? mock_errno_val : EAGAIN;
         return -1;
     }
-    if (buf != NULL_PTR && len >= sizeof(struct can_frame)) {
-        memcpy(buf, &mock_rx_frame, sizeof(struct can_frame));
-    }
+    *frame = mock_rx_frame;
+    *own = (mock_rx_own != 0) ? TRUE : FALSE;
     mock_rx_available = 0;
     return (ssize_t)sizeof(struct can_frame);
 }
@@ -206,7 +206,7 @@ static const char* mock_getenv(const char* name)
 #define CAN_POSIX_BIND_FN      mock_bind
 #define CAN_POSIX_CLOSE_FN     mock_close
 #define CAN_POSIX_SENDTO_FN    mock_sendto
-#define CAN_POSIX_RECVFROM_FN  mock_recvfrom
+#define CAN_POSIX_RECV_FN      mock_recv
 #define CAN_POSIX_IOCTL_FN     mock_ioctl
 #define CAN_POSIX_SETSOCKOPT_FN mock_setsockopt
 #define CAN_POSIX_FCNTL_FN     mock_fcntl
@@ -234,6 +234,7 @@ void setUp(void)
     mock_tx_count = 0;
     memset(&mock_rx_frame, 0, sizeof(mock_rx_frame));
     mock_rx_available = 0;
+    mock_rx_own = 0;
 
     mock_close_called = 0;
     mock_close_last_fd = -1;
@@ -670,6 +671,47 @@ void test_Can_Hw_Start_after_stop_reopens_the_socket(void)
     TEST_ASSERT_EQUAL(E_OK, Can_Hw_Transmit(0x100u, data, 8u));
 }
 
+/** @verifies SWR-BSW-002 : a sent frame is confirmed by the own frame the socket returns */
+void test_Can_Hw_TxDone_after_own_frame(void)
+{
+    uint8 data[8] = { 1u };
+    Can_IdType id = 0u;
+    boolean sent = FALSE;
+    uint8 rx[8];
+    uint8 dlc = 0u;
+
+    TEST_ASSERT_EQUAL(E_OK, Can_Hw_Init(500000u));
+    TEST_ASSERT_EQUAL(E_OK, Can_Hw_Transmit(0x012u, data, 4u));
+    TEST_ASSERT_FALSE(Can_Hw_TxDone(&id, &sent));
+    mock_rx_frame.can_id = 0x012u;
+    mock_rx_own = 1;
+    mock_rx_available = 1;
+    TEST_ASSERT_TRUE(Can_Hw_TxDone(&id, &sent));
+    TEST_ASSERT_EQUAL_UINT32(0x012u, id);
+    TEST_ASSERT_TRUE(sent);
+    TEST_ASSERT_FALSE(Can_Hw_Receive(&id, rx, &dlc));
+}
+
+/** @verifies SWR-BSW-002 : a frame read while looking for a confirmation is still received */
+void test_Can_Hw_TxDone_keeps_received_frames(void)
+{
+    uint8 data[8] = { 1u };
+    Can_IdType id = 0u;
+    boolean sent = FALSE;
+    uint8 rx[8];
+    uint8 dlc = 0u;
+
+    TEST_ASSERT_EQUAL(E_OK, Can_Hw_Init(500000u));
+    TEST_ASSERT_EQUAL(E_OK, Can_Hw_Transmit(0x012u, data, 4u));
+    mock_rx_frame.can_id = 0x345u;
+    mock_rx_frame.can_dlc = 6u;
+    mock_rx_available = 1;
+    TEST_ASSERT_FALSE(Can_Hw_TxDone(&id, &sent));
+    TEST_ASSERT_TRUE(Can_Hw_Receive(&id, rx, &dlc));
+    TEST_ASSERT_EQUAL_UINT32(0x345u, id);
+    TEST_ASSERT_EQUAL_UINT8(6u, dlc);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -688,6 +730,8 @@ int main(void)
     RUN_TEST(test_Can_Hw_Transmit_lost_interface_is_busoff);
     RUN_TEST(test_Can_Hw_Stop_closes_socket);
     RUN_TEST(test_Can_Hw_Start_is_noop);
+    RUN_TEST(test_Can_Hw_TxDone_after_own_frame);
+    RUN_TEST(test_Can_Hw_TxDone_keeps_received_frames);
     RUN_TEST(test_Can_Hw_Start_after_stop_reopens_the_socket);
     RUN_TEST(test_Can_Hw_GetErrorCounters_returns_zero);
 

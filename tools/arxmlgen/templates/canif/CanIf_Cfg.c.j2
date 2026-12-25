@@ -10,7 +10,7 @@
 static const CanIf_TxPduConfigType {{ ecu.name }}_tx_pdu_config[] = {
     /* canId,       upperPduId,                                      dlc, hth */
 {% for pdu in ecu.tx_pdus %}
-    { {{ pdu.can_id | hex3 }}u,  {{ ecu.prefix }}_COM_TX_{{ pdu.name | upper_snake }},  {{ pdu.dlc }}u, 0u },
+    { {{ pdu.can_id | hex3 }}u,  {{ ecu.prefix }}_COM_TX_{{ pdu.name | upper_snake }},  {{ pdu.dlc }}u, {{ pdu.tx_handle }}u },
 {% endfor %}
 };
 

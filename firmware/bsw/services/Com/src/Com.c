@@ -203,6 +203,14 @@ static void com_apply_safe_value(const Com_SignalConfigType* sig)
 
 /* ---- API Implementation ---- */
 
+/* A frame of this PDU that still waits is replaced: it never left, so its alive counter is used again */
+static void com_e2e_reuse_counter(PduIdType pdu_id)
+{
+    if (PduR_CancelTransmit(pdu_id) == E_OK) {
+        com_e2e_tx_state[pdu_id].Counter = (uint8)((com_e2e_tx_state[pdu_id].Counter + 15u) & 0x0Fu);
+    }
+}
+
 void Com_Init(const Com_ConfigType* ConfigPtr)
 {
     uint8 i;
@@ -662,6 +670,7 @@ Std_ReturnType Com_TriggerIPDUSend(PduIdType PduId)
                 e2e_cfg.DataId          = com_config->txPduConfig[i].E2eDataId;
                 e2e_cfg.MaxDeltaCounter = 15u;
                 e2e_cfg.DataLength      = (uint16)com_config->txPduConfig[i].Dlc;
+                com_e2e_reuse_counter(PduId);
                 (void)E2E_Protect(&e2e_cfg, &com_e2e_tx_state[PduId],
                                   pdu_info.SduDataPtr, pdu_info.SduLength);
             }
@@ -799,6 +808,7 @@ void Com_MainFunction_Tx(void)
                 e2e_cfg.DataId          = com_config->txPduConfig[i].E2eDataId;
                 e2e_cfg.MaxDeltaCounter = 15u;
                 e2e_cfg.DataLength      = (uint16)com_config->txPduConfig[i].Dlc;
+                com_e2e_reuse_counter(pdu_id);
                 (void)E2E_Protect(&e2e_cfg, &com_e2e_tx_state[pdu_id],
                                   pdu_info.SduDataPtr, pdu_info.SduLength);
             }

@@ -225,3 +225,22 @@ class TestCanIfCfgAllEcus:
             ecu = load_model.ecus[ecu_name]
             total = len(ecu.tx_pdus) + len(ecu.rx_pdus)
             assert total > 0, f"{ecu_name} has zero PDUs"
+
+
+class TestCanIfTxHandle:
+    """The transmit handle says how the CAN driver treats a waiting frame (0 normal, 1 safety, 2 queued)."""
+
+    def handles(self, files):
+        return {int(can_id, 16): int(hth)
+                for can_id, hth in re.findall(r"\{ (0x[0-9A-F]+)u,\s+\w+_COM_TX_\w+,\s+\d+u, (\d)u \}", files)}
+
+    def test_safety_messages_take_the_safety_handle(self, canif_cvc):
+        handles = self.handles(canif_cvc)
+        assert handles[0x010] == 1 and handles[0x001] == 1 and handles[0x100] == 1
+
+    def test_answers_and_events_are_queued(self, canif_cvc):
+        handles = self.handles(canif_cvc)
+        assert handles[0x500] == 2 and handles[0x7E8] == 2 and handles[0x551] == 2
+
+    def test_other_cyclic_messages_are_normal(self, canif_cvc):
+        assert self.handles(canif_cvc)[0x350] == 0

@@ -47,6 +47,8 @@ struct slot {
     uint64_t deadline, interval; /* timer: deadline NEVER when disarmed */
     uint32_t head, count;        /* receive ring */
     int nfilters;                /* -1: every frame */
+    int own, no_loop;            /* CAN_RAW_RECV_OWN_MSGS set, CAN_RAW_LOOPBACK cleared */
+    uint8_t generation;          /* of the slot, so that a confirmation never reaches a later socket */
     struct can_filter filters[FILTERS];
     struct xp_frame rx[XP_FRAMES];
     struct xp_dgram *dgrams; /* XP_DGRAMS entries, UDP only */
@@ -169,11 +171,17 @@ static int wanted(const struct slot *s, uint32_t id)
     return 0;
 }
 
+/* A frame of this node comes back as SocketCAN loops it: never without the sender's loopback, to the sender only if asked. */
 static void queue_frame(const struct xp_frame *f)
 {
+    int from = f->from & 0x7F, confirm_only = f->from & 0x80;
+    const struct slot *sender = from ? &S.slots[from - 1] : NULL;
+    if (sender && (sender->generation != f->pad || sender->kind != CAN_SOCKET)) sender = NULL;
+    if (sender && sender->no_loop) return;
     for (int i = 0; i < SLOTS; i++) {
         struct slot *s = &S.slots[i];
-        if (s->kind != CAN_SOCKET || (s->bus != f->bus && s->bus != ALL_BUSES) || f->from == i + 1) continue;
+        if (s->kind != CAN_SOCKET || (s->bus != f->bus && s->bus != ALL_BUSES)) continue;
+        if ((confirm_only && s != sender) || (s == sender && !s->own)) continue;
         if (s->count == XP_FRAMES || !wanted(s, f->id)) continue;
         s->rx[(s->head + s->count++) % XP_FRAMES] = *f;
     }
@@ -367,7 +375,9 @@ static int new_slot(enum kind kind, int flags)
         struct slot *s = &S.slots[i];
         if (s->kind != FREE) continue;
         struct xp_dgram *dgrams = s->dgrams;
+        uint8_t generation = (uint8_t)(s->generation + 1);
         memset(s, 0, sizeof *s);
+        s->generation = generation;
         s->kind = kind;
         s->flags = flags;
         s->bus = -1;
@@ -541,7 +551,15 @@ int setsockopt(int fd, int level, int name, const void *value, socklen_t len)
     struct slot *s = slot_of(fd);
     if (!s) return REAL(setsockopt)(fd, level, name, value, len);
     if (level == SOL_SOCKET && (name == SO_RCVBUF || name == SO_RCVBUFFORCE || name == SO_REUSEADDR)) return 0;
-    if (level == SOL_CAN_RAW && name == CAN_RAW_RECV_OWN_MSGS && !*(const int *)value) return 0;
+    if (level == SOL_CAN_RAW && (name == CAN_RAW_RECV_OWN_MSGS || name == CAN_RAW_LOOPBACK) && s->kind == CAN_SOCKET) {
+        if (len != sizeof(int)) {
+            errno = EINVAL;
+            return -1;
+        }
+        if (name == CAN_RAW_LOOPBACK) s->no_loop = !*(const int *)value;
+        else s->own = *(const int *)value != 0;
+        return 0;
+    }
     if (level == SOL_CAN_RAW && name == CAN_RAW_FILTER && s->kind == CAN_SOCKET && len <= sizeof s->filters) {
         if (len % sizeof *s->filters) {
             errno = EINVAL;
@@ -625,6 +643,33 @@ static void sender(const struct slot *s, int flags, struct sockaddr *addr, sockl
     *alen = size;
 }
 
+/* As SocketCAN: MSG_DONTROUTE for a frame of this host, MSG_CONFIRM for one this socket sent. */
+ssize_t recvmsg(int fd, struct msghdr *msg, int flags)
+{
+    struct slot *s = slot_of(fd);
+    unsigned char buf[XP_DGRAM_LEN];
+    size_t room = 0, at = 0;
+    if (!s) return REAL(recvmsg)(fd, msg, flags);
+    uint32_t next = s->head;
+    for (size_t i = 0; i < msg->msg_iovlen; i++) room += msg->msg_iov[i].iov_len;
+    ssize_t got = take(s, buf, room < sizeof buf ? room : sizeof buf, flags);
+    if (got < 0) return got;
+    for (size_t i = 0; i < msg->msg_iovlen && at < (size_t)got; i++) {
+        size_t n = (size_t)got - at < msg->msg_iov[i].iov_len ? (size_t)got - at : msg->msg_iov[i].iov_len;
+        memcpy(msg->msg_iov[i].iov_base, buf + at, n);
+        at += n;
+    }
+    msg->msg_flags = 0;
+    msg->msg_controllen = 0;
+    if (s->kind == CAN_SOCKET && s->rx[next].from) {
+        int from = s->rx[next].from & 0x7F;
+        msg->msg_flags = MSG_DONTROUTE;
+        if (from == (int)(s - S.slots) + 1) msg->msg_flags |= MSG_CONFIRM;
+    }
+    if (msg->msg_name) sender(s, flags, msg->msg_name, &msg->msg_namelen);
+    return got;
+}
+
 ssize_t read(int fd, void *buf, size_t len)
 {
     struct slot *s = slot_of(fd);
@@ -687,6 +732,7 @@ static ssize_t put_frame(struct slot *s, int bus, const void *buf, size_t len)
     f->dlc = in->can_dlc;
     f->id = in->can_id;
     f->from = (uint8_t)(s - S.slots + 1);
+    f->pad = s->generation;
     memcpy(f->data, in->data, in->can_dlc);
     S.queued[bus]++;
     S.polls = 0;

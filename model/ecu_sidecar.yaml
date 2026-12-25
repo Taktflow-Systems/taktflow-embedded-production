@@ -258,6 +258,11 @@ ecus:
         period_ms: 10
         priority: 14
         wdgm_se_id: 0xFF
+      # Hands waiting frames to the controller and frees confirmed places (R19)
+      Can_MainFunction_Write:
+        period_ms: 1
+        priority: 13
+        wdgm_se_id: 0xFF
       Com_MainFunction_Rx:
         period_ms: 10
         priority: 13
@@ -430,6 +435,11 @@ ecus:
       Can_MainFunction_Read:
         period_ms: 1
         priority: 9
+        wdgm_se_id: 0xFF
+      # Hands waiting frames to the controller and frees confirmed places (R19)
+      Can_MainFunction_Write:
+        period_ms: 1
+        priority: 8
         wdgm_se_id: 0xFF
       Com_MainFunction_Rx:
         period_ms: 10

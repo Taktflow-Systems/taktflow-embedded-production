@@ -729,6 +729,7 @@ class ArxmlReader:
                     e2e_data_id=pdu.e2e_data_id,
                     e2e_counter_bit=pdu.e2e_counter_bit,
                     e2e_crc_bit=pdu.e2e_crc_bit,
+                    asil=pdu.asil,
                 )
                 ecus[tx_ecu_lower].tx_pdus.append(tx_pdu)
 
@@ -773,6 +774,7 @@ class ArxmlReader:
                     e2e_data_id=pdu.e2e_data_id,
                     e2e_counter_bit=pdu.e2e_counter_bit,
                     e2e_crc_bit=pdu.e2e_crc_bit,
+                    asil=pdu.asil,
                 )
                 ecus[ecu_lower].tx_pdus.append(tx_pdu)
 

@@ -57,6 +57,13 @@ class Pdu:
     satisfies: str = ""    # Requirement traceability (e.g., "TSR-022 FSR-001")
     asil: str = "QM"       # ASIL classification
 
+    @property
+    def tx_handle(self) -> int:
+        """CanIf Hth: 2 queued (every frame, in order), 1 safety, 0 normal (newest data wins)."""
+        if not self.e2e_protected and (self.tx_mode == "DIRECT" or self.cycle_ms == 0):
+            return 2
+        return 1 if self.e2e_protected or self.asil != "QM" else 0
+
 
 @dataclass
 class Port:

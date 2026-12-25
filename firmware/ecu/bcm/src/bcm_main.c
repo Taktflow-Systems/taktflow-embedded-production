@@ -130,7 +130,7 @@ static const CanIf_TxPduConfigType canif_tx_config[] = {
     { 0x016u, BCM_COM_TX_BCM_HEARTBEAT,       4u, 0u },  /* PDU 0: BCM heartbeat   */
     { 0x400u, BCM_COM_TX_LIGHT_STATUS,        8u, 0u },  /* PDU 1: Light status     */
     { 0x401u, BCM_COM_TX_INDICATOR_STATE,     8u, 0u },  /* PDU 2: Indicator state  */
-    { 0x402u, BCM_COM_TX_DOOR_LOCK_STATUS,    8u, 0u },  /* PDU 3: Door lock state  */
+    { 0x402u, BCM_COM_TX_DOOR_LOCK_STATUS,    8u, CAN_HTH_QUEUED },  /* PDU 3: event, every frame */
 };
 
 /** CanIf RX PDU routing: CAN ID -> Com RX PDU */

@@ -216,6 +216,7 @@ static int send_grant(struct xk *k, struct node *n)
 }
 
 static void submit(struct xk *k, uint8_t src, const struct xp_frame *in);
+static void deliver(struct xk *k, uint32_t to, uint8_t src, const struct xp_frame *f);
 
 static uint64_t host_ms(void)
 {
@@ -344,7 +345,14 @@ static void submit(struct xk *k, uint8_t src, const struct xp_frame *in)
     for (uint32_t i = 0; i < k->nfaults; i++) {
         struct fault *f = &k->faults[i];
         if (!matches(f, k->now, src, id)) continue;
-        if (f->kind == DROP) return;
+        if (f->kind == DROP) {
+            /* lost for the receivers: the sender's controller still saw it leave, which only its own socket is told */
+            if (src != TEST_SIDE && frame.from) {
+                frame.from |= 0x80;
+                deliver(k, 1u << src, src, &frame);
+            }
+            return;
+        }
         if (f->kind == DELAY) ready += f->delay;
         if (f->kind == CORRUPT && f->byte < frame.dlc) frame.data[f->byte] ^= (uint8_t)f->xorv;
         if (f->kind == REPLAY) {

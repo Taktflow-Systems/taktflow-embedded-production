@@ -28,6 +28,11 @@
                                         *  external frames.
                                         */
 
+/* Transmit handles: what a waiting frame may do and which hardware places it may take */
+#define CAN_HTH_NORMAL      0u    /**< newest data wins per identifier */
+#define CAN_HTH_SAFETY      1u    /**< as normal, may take the place kept for safety */
+#define CAN_HTH_QUEUED      2u    /**< answers and events: every frame, in order, limited queue */
+
 /* ---- Types ---- */
 
 /** CAN controller state (AUTOSAR Can_StateType) */
@@ -70,6 +75,12 @@ extern boolean        Can_Hw_Receive(Can_IdType* id, uint8* data, uint8* dlc);
 extern boolean        Can_Hw_IsBusOff(void);
 extern void           Can_Hw_GetErrorCounters(uint8* tec, uint8* rec);
 extern Std_ReturnType Can_Hw_LoopbackTest(void);
+/* Places of the hardware: Can_Hw_Transmit takes one, Can_Hw_TxDone reports each that is free again */
+extern uint8          Can_Hw_TxPlaces(void);
+extern boolean        Can_Hw_TxKeepsOrder(void);  /* TRUE: frames of one identifier leave in the order given */
+extern boolean        Can_Hw_TxDone(Can_IdType* id, boolean* sent);
+/* Ask to take an unsent frame back; Can_Hw_TxDone then says sent = FALSE, or TRUE if it was too late */
+extern void           Can_Hw_TxAbort(Can_IdType id);
 extern uint8          Can_Hw_GetHalState(void);
 
 /* ---- CanIf Callbacks (provided by upper layer) ---- */
@@ -113,11 +124,13 @@ Can_StateType Can_GetControllerMode(uint8 Controller);
 Can_ReturnType Can_Write(uint8 Hth, const Can_PduType* PduInfo);
 
 /**
- * @brief Drain software TX queue into hardware mailboxes (called cyclically)
- *
- * On bxCAN (3 HW mailboxes), Can_Write enqueues frames that didn't fit.
- * This function retries them each tick until the HW drains.
- * On FDCAN (32-deep HW FIFO), the queue stays empty — zero overhead.
+ * @brief Take back a frame that still waits in the driver
+ * @return TRUE if a waiting frame of this identifier was removed (never one the hardware holds)
+ */
+boolean Can_CancelPending(Can_IdType CanId);
+
+/**
+ * @brief Free confirmed places and hand waiting frames to the hardware (called cyclically)
  */
 void Can_MainFunction_Write(void);
 

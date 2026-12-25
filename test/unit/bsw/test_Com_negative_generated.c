@@ -73,6 +73,8 @@ static uint8       stub_pdur_last_pdu_id;
 static uint8       stub_pdur_tx_count;
 static Std_ReturnType stub_pdur_return;
 
+Std_ReturnType PduR_CancelTransmit(PduIdType TxPduId) { (void)TxPduId; return E_NOT_OK; }
+
 Std_ReturnType PduR_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr)
 {
     (void)PduInfoPtr;

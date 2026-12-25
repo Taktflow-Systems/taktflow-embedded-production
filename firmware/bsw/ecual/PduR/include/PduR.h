@@ -46,6 +46,7 @@ extern void Xcp_RxIndication(PduIdType RxPduId, const PduInfoType* PduInfoPtr);
 
 /* ---- Lower-layer interface (provided by CanIf) ---- */
 extern Std_ReturnType CanIf_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr);
+extern Std_ReturnType CanIf_CancelTransmit(PduIdType TxPduId);
 
 /* ---- API Functions ---- */
 
@@ -69,6 +70,9 @@ void PduR_CanIfRxIndication(PduIdType RxPduId, const PduInfoType* PduInfoPtr);
  * @return E_OK on success, E_NOT_OK on error
  */
 Std_ReturnType PduR_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr);
+
+/** @brief E_OK if a frame of this PDU still waited and was removed */
+Std_ReturnType PduR_CancelTransmit(PduIdType TxPduId);
 
 /**
  * @brief DCM-specific transmit path — routes through PduR_Transmit

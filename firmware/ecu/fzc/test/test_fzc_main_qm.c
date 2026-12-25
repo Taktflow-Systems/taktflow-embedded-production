@@ -219,6 +219,7 @@ void CanTp_MainFunction(void) {  }
 void Can_Init(const Can_ConfigType *a0) { (void)a0; }
 void Can_MainFunction_BusOff(void) {  }
 void Can_MainFunction_Read(void) {  }
+void Can_MainFunction_Write(void) {  }
 Std_ReturnType Can_SetControllerMode(uint8 a0, Can_StateType a1)
 {
     (void)a0;

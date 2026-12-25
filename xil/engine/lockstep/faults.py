@@ -119,12 +119,13 @@ def _kill(engine, args, for_ms):
     engine.switch_off(engine.node_index("node", args["node"]), _end(engine, for_ms))
 
 
-@action("node.restart", "node", "off_ms")
+@action("node.restart", "node", "off_ms reset")
 def _restart(engine, args, for_ms):
     if for_ms:
         raise ValueError("for_ms has no meaning here; the argument 'off_ms' says how long the node is off")
     off_ms = whole("off_ms", args.get("off_ms", 0), 0, _MAX_MS)
-    engine.switch_off(engine.node_index("node", args["node"]), engine.now_us + off_ms * 1000)
+    cause = None if args.get("reset") is None else str(args["reset"])
+    engine.switch_off(engine.node_index("node", args["node"]), engine.now_us + off_ms * 1000, cause)
 
 
 @action("node.freeze", "node")

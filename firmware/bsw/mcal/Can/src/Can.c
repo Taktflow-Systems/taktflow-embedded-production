@@ -31,23 +31,250 @@ volatile uint32 g_can_tx_busy_count = 0u;
 /** Debug: TX queue high watermark */
 volatile uint32 g_can_tx_queue_hwm = 0u;
 
-/* ---- TX Software Queue (for bxCAN with only 3 HW mailboxes) ---- */
+/* ---- Transmit path: what waits in software, what the hardware holds ---- */
 
-#define CAN_TX_QUEUE_SIZE  16u  /**< Must be power of 2 */
+#define CAN_TX_SLOTS  32u  /**< identifiers that can wait, and places that are followed */
+#define CAN_TX_QUEUE  32u  /**< frames of CAN_HTH_QUEUED that can wait */
+#define CAN_TX_PER_ID 16u  /**< of one identifier, so that one kind of answer cannot fill the queue */
+#define CAN_TX_ORDERED_PLACES 4u  /**< places of one identifier where the hardware keeps the order */
 
 typedef struct {
     Can_IdType id;
     uint8      data[CAN_MAX_DLC];
     uint8      dlc;
-} Can_TxQueueEntry;
+    uint8      hth;
+    boolean    used;
+    boolean    aborting;   /**< only for a place: an abort was asked */
+} Can_TxFrame;
 
-static Can_TxQueueEntry can_tx_queue[CAN_TX_QUEUE_SIZE];
-static volatile uint8   can_tx_queue_head = 0u;  /**< Next write slot  */
-static volatile uint8   can_tx_queue_tail = 0u;  /**< Next read slot   */
+static Can_TxFrame can_tx_latest[CAN_TX_SLOTS];  /* one per identifier, newest data wins */
+static Can_TxFrame can_tx_queue[CAN_TX_QUEUE];   /* answers and events, oldest first; the order holds per identifier */
+static uint8       can_tx_queue_count = 0u;
+static Can_TxFrame can_tx_place[CAN_TX_SLOTS];   /* copy of each frame the hardware holds */
+
 /** Debug: CAN RX counter for specific ID 0x012 (heartbeat trace) */
 volatile uint32 g_can_rx_012_count = 0u;
 /** Debug: CAN RX counter for specific ID 0x011 (FZC heartbeat trace) */
 volatile uint32 g_can_rx_011_count = 0u;
+
+/* ---- Transmit path helpers (caller holds the exclusive area) ---- */
+
+static Can_TxFrame* can_tx_find(Can_TxFrame* table, Can_IdType id)
+{
+    uint8 i;
+    for (i = 0u; i < CAN_TX_SLOTS; i++) {
+        if ((table[i].used == TRUE) && (table[i].id == id)) {
+            return &table[i];
+        }
+    }
+    return NULL_PTR;
+}
+
+static Can_TxFrame* can_tx_free(Can_TxFrame* table)
+{
+    uint8 i;
+    for (i = 0u; i < CAN_TX_SLOTS; i++) {
+        if (table[i].used == FALSE) {
+            return &table[i];
+        }
+    }
+    return NULL_PTR;
+}
+
+static void can_tx_clear(Can_TxFrame* table)
+{
+    uint8 i;
+    for (i = 0u; i < CAN_TX_SLOTS; i++) {
+        table[i].used = FALSE;
+    }
+}
+
+static uint8 can_tx_queued(Can_IdType id)
+{
+    uint8 i;
+    uint8 n = 0u;
+    for (i = 0u; i < can_tx_queue_count; i++) {
+        n += (can_tx_queue[i].id == id) ? 1u : 0u;
+    }
+    return n;
+}
+
+static uint8 can_tx_placed(Can_IdType id)
+{
+    uint8 i;
+    uint8 n = 0u;
+    for (i = 0u; i < CAN_TX_SLOTS; i++) {
+        n += ((can_tx_place[i].used == TRUE) && (can_tx_place[i].id == id)) ? 1u : 0u;
+    }
+    return n;
+}
+
+/* An aborted frame waits again, unless newer data for its identifier already does */
+static void can_tx_put_back(const Can_TxFrame* frame)
+{
+    if (frame->hth == CAN_HTH_QUEUED) {
+        if (can_tx_queue_count < CAN_TX_QUEUE) {
+            uint8 i;
+            for (i = can_tx_queue_count; i > 0u; i--) {
+                can_tx_queue[i] = can_tx_queue[i - 1u];
+            }
+            can_tx_queue[0] = *frame;  /* the oldest of its identifier */
+            can_tx_queue_count++;
+        } else {
+            g_can_tx_busy_count++;
+        }
+    } else if (can_tx_find(can_tx_latest, frame->id) == NULL_PTR) {
+        Can_TxFrame* slot = can_tx_free(can_tx_latest);
+        if (slot != NULL_PTR) {
+            *slot = *frame;
+            slot->used = TRUE;  /* frame is a freed place */
+        } else {
+            g_can_tx_busy_count++;
+        }
+    } else {
+        /* newer data waits */
+    }
+}
+
+static void can_tx_reap(void)
+{
+    Can_IdType id;
+    boolean sent;
+
+    while (Can_Hw_TxDone(&id, &sent) == TRUE) {
+        Can_TxFrame* place = can_tx_find(can_tx_place, id);
+        if (place != NULL_PTR) {
+            place->used = FALSE;
+            if (sent == FALSE) {
+                can_tx_put_back(place);
+            }
+        }
+    }
+}
+
+/* One place is kept for safety frames */
+static boolean can_tx_room(uint8 hth, uint8 busy, uint8 busy_other)
+{
+    uint8 places = Can_Hw_TxPlaces();
+    return ((busy < places) && ((hth == CAN_HTH_SAFETY) || (busy_other < (uint8)(places - 1u)))) ? TRUE : FALSE;
+}
+
+/* A queued frame is next only if no older one of its identifier waits */
+static boolean can_tx_oldest(uint8 index)
+{
+    uint8 i;
+    for (i = 0u; i < index; i++) {
+        if (can_tx_queue[i].id == can_tx_queue[index].id) {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/* The waiting frame with the lowest identifier that may go; with_room: only one that fits */
+static Can_TxFrame* can_tx_next(boolean with_room, uint8 busy, uint8 busy_other)
+{
+    Can_TxFrame* best = NULL_PTR;
+    uint8 i;
+
+    for (i = 0u; i < (uint8)(CAN_TX_SLOTS + can_tx_queue_count); i++) {
+        Can_TxFrame* frame;
+        uint8 limit = 1u;  /* one frame per identifier in the hardware keeps their order */
+        if (i < CAN_TX_SLOTS) {
+            frame = &can_tx_latest[i];
+            if (frame->used == FALSE) {
+                continue;
+            }
+        } else {
+            frame = &can_tx_queue[i - CAN_TX_SLOTS];
+            if (can_tx_oldest((uint8)(i - CAN_TX_SLOTS)) == FALSE) {
+                continue;
+            }
+            if (Can_Hw_TxKeepsOrder() == TRUE) {
+                limit = CAN_TX_ORDERED_PLACES;
+            }
+        }
+        if ((can_tx_placed(frame->id) >= limit) ||
+            ((with_room == TRUE) && (can_tx_room(frame->hth, busy, busy_other) == FALSE))) {
+            continue;
+        }
+        if ((best == NULL_PTR) || (frame->id < best->id)) {
+            best = frame;
+        }
+    }
+    return best;
+}
+
+/* A frame that waits and outranks one in a full hardware takes its place, as the bus would want it */
+static void can_tx_abort_for(const Can_TxFrame* frame, uint8 busy)
+{
+    Can_TxFrame* worst = NULL_PTR;
+    boolean other_only = (busy < Can_Hw_TxPlaces()) ? TRUE : FALSE;
+    uint8 i;
+
+    for (i = 0u; i < CAN_TX_SLOTS; i++) {
+        Can_TxFrame* place = &can_tx_place[i];
+        if (place->used == FALSE) {
+            continue;
+        }
+        if (place->aborting == TRUE) {
+            return;  /* one at a time */
+        }
+        if (((other_only == FALSE) || (place->hth != CAN_HTH_SAFETY)) && (place->id > frame->id) &&
+            ((worst == NULL_PTR) || (place->id > worst->id))) {
+            worst = place;
+        }
+    }
+    if (worst != NULL_PTR) {
+        worst->aborting = TRUE;
+        Can_Hw_TxAbort(worst->id);
+    }
+}
+
+static void can_tx_pump(void)
+{
+    for (;;) {
+        uint8 busy = 0u;
+        uint8 busy_other = 0u;
+        uint8 i;
+        Can_TxFrame* next;
+        Can_TxFrame* place;
+
+        can_tx_reap();
+        for (i = 0u; i < CAN_TX_SLOTS; i++) {
+            if (can_tx_place[i].used == TRUE) {
+                busy++;
+                if (can_tx_place[i].hth != CAN_HTH_SAFETY) {
+                    busy_other++;
+                }
+            }
+        }
+
+        next = can_tx_next(TRUE, busy, busy_other);
+        place = can_tx_free(can_tx_place);
+        if ((next == NULL_PTR) || (place == NULL_PTR)) {
+            next = can_tx_next(FALSE, busy, busy_other);
+            if (next != NULL_PTR) {
+                can_tx_abort_for(next, busy);
+            }
+            return;
+        }
+        if (Can_Hw_Transmit(next->id, next->data, next->dlc) != E_OK) {
+            return;  /* try again next call */
+        }
+        *place = *next;
+        place->used = TRUE;
+        place->aborting = FALSE;
+        if (next->hth == CAN_HTH_QUEUED) {
+            for (i = (uint8)(next - can_tx_queue); (uint8)(i + 1u) < can_tx_queue_count; i++) {
+                can_tx_queue[i] = can_tx_queue[i + 1u];
+            }
+            can_tx_queue_count--;
+        } else {
+            next->used = FALSE;
+        }
+    }
+}
 
 /* ---- API Implementation ---- */
 
@@ -66,6 +293,9 @@ void Can_Init(const Can_ConfigType* ConfigPtr)
         return;
     }
 
+    can_tx_clear(can_tx_latest);
+    can_tx_clear(can_tx_place);
+    can_tx_queue_count = 0u;
     can_bus_off_active = FALSE;
     can_state = CAN_CS_STOPPED;
 }
@@ -95,6 +325,7 @@ Std_ReturnType Can_SetControllerMode(uint8 Controller, Can_StateType Mode)
     case CAN_CS_STARTED:
         if (can_state == CAN_CS_STOPPED) {
             Can_Hw_Start();
+            can_tx_clear(can_tx_place);  /* a stopped controller holds nothing */
             can_state = CAN_CS_STARTED;
             can_bus_off_active = FALSE;  /* a further bus-off is reported again */
             SchM_Exit_Can_CAN_EXCLUSIVE_AREA_0();
@@ -127,8 +358,6 @@ Can_StateType Can_GetControllerMode(uint8 Controller)
 
 Can_ReturnType Can_Write(uint8 Hth, const Can_PduType* PduInfo)
 {
-    (void)Hth;
-
     /* Must be in STARTED mode */
     if (can_state != CAN_CS_STARTED) {
         Det_ReportError(DET_MODULE_CAN, 0u, CAN_API_WRITE, DET_E_UNINIT);
@@ -151,42 +380,58 @@ Can_ReturnType Can_Write(uint8 Hth, const Can_PduType* PduInfo)
         return CAN_NOT_OK;
     }
 
-    /* Attempt hardware transmit (protected — mailbox buffer is shared with ISR) */
+    Can_ReturnType result = CAN_OK;
+    Can_TxFrame* slot = NULL_PTR;
+    uint8 j;
+
     SchM_Enter_Can_CAN_EXCLUSIVE_AREA_0();
-    Std_ReturnType hw_ret = Can_Hw_Transmit(PduInfo->id, PduInfo->sdu, PduInfo->length);
-    SchM_Exit_Can_CAN_EXCLUSIVE_AREA_0();
 
-    if (hw_ret != E_OK) {
-        /* HW mailbox full — enqueue in software TX buffer.
-         * Can_MainFunction_Write drains this queue each tick.
-         * On FDCAN (32-deep HW FIFO) this path is never reached. */
-        uint8 next_head = (can_tx_queue_head + 1u) & (CAN_TX_QUEUE_SIZE - 1u);
-        if (next_head == can_tx_queue_tail) {
-            /* Queue full — truly drop (should not happen with 16 slots) */
-            g_can_tx_busy_count++;
-            return CAN_BUSY;
-        }
-        Can_TxQueueEntry* entry = &can_tx_queue[can_tx_queue_head];
-        entry->id  = PduInfo->id;
-        entry->dlc = PduInfo->length;
-        {
-            uint8 j;
-            for (j = 0u; j < PduInfo->length; j++) {
-                entry->data[j] = PduInfo->sdu[j];
+    if (Hth == CAN_HTH_QUEUED) {
+        if ((can_tx_queue_count < CAN_TX_QUEUE) && (can_tx_queued(PduInfo->id) < CAN_TX_PER_ID)) {
+            slot = &can_tx_queue[can_tx_queue_count];
+            can_tx_queue_count++;
+            if (can_tx_queue_count > g_can_tx_queue_hwm) {
+                g_can_tx_queue_hwm = can_tx_queue_count;
             }
         }
-        can_tx_queue_head = next_head;
-
-        /* Track high watermark */
-        {
-            uint8 depth = (can_tx_queue_head - can_tx_queue_tail) & (CAN_TX_QUEUE_SIZE - 1u);
-            if (depth > g_can_tx_queue_hwm) {
-                g_can_tx_queue_hwm = depth;
-            }
+    } else {
+        slot = can_tx_find(can_tx_latest, PduInfo->id);
+        if (slot == NULL_PTR) {
+            slot = can_tx_free(can_tx_latest);
         }
     }
 
-    return CAN_OK;
+    if (slot == NULL_PTR) {
+        g_can_tx_busy_count++;
+        result = CAN_BUSY;
+    } else {
+        slot->id   = PduInfo->id;
+        slot->dlc  = PduInfo->length;
+        slot->hth  = Hth;
+        slot->used = TRUE;
+        for (j = 0u; j < PduInfo->length; j++) {
+            slot->data[j] = PduInfo->sdu[j];
+        }
+        can_tx_pump();
+    }
+
+    SchM_Exit_Can_CAN_EXCLUSIVE_AREA_0();
+    return result;
+}
+
+boolean Can_CancelPending(Can_IdType CanId)
+{
+    boolean removed = FALSE;
+    Can_TxFrame* slot;
+
+    SchM_Enter_Can_CAN_EXCLUSIVE_AREA_0();
+    slot = can_tx_find(can_tx_latest, CanId);
+    if (slot != NULL_PTR) {
+        slot->used = FALSE;
+        removed = TRUE;
+    }
+    SchM_Exit_Can_CAN_EXCLUSIVE_AREA_0();
+    return removed;
 }
 
 void Can_MainFunction_Write(void)
@@ -195,21 +440,9 @@ void Can_MainFunction_Write(void)
         return;
     }
 
-    /* Drain software TX queue into hardware mailboxes.
-     * Stops on first CAN_BUSY (mailbox still full). */
-    while (can_tx_queue_tail != can_tx_queue_head) {
-        Can_TxQueueEntry* entry = &can_tx_queue[can_tx_queue_tail];
-
-        SchM_Enter_Can_CAN_EXCLUSIVE_AREA_0();
-        Std_ReturnType hw_ret = Can_Hw_Transmit(entry->id, entry->data, entry->dlc);
-        SchM_Exit_Can_CAN_EXCLUSIVE_AREA_0();
-
-        if (hw_ret != E_OK) {
-            break;  /* HW still busy — try again next tick */
-        }
-
-        can_tx_queue_tail = (can_tx_queue_tail + 1u) & (CAN_TX_QUEUE_SIZE - 1u);
-    }
+    SchM_Enter_Can_CAN_EXCLUSIVE_AREA_0();
+    can_tx_pump();
+    SchM_Exit_Can_CAN_EXCLUSIVE_AREA_0();
 }
 
 void Can_MainFunction_Read(void)

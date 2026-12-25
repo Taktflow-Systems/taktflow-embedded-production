@@ -145,6 +145,20 @@ The classes are 1, 2, 3, 4, 8, 16, 32 and 128 hits or more. Counts start at zero
 take 443 (tcu) to 1191 (cvc) edges per node and 1.05 to 1.36 times as long as without edges.
 The indices are those of one build; maps of different builds cannot be compared. Two edges may share an index.
 
+## Own frames
+
+As Linux SocketCAN: a frame goes to the node's other sockets of the bus when it has left the bus, unless the
+sending socket cleared `CAN_RAW_LOOPBACK`. The sending socket gets it only with `CAN_RAW_RECV_OWN_MSGS`.
+`recvmsg` marks a frame of the same node `MSG_DONTROUTE`, and one the socket sent itself `MSG_CONFIRM`. A frame that
+loses arbitration is not confirmed until it wins. A frame removed by `bus.drop` is lost for the receivers only: the
+sending socket still gets its confirmation, at once.
+
+## Restart with a reset cause
+
+`node.restart` is a power cycle. With `reset: <cause>` the program starts again with the environment the node's
+option `restart_env` gives that cause, for example `restart_env: {watchdog: {MY_RESET_CAUSE: watchdog}}`. The
+engine knows no cause names. A kill, or a restart without `reset`, is a power cycle again.
+
 ## Served and refused
 
 `start` checks the program file first. It refuses a static program (nothing would be served), and it refuses, by
@@ -155,7 +169,7 @@ list of harmless ones in `image.py` (for example `getpid`, `getrandom`, `writev`
 Served: `clock_gettime` (monotonic and real time), `usleep`, `nanosleep`, `clock_nanosleep`, `sleep`,
 `timerfd_create/settime`, `socket` (CAN raw, UDP), `bind` (also to index 0, all interfaces of the node),
 `if_nametoindex`, `ioctl(SIOCGIFINDEX)`, `setsockopt` (receive buffer,
-`CAN_RAW_FILTER` with up to 16 filters, own messages off), `fcntl` flags, `read`, `write`, `send`, `sendto`, `recv`,
+`CAN_RAW_FILTER` with up to 16 filters, `CAN_RAW_RECV_OWN_MSGS`, `CAN_RAW_LOOPBACK`), `recvmsg`, `fcntl` flags, `read`, `write`, `send`, `sendto`, `recv`,
 `recvfrom` (UDP: receive only; flags `MSG_DONTWAIT` and `MSG_PEEK`; the forms of `_FORTIFY_SOURCE` too), `close`,
 and for `/tmp` and paths below it: the `open`, `fopen`, `freopen`, `stat`, `rename`, `unlink`, `mkdir`, `truncate`
 families, `mkstemp`, `mkdtemp` (names are counted, not random), `opendir`, `rmdir`, `remove`, `access`, `chdir`.
