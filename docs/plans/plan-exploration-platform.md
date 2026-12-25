@@ -61,7 +61,7 @@ P5; the bench last. The critical path is XP-10, XP-12, XP-20, XP-32, XP-33.
 | XP-41 | Feed the existing telemetry stack. | BUILT, proven end to end with the same images in podman; the compose file itself was not run |
 | XP-50 | Step a Godot world in lockstep. | BUILT: the vehicle drives in Godot under the real ECU programs with equal hashes, with and without a window; review pending (XP-70) |
 | XP-51 | Let the driver steer and brake through the ECUs. | PLAN WRITTEN, waits for decisions D1 to D9 of the safety owner |
-| XP-60 | Run worlds on wall-clock time. | PARTLY: works on a virtual bus; start-and-idle fails in sil-realtime on a loaded host (cycle time, RUN and DEGRADED alternate) |
+| XP-60 | Run worlds on wall-clock time. | PARTLY: with real-time priority start-and-idle passes in 6 of 9 undisturbed runs; the rest fails on late single intervals of the host |
 | XP-61 | Describe boards as data. | BUILT, independent review pending (XP-70) |
 | XP-62 | Read the same probes over XCP. | BUILT, independent review pending (XP-70) |
 | XP-63 | Measure the distance between two worlds. | OPEN |
@@ -478,7 +478,7 @@ The same scenarios on boards.
 ### XP-60
 
 - **Goal**: Run worlds on wall-clock time.
-- **Status**: PARTLY: works on a virtual bus; start-and-idle fails in sil-realtime on a loaded host (cycle time, RUN and DEGRADED alternate)
+- **Status**: PARTLY: with real-time priority start-and-idle passes in 6 of 9 undisturbed runs; the rest fails on late single intervals of the host
 - **Inputs**: XP-00; XP-20
 - **Deliverables**:
   - `xil/engine/realtime/__init__.py`: `RealtimeEngine`

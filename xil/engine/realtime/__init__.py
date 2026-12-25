@@ -62,7 +62,9 @@ class RealtimeEngine:
                  buses: Mapping[str, Mapping[str, Any]] | None = None,
                  senders: Mapping[int, str] | str | None = None, probe_period_ms: int = 20,
                  inline: InlineDevice | str | None = None, boards: str | Path | None = None,
-                 late_limit_us: int = _LATE_LIMIT_US):
+                 late_limit_us: int = _LATE_LIMIT_US, priority: int = 0):
+        self.priority = int(priority)
+        self._scheduled: tuple[int, Any] | None = None  # policy before start, given back by close
         self.folder = Path(folder or ".")
         self.buses = {name: {"interface": interface, **options}
                       for name, options in (buses or {"can0": {"channel": "vcan0"}}).items()}
@@ -130,6 +132,7 @@ class RealtimeEngine:
             raise
 
     def _start(self, specs: Sequence[NodeSpec], probes: Sequence[Probe]) -> None:
+        refused = self._schedule()  # before any thread or program exists, so that they inherit it
         self._scratch = tempfile.TemporaryDirectory(prefix="xil-realtime-")
         self._names = {spec.name.lower(): spec.name for spec in specs}
         for name, options in self.buses.items():
@@ -155,6 +158,10 @@ class RealtimeEngine:
         self._restart_clock()
         for program in self._programs.values():
             program.start()
+            if self._scheduled:  # the thread that starts programs may be older than this policy
+                os.sched_setscheduler(program.pid, os.SCHED_RR, os.sched_param(self.priority))
+        if refused:
+            self._log({"warning": f"real-time priority {self.priority} not given: {refused}"})
         self._check_alive([(spec, beat) for spec, beat in waiting if spec.name in self._programs])
         self._check_images()
         self._ready_us = self.now_us()
@@ -166,6 +173,23 @@ class RealtimeEngine:
             if isinstance(source, nodes.XcpProbes):
                 source.poller.start()
         self._narrow()
+
+    def _schedule(self) -> str:
+        """Round-robin real-time policy for this thread and what it starts; the reason when it is not given."""
+        if not self.priority:
+            return ""
+        try:
+            before = os.sched_getscheduler(0), os.sched_getparam(0)
+            os.sched_setscheduler(0, os.SCHED_RR, os.sched_param(self.priority))
+        except (OSError, AttributeError) as exc:
+            return str(exc)
+        self._scheduled = before
+        return ""
+
+    def _unschedule(self) -> None:
+        if self._scheduled:
+            os.sched_setscheduler(0, *self._scheduled)
+            self._scheduled = None
 
     def _node_options(self, spec: NodeSpec, catalogue: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
         options = dict(spec.options)
@@ -296,6 +320,7 @@ class RealtimeEngine:
             self._udp.close()
         if self._scratch:
             self._scratch.cleanup()
+        self._unschedule()
         self._reset()
 
     # ---- the stream ----
@@ -320,7 +345,7 @@ class RealtimeEngine:
         unread = sorted(key for source in self._probes.values() if isinstance(source, nodes.XcpProbes)
                         for key in source.places if key not in source.values)
         return {"unread_probes": unread, "advance": _quantiles(self._late_step), "send": _quantiles(self._late_send),
-                "disturbed": self.disturbed(),
+                "disturbed": self.disturbed(), "priority": self.priority if self._scheduled else 0,
                 "send_errors": self._send_errors, "xcp_errors": xcp_errors,
                 "probes": {name: "xcp" if isinstance(source, nodes.XcpProbes) else "memory"
                            for name, source in self._probes.items()}}

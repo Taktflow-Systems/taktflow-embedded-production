@@ -131,6 +131,40 @@ def test_each_run_records_how_late_its_steps_and_frames_were(engine):
         assert row["count"] >= count and 0 <= row["median_us"] <= row["p99_us"] <= row["max_us"]
 
 
+def _may_schedule_realtime() -> bool:
+    if not hasattr(os, "sched_setscheduler"):
+        return False
+    probe = subprocess.run([sys.executable, "-c",
+                            "import os; os.sched_setscheduler(0, os.SCHED_RR, os.sched_param(1))"],
+                           capture_output=True)
+    return probe.returncode == 0
+
+
+@pytest.mark.skipif(not _may_schedule_realtime(), reason="real-time scheduling is not permitted here")
+def test_a_priority_puts_the_engine_and_its_programs_on_real_time_scheduling_until_close(engine):
+    before = os.sched_getscheduler(0)
+    made = engine(priority=5)
+    made.start([software("cvc")], [], 1)
+    pid = made._programs["cvc"].pid
+    assert os.sched_getscheduler(0) == os.SCHED_RR and os.sched_getscheduler(pid) == os.SCHED_RR
+    assert os.sched_getparam(pid).sched_priority == 5 and made.timing()["priority"] == 5
+    made.close()
+    assert os.sched_getscheduler(0) == before
+
+
+def test_a_priority_that_is_not_given_is_logged_and_the_run_goes_on(engine, monkeypatch):
+    def refuse(*_args):
+        raise PermissionError("not permitted")
+
+    monkeypatch.setattr(os, "sched_setscheduler", refuse, raising=False)
+    made = engine(priority=5)
+    made.start([software("cvc")], [], 1)
+    items = made.advance(10_000)
+    assert made.timing()["priority"] == 0
+    assert any("priority" in item.data.get("warning", "") for item in items
+               if isinstance(item, Event) and item.kind == "log")
+
+
 class Recorder:
     def __init__(self):
         self.calls = []
