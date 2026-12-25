@@ -83,6 +83,8 @@ typedef enum {
 #define RZC_SIG_TEMP_FAULT         41u
 #define RZC_SIG_BATTERY_STATUS     42u
 #define RZC_FAULT_CAN            0x08u
+#define RZC_SIG_ENCODER_STALL      45u
+#define RZC_SIG_ENCODER_DIR_FAULT  46u
 
 /* ==================================================================
  * Motor constants (from Rzc_Cfg.h)
@@ -90,6 +92,8 @@ typedef enum {
 
 #define RZC_MOTOR_OVERCURRENT        3u
 #define RZC_MOTOR_OVERTEMP           4u
+#define RZC_MOTOR_STALL              5u
+#define RZC_MOTOR_DIRECTION          6u
 #define RZC_MOTOR_MAX_DUTY_PCT       95u
 #define RZC_MOTOR_LIMIT_RUN         100u
 #define RZC_MOTOR_LIMIT_DEGRADED     75u
@@ -786,7 +790,7 @@ void test_Negative_torque_reverse(void)
     TEST_ASSERT_TRUE(mock_motor_pwm_last_duty > 0u);
 }
 
-/** @verifies SWR-RZC-002 -- Derating at 50% halves effective torque */
+/** @verifies SSR-RZC-007 -- SD-04: derating 50% caps a full request at 50% */
 void test_Derating_applied(void)
 {
     mock_torque_cmd    = (uint32)100u;
@@ -795,7 +799,7 @@ void test_Derating_applied(void)
 
     run_cycles(1u);
 
-    /* 100% torque * 50% derating = 50% effective
+    /* min(100%, 50% cap) = 50%
      * 50% * 95% max = 47% -> (47 * 10000) / 100 = 4700
      * Integer: (100 * 50) / 100 = 50; (50 * 95) / 100 = 47; (47 * 10000) / 100 = 4700 */
     TEST_ASSERT_TRUE(mock_motor_pwm_last_duty >= 4700u);
@@ -1171,12 +1175,119 @@ void test_Battery_critical_disables_motor(void)
     }
 }
 
-/** @verifies SWR-RZC-016 -- a CVC that never sends a command gives a trouble code after 1 s */
+/* ---- SD-04: the derating is a cap, not a factor (TSR-009, SSR-RZC-007) ---- */
+
+static void drive(sint16 torque, uint32 derating, uint32 state)
+{
+    Swc_Motor_Init();
+    mock_torque_cmd    = (uint32)(uint16)torque;
+    mock_derating_pct  = derating;
+    mock_vehicle_state = state;
+    run_cycles(2u);
+}
+
+static void assert_off(void)
+{
+    TEST_ASSERT_EQUAL_UINT16(0u, mock_motor_pwm_last_duty);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_state[RZC_MOTOR_R_EN_CHANNEL]);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_state[RZC_MOTOR_L_EN_CHANNEL]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_MOTOR_CURRENT_MOTOR_ENABLE]);
+}
+
+/** @verifies SSR-RZC-007 -- a request below the cap is not changed */
+void test_Cap_leaves_small_request(void)
+{
+    drive(40, 75u, RZC_STATE_RUN);
+    TEST_ASSERT_EQUAL_UINT16(3800u, mock_motor_pwm_last_duty);
+    TEST_ASSERT_EQUAL_UINT32(40u, mock_rte_signals[RZC_SIG_MOTOR_STATUS_TORQUE_ECHO]);
+}
+
+/** @verifies SSR-RZC-007 -- a request above the cap becomes the cap, also with a mode limit */
+void test_Cap_limits_large_request(void)
+{
+    drive(100, 75u, RZC_STATE_RUN);
+    TEST_ASSERT_EQUAL_UINT16(7100u, mock_motor_pwm_last_duty);
+    drive(100, 75u, RZC_STATE_DEGRADED);
+    TEST_ASSERT_EQUAL_UINT16(7100u, mock_motor_pwm_last_duty);
+}
+
+/** @verifies SSR-RZC-007 -- reverse keeps its sign under the cap */
+void test_Cap_keeps_reverse(void)
+{
+    drive(-40, 75u, RZC_STATE_RUN);
+    TEST_ASSERT_EQUAL_UINT8(RZC_DIR_REVERSE, mock_motor_pwm_last_direction);
+    TEST_ASSERT_EQUAL_UINT16(3800u, mock_motor_pwm_last_duty);
+    drive(-100, 50u, RZC_STATE_RUN);
+    TEST_ASSERT_EQUAL_UINT8(RZC_DIR_REVERSE, mock_motor_pwm_last_direction);
+    TEST_ASSERT_EQUAL_UINT16(4700u, mock_motor_pwm_last_duty);
+}
+
+/** @verifies SSR-RZC-005 -- SD-07: enable is 1 for every carried out request of 5 percent or more */
+void test_Enable_set_from_5pct_at_50pct_derating(void)
+{
+    static const sint16 request[4] = {5, -5, 50, 100};
+    uint8 i;
+
+    for (i = 0u; i < 4u; i++) {
+        drive(request[i], 50u, RZC_STATE_RUN);
+        TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_MOTOR_CURRENT_MOTOR_ENABLE]);
+    }
+}
+
+/** @verifies SSR-RZC-005 -- SD-07: enable is 0 whenever the RZC switches the motor off */
+void test_Enable_clear_on_every_switch_off(void)
+{
+    drive(50, 0u, RZC_STATE_RUN);
+    assert_off();
+    drive(50, 100u, RZC_STATE_SAFE_STOP);
+    assert_off();
+    drive(50, 100u, RZC_STATE_RUN);
+    mock_rte_signals[RZC_SIG_BATTERY_STATUS] = RZC_BATT_STATUS_DISABLE_LOW;
+    run_cycles(1u);
+    assert_off();
+    mock_rte_signals[RZC_SIG_BATTERY_STATUS] = RZC_BATT_STATUS_NORMAL;
+    drive(50, 100u, RZC_STATE_RUN);
+    lose_messages();
+    run_cycles(20u);
+    assert_off();
+    messages_return();
+    drive(50, 100u, RZC_STATE_RUN);
+    mock_rte_signals[RZC_SIG_FAULT_MASK] = RZC_FAULT_CAN;
+    run_cycles(1u);
+    assert_off();
+}
+
+/** Latch check: the fault flag goes away, the motor stays off until a power cycle */
+static void check_latched(uint32 signal, uint8 fault)
+{
+    drive(50, 100u, RZC_STATE_RUN);
+    mock_rte_signals[signal] = 1u;
+    run_cycles(1u);
+    assert_off();
+    TEST_ASSERT_EQUAL_UINT32(fault, mock_rte_signals[RZC_SIG_MOTOR_FAULT]);
+    mock_rte_signals[signal] = 0u;
+    run_cycles(600u);   /* more than 5 s */
+    assert_off();
+    TEST_ASSERT_EQUAL_UINT32(fault, mock_rte_signals[RZC_SIG_MOTOR_FAULT]);
+    drive(50, 100u, RZC_STATE_RUN);   /* power cycle */
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_MOTOR_CURRENT_MOTOR_ENABLE]);
+}
+
+/** @verifies SSR-RZC-004 -- SD-30: no CVC reset command exists, so only a power cycle enables again */
+void test_Overcurrent_latches(void) { check_latched(RZC_SIG_OVERCURRENT, RZC_MOTOR_OVERCURRENT); }
+
+/** @verifies SWR-RZC-013 -- SD-30: a stall keeps the motor off without a watchdog reset */
+void test_Stall_latches(void) { check_latched(RZC_SIG_ENCODER_STALL, RZC_MOTOR_STALL); }
+
+/** @verifies SWR-RZC-014 -- SD-30: a direction fault keeps the motor off without a watchdog reset */
+void test_Direction_fault_latches(void) { check_latched(RZC_SIG_ENCODER_DIR_FAULT, RZC_MOTOR_DIRECTION); }
+
+/** @verifies SWR-RZC-016 -- SD-16: a CVC that never sends gives a trouble code after 2 s */
 void test_Never_commanded_reports_DTC(void)
 {
     mock_vehicle_state = RZC_STATE_INIT;
     lose_messages();
-    run_cycles(99u);
+    run_cycles(199u);
     TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[RZC_DTC_CMD_TIMEOUT]);
     mock_dem_call_count = 0u;
     run_cycles(4u);
@@ -1225,6 +1336,14 @@ int main(void)
     /* SWR-RZC-003: External Fault Integration */
     RUN_TEST(test_Overtemp_sets_MotorFault);
     RUN_TEST(test_Overcurrent_sets_MotorFault);
+    RUN_TEST(test_Cap_leaves_small_request);
+    RUN_TEST(test_Cap_limits_large_request);
+    RUN_TEST(test_Cap_keeps_reverse);
+    RUN_TEST(test_Enable_set_from_5pct_at_50pct_derating);
+    RUN_TEST(test_Enable_clear_on_every_switch_off);
+    RUN_TEST(test_Overcurrent_latches);
+    RUN_TEST(test_Stall_latches);
+    RUN_TEST(test_Direction_fault_latches);
 
     /* SWR-RZC-004: Direction Change Dead-Time */
     RUN_TEST(test_Direction_change_disables_first);

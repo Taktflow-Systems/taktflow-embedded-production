@@ -1,13 +1,13 @@
 /**
  * @file    Swc_Heartbeat.c
- * @brief   RZC heartbeat -- 50ms CAN TX, alive counter, ECU ID, fault bitmask
+ * @brief   RZC heartbeat -- 20ms CAN TX, alive counter, ECU ID, fault bitmask
  * @date    2026-02-23
  *
  * @safety_req SWR-RZC-021, SWR-RZC-022
  * @traces_to  SSR-RZC-021, SSR-RZC-022, TSR-022
  *
  * @details  Implements the RZC heartbeat SWC:
- *           1. Transmits heartbeat on CAN 0x012 every 50ms
+ *           1. Transmits heartbeat on CAN 0x012 every 20ms (SD-02)
  *           2. Alive counter 0-15, wraps around
  *           3. Includes ECU ID (0x03), vehicle state, fault bitmask
  *           4. Suppresses TX during CAN bus-off condition
@@ -76,7 +76,7 @@ void Swc_Heartbeat_Init(void)
 }
 
 /* ==================================================================
- * API: Swc_Heartbeat_MainFunction (50ms cyclic)
+ * API: Swc_Heartbeat_MainFunction (10ms cyclic, sends every 20ms)
  * ================================================================== */
 
 void Swc_Heartbeat_MainFunction(void)

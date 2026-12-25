@@ -7,7 +7,7 @@
  * @traces_to  SSR-RZC-023, SSR-RZC-024, TSR-046
  *
  * @details  Implements the RZC safety monitoring SWC:
- *           1. Watchdog feed (TPS3823 WDI toggle on PB4) with 4-condition check
+ *           1. Watchdog feed (TPS3823 WDI toggle on PB4) with the SWR-RZC-023 check
  *           2. Fault aggregation from overcurrent, overtemp, direction, stall,
  *              battery, self-test, e-stop signals
  *           3. CAN bus loss detection: bus-off, silence (200ms), error warning (500ms)
@@ -16,11 +16,10 @@
  *           6. Combined fault bitmask written to RTE
  *           7. DTC reporting for watchdog failures
  *
- *           Watchdog feed conditions (all must be true):
- *           - No critical fault (overcurrent, overtemp, direction, CAN)
- *           - Vehicle state is not SHUTDOWN
- *           - Self-test passed (if completed)
+ *           Watchdog feed conditions of this SWC (all must be true, SD-30):
+ *           - Self-test passed, stands for the RAM test (if completed)
  *           - CAN not bus-off
+ *           Main loop complete and stack canary are judged by WdgM
  *
  *           All variables are static file-scope. No dynamic memory.
  *
@@ -93,8 +92,8 @@ static uint8   Safety_WdgFailLatched;     /* Edge-report RZC_DTC_WATCHDOG_FAIL o
 static boolean Safety_SilenceArmed;       /* TRUE after the first frame or the start-up time */
 static uint16  Safety_StartupCycles;      /* 10 ms cycles without a frame since Init */
 
-/** Silence is not judged before the first frame or 1 s: the peers start sending after 500 ms */
-#define CAN_STARTUP_CYCLES     100u
+/** Silence is not judged before the first frame or 2 s (SD-16): the peers start sending after 500 ms */
+#define CAN_STARTUP_CYCLES     200u
 
 /* ---- Private Helper: reception ---- */
 
@@ -143,7 +142,6 @@ void Swc_RzcSafety_MainFunction(void)
     uint32 battery_fault;  /* RZC_BATT_STATUS_* */
     uint32 self_test_result;
     uint32 estop_active;
-    uint32 vehicle_state;
     uint8  can_error_state;
     uint8  fault_mask;
     uint8  wdg_feed_ok;
@@ -163,7 +161,6 @@ void Swc_RzcSafety_MainFunction(void)
     battery_fault   = RZC_BATT_STATUS_NORMAL;
     self_test_result = RZC_SELF_TEST_PASS;
     estop_active    = 0u;
-    vehicle_state   = RZC_STATE_INIT;
 
     (void)Rte_Read(RZC_SIG_OVERCURRENT, &overcurrent);
     (void)Rte_Read(RZC_SIG_TEMP_FAULT, &overtemp);
@@ -172,7 +169,6 @@ void Swc_RzcSafety_MainFunction(void)
     (void)Rte_Read(RZC_SIG_BATTERY_STATUS, &battery_fault);
     (void)Rte_Read(RZC_SIG_SELF_TEST_RESULT, &self_test_result);
     (void)Rte_Read(RZC_SIG_ESTOP_ACTIVE, &estop_active);
-    (void)Rte_Read(RZC_SIG_VEHICLE_STATE, &vehicle_state);
 
     /* ----------------------------------------------------------
      * Step 2: Aggregate fault bitmask
@@ -279,29 +275,14 @@ void Swc_RzcSafety_MainFunction(void)
         Safety_Status = SAFETY_STATUS_OK;
     }
 
-    /* ----------------------------------------------------------
-     * Step 5: Watchdog feed -- 4 conditions must all be true
-     * ---------------------------------------------------------- */
+    /* Step 5: watchdog feed. WdgM judges main loop and stack; here the RAM test and bus-off (SWR-RZC-023) */
     wdg_feed_ok = TRUE;
 
-    /* Condition 1: No critical fault. CAN silence is not a feed condition (SWR-RZC-023):
-     * a reset would clear the power-cycle latch of SWR-RZC-024 */
-    if ((fault_mask & (RZC_FAULT_OVERCURRENT | RZC_FAULT_OVERTEMP |
-                       RZC_FAULT_DIRECTION)) != 0u) {
-        wdg_feed_ok = FALSE;
-    }
-
-    /* Condition 2: Vehicle not in SHUTDOWN */
-    if (vehicle_state == RZC_STATE_SHUTDOWN) {
-        wdg_feed_ok = FALSE;
-    }
-
-    /* Condition 3: Self-test passed (or not yet run) */
+    /* SD-30: no motor fault, SHUTDOWN or CAN silence here. A reset would clear the latches and restart the motor */
     if (self_test_result == RZC_SELF_TEST_FAIL) {
         wdg_feed_ok = FALSE;
     }
 
-    /* Condition 4: CAN not bus-off */
     if (can_error_state == CAN_ERRORSTATE_BUSOFF) {
         wdg_feed_ok = FALSE;
     }

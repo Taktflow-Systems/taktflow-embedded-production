@@ -365,22 +365,32 @@ void test_Watchdog_feeds_when_healthy(void)
                             RZC_SAFETY_WDI_CHANNEL); /* channel used */
 }
 
-/** @verifies SWR-RZC-024 -- Overcurrent stops WDI toggle, reports DTC_WATCHDOG */
-void test_Watchdog_stops_on_critical_fault(void)
+/** @verifies SWR-RZC-023 -- SD-30: overcurrent, overtemperature and direction fault keep the feed */
+void test_Watchdog_feeds_on_motor_faults(void)
 {
-    /* Set overcurrent fault */
-    mock_rte_signals[RZC_SIG_OVERCURRENT] = 1u;
+    static const uint8 signal[3] = {RZC_SIG_OVERCURRENT, RZC_SIG_TEMP_FAULT, RZC_SIG_ENCODER_DIR_FAULT};
+    uint8 i;
 
+    for (i = 0u; i < 3u; i++) {
+        mock_rte_signals[signal[i]] = 1u;
+        mock_dio_wdi_toggle_count = 0u;
+        run_cycles(200u);   /* longer than the 1.6 s of the TPS3823 */
+        TEST_ASSERT_EQUAL_UINT8(200u, mock_dio_wdi_toggle_count);
+        mock_rte_signals[signal[i]] = 0u;
+        Swc_RzcSafety_NotifyCanRx();
+    }
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[RZC_DTC_WATCHDOG_FAIL]);
+}
+
+/** @verifies SWR-RZC-023 -- bus-off stops the feed and reports the watchdog code */
+void test_Watchdog_stops_on_bus_off(void)
+{
+    mock_can_bus_off = CAN_ERRORSTATE_BUSOFF;
     mock_dio_wdi_toggle_count = 0u;
     run_cycles(10u);
 
-    /* Watchdog should NOT toggle when a critical fault is present */
     TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_wdi_toggle_count);
-
-    /* DTC_WATCHDOG should be reported */
-    TEST_ASSERT_EQUAL_UINT8(1u, mock_dem_event_reported[RZC_DTC_WATCHDOG_FAIL]);
-    TEST_ASSERT_EQUAL_UINT8(DEM_EVENT_STATUS_FAILED,
-                            mock_dem_event_status[RZC_DTC_WATCHDOG_FAIL]);
+    TEST_ASSERT_EQUAL_UINT8(DEM_EVENT_STATUS_FAILED, mock_dem_event_status[RZC_DTC_WATCHDOG_FAIL]);
 }
 
 /** @verifies SWR-RZC-024 -- Self-test fail stops WDI toggle */
@@ -394,15 +404,15 @@ void test_Watchdog_stops_on_self_test_fail(void)
     TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_wdi_toggle_count);
 }
 
-/** @verifies SWR-RZC-024 -- STATE_SHUTDOWN stops WDI toggle */
-void test_Watchdog_stops_on_shutdown(void)
+/** @verifies SWR-RZC-023 -- SD-30: SHUTDOWN is not one of the four feed conditions */
+void test_Watchdog_feeds_in_shutdown(void)
 {
     mock_rte_signals[RZC_SIG_VEHICLE_STATE] = (uint32)RZC_STATE_SHUTDOWN;
 
     mock_dio_wdi_toggle_count = 0u;
     run_cycles(10u);
 
-    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_wdi_toggle_count);
+    TEST_ASSERT_EQUAL_UINT8(10u, mock_dio_wdi_toggle_count);
 }
 
 /* ==================================================================
@@ -592,21 +602,17 @@ void test_CAN_error_warning_state(void)
     TEST_ASSERT_TRUE((mask & (uint32)RZC_FAULT_CAN) == 0u);
 }
 
-/** @verifies SWR-RZC-024
- *  Equivalence class: Fault injection — watchdog stops then resumes (multi-fault cycle) */
+/** @verifies SWR-RZC-023 -- SD-30: an overcurrent that stays does not stop the feed */
 void test_Watchdog_multi_fault_cycle(void)
 {
-    /* Start healthy */
     mock_dio_wdi_toggle_count = 0u;
     run_cycles(5u);
-    uint8 healthy_toggles = mock_dio_wdi_toggle_count;
-    TEST_ASSERT_TRUE(healthy_toggles > 0u);
+    TEST_ASSERT_TRUE(mock_dio_wdi_toggle_count > 0u);
 
-    /* Introduce fault — WDI stops */
     mock_rte_signals[RZC_SIG_OVERCURRENT] = 1u;
     mock_dio_wdi_toggle_count = 0u;
     run_cycles(5u);
-    TEST_ASSERT_EQUAL_UINT8(0u, mock_dio_wdi_toggle_count);
+    TEST_ASSERT_EQUAL_UINT8(5u, mock_dio_wdi_toggle_count);
 }
 
 /** @verifies SWR-RZC-023
@@ -666,17 +672,17 @@ void test_CAN_silence_latches_without_notify_rx(void)
 /** @verifies SWR-RZC-024 -- peers send nothing for about 500 ms after power-up: no latch */
 void test_No_CAN_loss_while_the_peers_start(void)
 {
-    run_cycles(99u);
+    run_cycles(199u);
     TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK]);
     mock_fresh_pdu = RZC_COM_RX_VEHICLE_STATE;
     run_cycles(100u);
     TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_FAULT_MASK]);
 }
 
-/** @verifies SWR-RZC-024 -- a bus never heard is lost after the start-up time of 1 s */
+/** @verifies SWR-RZC-024 -- a bus never heard is lost after the start-up time of 2 s (SD-16) */
 void test_CAN_loss_when_never_heard(void)
 {
-    run_cycles(120u);
+    run_cycles(220u);
     TEST_ASSERT_TRUE((mock_rte_signals[RZC_SIG_FAULT_MASK] & (uint32)RZC_FAULT_CAN) != 0u);
 }
 
@@ -730,9 +736,10 @@ int main(void)
 
     /* SWR-RZC-024: Watchdog feed */
     RUN_TEST(test_Watchdog_feeds_when_healthy);
-    RUN_TEST(test_Watchdog_stops_on_critical_fault);
+    RUN_TEST(test_Watchdog_feeds_on_motor_faults);
+    RUN_TEST(test_Watchdog_stops_on_bus_off);
     RUN_TEST(test_Watchdog_stops_on_self_test_fail);
-    RUN_TEST(test_Watchdog_stops_on_shutdown);
+    RUN_TEST(test_Watchdog_feeds_in_shutdown);
 
     /* SWR-RZC-023: Fault aggregation */
     RUN_TEST(test_Fault_aggregation);
