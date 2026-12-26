@@ -1048,6 +1048,28 @@ def test_an_outage_that_ends_is_one_finding_of_the_node_with_its_counter_gaps():
     assert message_signatures(cvc_frames(4000, [(None, 2000, 4000)]), 4000) == {"node_outage:CVC"}
 
 
+def test_a_freeze_during_the_boot_adds_what_is_left_of_the_boot():
+    """Campaign c009: the CVC restarts, is back at 2500 ms, needs 600 ms to its first frame and is frozen at 2620 ms."""
+    def seen(first_ms):
+        items = cvc_frames(5000, [(None, 2000, first_ms)])
+        items += [stimulus(2000, "node.restart", node="cvc", off_ms=500), stimulus(2620, "node.freeze", 900, node="cvc")]
+        return message_signatures(items, 5000)
+
+    assert seen(3900) == set()  # 2620 + 900 + the 480 ms of boot that were left
+    assert seen(4300) == {"node_outage:CVC"}
+
+
+@pytest.mark.parametrize("current_ma, frozen, wanted", [(800, "sc", PASS), (800, "bcm", FAIL)])
+def test_a_creep_only_the_safety_controller_can_stop_waits_for_its_watchdog(current_ma, frozen, wanted):
+    """Campaign c009: the SC is frozen, its watchdog replaces it after 1.65 s and the relay opens."""
+    items = [mode(900, RUN), truth(900, motor_temp_c=20, relay_closed=1, drive_torque_nm=1.0),
+             frame(900, "Torque_Request", Command_pct=20),
+             stimulus(1000, "node.freeze", node=frozen), stimulus(1300, "plant.creep_current", current_ma=current_ma),
+             *held(2050, 2650, motor_temp_c=100, relay_closed=1, drive_torque_nm=0.02),
+             *held(2660, 4000, motor_temp_c=100, relay_closed=0, drive_torque_nm=0.0)]
+    assert rule("overtemperature_cutoff", items, 4000) is wanted
+
+
 def test_without_a_node_outage_a_lost_message_keeps_its_own_findings():
     one = message_signatures(cvc_frames(4000, [("Vehicle_State", 2000, 2600)]), 4000)
     assert one == {"cycle_time:Vehicle_State", "e2e_protection:Vehicle_State"}
