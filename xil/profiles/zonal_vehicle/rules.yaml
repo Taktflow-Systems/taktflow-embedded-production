@@ -796,11 +796,13 @@ rules:
     requirement: FSR-029
     why: >-
       Decision D3: in SAFE_STOP and SHUTDOWN the driver is ignored and the steering command holds while the vehicle
-      moves, so that a vehicle in a turn does not go straight on. One step of 0.3 degrees may still be on its way.
+      moves, so that a vehicle in a turn does not go straight on. One step of 0.3 degrees may still be on its way. It
+      moves when Motor_Status told it: 30 rpm are 0.025 m/s, and the message comes every 100 ms.
     while:
       all:
         - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
         - {signal: truth.speed_mps, abs_gt: 0.1}
+        - {signal: Motor_Status.MotorSpeed_RPM, ge: 30}
     signal: Steer_Command.SteerAngleCmd
     per_s: 0
     margin: 0.65
@@ -1062,7 +1064,7 @@ rules:
     trigger: {loss: Brake_Command, missing_ms: 110}
     armed_when: *operating
     response: {signal: truth.brake_pct, ge: 10}
-    unless: &no_own_brake
+    unless:
       - *fzc_down
       - all: [{stimulus: plant.brake_stuck}]
       - all: [{stimulus: plant.brake_supply, with: {"on": false}}]
@@ -1077,7 +1079,11 @@ rules:
     trigger: {loss: Brake_Command, missing_ms: 110}
     armed_when: *operating
     response: {signal: truth.brake_pct, ge: 99}
-    unless: *no_own_brake
+    # A servo that had no supply needs its full stroke afterwards.
+    unless:
+      - *fzc_down
+      - all: [{stimulus: plant.brake_stuck}]
+      - all: [{stimulus: plant.brake_supply, with: {"on": false}, back_ms: 450}]
     limit_ms: 640
 
   - id: brake_follows_command

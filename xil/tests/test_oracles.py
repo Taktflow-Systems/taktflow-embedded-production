@@ -324,9 +324,9 @@ def motion_streams(name):
         return {PASS: (hot + [mode(1200, DEGRADED)], 2000), FAIL: (hot + [mode(1700, RUN)], 2000),
                 OPEN: (hot, 1400), NA: (cool, 2000)}
     if name == "steering_held_in_safe_state":
-        rolling = safe + [truth(20, speed_mps=1.0)]
+        rolling = safe + [truth(20, speed_mps=1.0), frame(20, "Motor_Status", MotorSpeed_RPM=1200)]
         return {PASS: (rolling + steer(30, 500, lambda t: 10), 500), FAIL: (rolling + steer(30, 500, slope(10, -30)), 500),
-                OPEN: (rolling, 500), NA: (run + [truth(20, speed_mps=1.0)] + steer(30, 500, slope(10, -30)), 500)}
+                OPEN: (rolling, 500), NA: (run + rolling[-2:] + steer(30, 500, slope(10, -30)), 500)}
     if name.startswith("steering_rate_in_"):
         state, per_s = {"run": (RUN, 30), "degraded": (DEGRADED, 15), "limp": (LIMP, 7.5)}[name.rpartition("_")[2]]
         order = [mode(10, state), frame(10, "CVC_Heartbeat", OperatingMode=state)]
@@ -518,6 +518,23 @@ def test_a_torque_request_from_before_a_flood_is_no_torque_while_braking(flooded
              frame(1650, "Torque_Request", Command_pct=5), frame(1700, "Torque_Request", Command_pct=0)]
     items += [stimulus(710, "bus.flood", 930, id=0x100)] if flooded else []
     assert (rule("brake_cuts_torque", items, 2000) is FAIL) is wanted
+
+
+@pytest.mark.parametrize("rpm, wanted", [(0, False), (200, True)])
+def test_a_car_that_has_just_begun_to_roll_may_centre_its_steering(rpm, wanted):
+    """Campaign x002: standing, then 0.14 m/s within 30 ms. The CVC hears the speed every 100 ms."""
+    items = [mode(10, SAFE_STOP), frame(10, "Motor_Status", MotorSpeed_RPM=rpm), *held(20, 100, speed_mps=0.13),
+             *steer(20, 100, lambda t: -1.2 + 0.012 * t)]
+    assert (rule("steering_held_in_safe_state", items, 100) is FAIL) is wanted
+
+
+@pytest.mark.parametrize("full_after_ms, wanted", [(560, False), (1500, True)])
+def test_a_lost_brake_command_waits_for_a_servo_that_had_no_supply(full_after_ms, wanted):
+    """Campaign x002: 100 ms without supply in the middle of the stroke."""
+    items = [mode(40, RUN), truth(40, brake_pct=0.0), *commands(50, 1000, 0),
+             stimulus(1150, "plant.brake_supply", 100, on=False), *held(1010, 1240 + full_after_ms, brake_pct=60.0),
+             *held(1250 + full_after_ms, 3500, brake_pct=100.0)]
+    assert (rule("lost_brake_command_full", items, 3500) is FAIL) is wanted
 
 
 def test_two_brake_sensors_that_stand_still_cut_no_torque():
