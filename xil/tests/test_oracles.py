@@ -1724,6 +1724,17 @@ def test_overlapping_delays_of_one_message_excuse_their_sum():
 
 # Triage of campaign 001, group "states".
 
+@pytest.mark.parametrize("name, temp_c", [("derating_degrades_state", 65), ("overtemperature_cutoff", 100)])
+@pytest.mark.parametrize("heat_ms, wanted", [(60, False), (120, True)])
+def test_a_heat_between_two_readings_of_the_rzc_asks_for_nothing(name, temp_c, heat_ms, wanted):
+    """Exploration Nightly of 2026-12-26: 60 ms at 65 degrees. The RZC reads the temperature every 100 ms."""
+    seen = {"relay_closed": 1, "drive_torque_nm": 1.0}
+    items = [mode(900, RUN), truth(900, motor_temp_c=20, **seen), frame(900, "Torque_Request", Command_pct=20),
+             *held(1000, 1000 + heat_ms, motor_temp_c=temp_c, **seen), *held(1010 + heat_ms, 3000, motor_temp_c=20, **seen),
+             mode(2900, RUN)]
+    assert (rule(name, items, 3000) is FAIL) is wanted
+
+
 def test_a_derating_asks_nothing_of_a_motor_without_power():
     """The CVC is silent, its last state is RUN: with the relay open the motor needs no derating."""
     def hot(relay):

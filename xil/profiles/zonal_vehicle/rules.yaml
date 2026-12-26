@@ -212,8 +212,9 @@ rules:
     why: >-
       From 100 degrees C the derating of the RZC is 0 percent; SG-006 allows 500 ms. A creep of up to 500 mA does not go
       through the bridge the RZC switches off and is below what TSR-052 detects: only the fault itself gives that
-      torque. A larger one is stopped by the Safety Controller only: with the SC down, too, that is a second fault.
-    trigger: {when: {signal: truth.motor_temp_c, ge: 100}}
+      torque. A larger one is stopped by the Safety Controller only: with the SC down, too, that is a second fault. The
+      RZC reads the temperature every 100 ms, a shorter heat can fall between two readings.
+    trigger: {when: {signal: truth.motor_temp_c, ge: 100}, hold_ms: 100}
     armed_when: *driven
     response: *motor_off
     unless:
@@ -227,8 +228,8 @@ rules:
     why: >-
       From 60 degrees C the current is derated and the vehicle state is DEGRADED (LIMP from 80, SAFE_STOP from 100).
       Judged from 61 so that sensor noise is not judged, within the 500 ms of SG-006. While the relay is open the motor
-      has no power and there is nothing to derate; the limit starts again when it closes.
-    trigger: {when: {signal: truth.motor_temp_c, ge: 61}}
+      has no power and there is nothing to derate; the limit starts again when it closes. 100 ms: one reading of the RZC.
+    trigger: {when: {signal: truth.motor_temp_c, ge: 61}, hold_ms: 100}
     armed_when: {signal: Vehicle_State.Mode, in: [RUN]}
     response: {signal: Vehicle_State.Mode, in: [DEGRADED, LIMP, SAFE_STOP, SHUTDOWN]}
     aside_while: *relay_open
