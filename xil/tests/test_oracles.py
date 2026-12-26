@@ -1378,6 +1378,23 @@ def test_an_obstacle_excuses_a_brake_only_after_it_was_inside_the_zone():
     name = "no_brake_without_command"
     assert rule(name, braked(0.58), 3000) is FAIL
     assert rule(name, braked(0.4, 0.58), 3000) is not FAIL
+    # Campaign c009: 2 cm behind the 60 cm where the FZC lets go the noise of the lidar still holds the brake
+    assert rule(name, braked(0.4, 0.62, 0.62, 0.62), 3000) is not FAIL
+    assert rule(name, braked(0.4, 0.66, 0.66, 0.66), 3000) is FAIL
+
+
+@pytest.mark.parametrize("name, distance, needs_ms", [("obstacle_braking_force", 0.4, 250), ("obstacle_emergency_force", 0.1, 500)])
+def test_a_servo_that_had_no_supply_gets_its_travel_time_after_it(name, distance, needs_ms):
+    """Campaign c009: the supply came back 230 ms before the limit, the servo needs 250 ms for half a stroke."""
+    seen = {"obstacle_m": distance, "speed_mps": 0.0, "relay_closed": 1, "drive_torque_nm": 0.0}
+    def braked(full_after_ms):
+        start = 1300 + full_after_ms
+        return [mode(900, RUN), truth(900, brake_pct=0, **{**seen, "obstacle_m": 10.0}),
+                stimulus(950, "plant.brake_supply", 350, on=False),
+                *held(1000, start - 10, brake_pct=0, **seen), *held(start, 3500, brake_pct=100, **seen)]
+
+    assert rule(name, braked(needs_ms + 30), 3500) is not FAIL
+    assert rule(name, braked(1600), 3500) is FAIL
 
 
 def test_a_brake_that_stays_after_the_commands_come_back_is_still_judged():
