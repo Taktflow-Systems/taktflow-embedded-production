@@ -735,7 +735,7 @@ The CVC software shall read the two steering and the two brake sensors every 10 
 - **ASIL**: D
 - **Traces up**: SYS-057, SYS-058, TSR-053, TSR-054, TSR-055, SSR-CVC-037
 - **Traces down**: firmware/ecu/cvc/src/Swc_DriverInput.c, firmware/ecu/cvc/src/Swc_VehicleState.c
-- **Verified by**: test_Start_values_are_no_fault, test_No_configuration_is_a_fault, test_Steer_faults, test_Steer_limits_of_the_checks, test_Steer_single_samples_do_not_add_up, test_Steer_stuck_sensor, test_Steer_held_wheel_is_not_stuck, test_Brake_one_sensor_lost, test_Brake_disagreement_takes_the_higher, test_Brake_one_wrong_sample, test_Brake_both_sensors_lost, test_Brake_stuck_sensor (test_Swc_DriverInput_asild.c); test_Driver_input_fault_is_SAFE_STOP, test_One_brake_sensor_lost_is_DEGRADED, test_INIT_waits_for_the_driver_input (test_Swc_VehicleState_asild.c)
+- **Verified by**: test_Start_values_are_no_fault, test_No_configuration_is_a_fault, test_Steer_faults, test_Steer_limits_of_the_checks, test_Steer_single_samples_do_not_add_up, test_Steer_alternating_fault, test_Steer_stuck_sensor, test_Steer_small_drift_is_no_fault, test_Steer_held_wheel_is_not_stuck, test_Brake_one_sensor_lost, test_Brake_disagreement_takes_the_higher, test_Brake_one_wrong_sample, test_Brake_both_sensors_lost, test_Brake_steady_pedal_keeps_the_healthy_sensor, test_Brake_stuck_sensor, test_Brake_alternating_fault (test_Swc_DriverInput_asild.c); test_Driver_input_fault_is_SAFE_STOP, test_One_brake_sensor_lost_is_DEGRADED, test_INIT_waits_for_the_driver_input, test_SAFE_STOP_no_recovery_with_a_faulty_driver_input (test_Swc_VehicleState_asild.c)
 - **Verification method**: Unit test + SIL + fault injection
 - **Status**: draft
 

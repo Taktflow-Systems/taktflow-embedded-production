@@ -2690,7 +2690,7 @@ generated: "2026-03-10 21:37 UTC"
 | TSR-055 | Reaction to an Invalid Brake Input | D | FSR-028 | SSR-CVC-037 | — |
 | TSR-056 | Steering Angle Limit by Speed and State | C | FSR-027 | SSR-CVC-038 | — |
 | TSR-057 | Steering Command Rate | C | FSR-027 | SSR-CVC-038 | — |
-| TSR-058 | Brake Demand Arbitration | D | FSR-028, FSR-029 | SSR-CVC-039 | — |
+| TSR-058 | Arbitration of Driver and Safe-State Demand | D | FSR-028, FSR-029 | SSR-CVC-039 | — |
 | TSR-059 | Torque Inhibit While Braking | B | FSR-030 | SSR-CVC-040 | — |
 
 ### SSR (87 requirements)

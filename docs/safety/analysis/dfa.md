@@ -391,7 +391,7 @@ A defect in a shared BSW module (e.g., CanIf message routing error, Com serializ
 | CCF-004 | Shared ground | RZC ADC sensors primarily | SG-006 (ASIL A) | Star ground, filtering, plausibility, HW overcurrent backup | High | Negligible; multiple noise mitigation layers |
 | CCF-005 | Same compiler (GCC ARM) | CVC, FZC, RZC | SG-001 to SG-007 | SC uses TI ARM compiler (diverse toolchain), compiler validation | High | SC detection within 200 ms; compiler diversity is architectural |
 | CCF-006 | Shared BSW stack | CVC, FZC, RZC | SG-001 to SG-007 | SC has no BSW (bare-metal ~400 LOC), SC kill relay, BSW testing | High | SC detects BSW failure via heartbeat; diverse software stack |
-| CCF-007 | Driver input on SPI1, one supply, one CVC (XP-51) | CVC | SG-003, SG-004, SG-005 | Two sensors per input, range, stuck and difference check, SAFE_STOP | Partial | Common shift of both channels and a wrong CVC output are not detected; no independent monitor |
+| CCF-007 | Driver input on SPI1, one supply, one CVC (XP-51) | CVC | SG-003, SG-004, SG-005 | Two sensors per input, range and difference check, SAFE_STOP | Partial | Common shift of both channels and a wrong CVC output are not detected; no independent monitor |
 
 ### 6.8 CCF-007: Driver Input Sensors on SPI1, Supply, Ground and One CVC (XP-51)
 
@@ -404,7 +404,7 @@ The plan claims ASIL B(D) per channel with a comparator at D. It is valid only i
 | SPI1 failure | No sensor can be read | Read failure in two samples: steering fault, brake fault, pedal fault. SAFE_STOP: brake 100, torque 0, steering held | Stop is safe. The driver loses steering and braking control of the input |
 | Sensor supply lost or out of range | Readings lost or out of range | Range check, as above | A supply or ground shift that moves both channels alike and stays in range is not detected |
 | Ground noise or offset | Both channels shift alike | Difference check does not see it | Same as above |
-| Same sensor type and magnet principle | Same fault in both | Range and stuck checks only | A fault that gives two agreeing wrong values is not detected |
+| Same sensor type and magnet principle | Same fault in both | Range check only | A fault that gives two agreeing wrong values is not detected |
 | One CVC: software or compiler fault | Both channels and the arbitration are wrong | SC sees only heartbeat and relay conditions | **The Safety Controller does not watch the driver input** (D5). It receives no steering or brake frame. It is no second channel for a wrong input or a wrong command |
 | CVC hang | No command leaves the CVC | FZC full brake on lost brake command (110 ms), steering returns to centre; SC opens the relay on lost heartbeat | See SM-012 and accepted risks |
 

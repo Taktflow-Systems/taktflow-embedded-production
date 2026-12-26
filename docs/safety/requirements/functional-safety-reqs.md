@@ -770,7 +770,7 @@ The system shall derive the service brake command from the driver's brake input 
 - **Verification method**: Test (unit test + SIL)
 - **Status**: draft
 
-A safe-state brake demand shall have priority over the driver: the applied demand is never lower than the safe-state demand. In SAFE_STOP and SHUTDOWN the driver's steering input shall be ignored: the steering holds the last angle while the vehicle moves and goes to the centre at standstill.
+A safe-state brake demand shall have priority over the driver: the applied demand is never lower than the safe-state demand. In SAFE_STOP and SHUTDOWN the driver's steering input shall be ignored: the steering command holds while the vehicle moves and goes to the centre at standstill.
 
 **Changed 2026-12-26 (XP-51, SD-29 D3)**: new requirement. Review of the new text by the safety owner is open.
 

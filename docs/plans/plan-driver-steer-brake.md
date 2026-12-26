@@ -130,7 +130,7 @@ SG-003.
 | FSR-028 | D | The system shall derive the service brake command from the driver's brake input measured by two independent channels. | SG-004, SG-005 |
 | FSR-029 | D | A safe-state brake demand shall have priority over the driver: the applied demand is never lower than the safe-state demand. In SAFE_STOP and SHUTDOWN the driver's steering input shall be ignored. | SG-003, SG-004 |
 | FSR-030 | B | While the driver brakes, the system shall request no drive torque. | SG-004 |
-| TSR-053 | D | The CVC shall sample both steering channels and both brake channels every 10 ms. A read failure, a value outside the calibrated range, a signal frozen beyond the stuck criterion, or a difference of more than 5 deg (steering) or 5 % (brake) for 2 samples shall mark that input invalid. | SG-003, SG-004 |
+| TSR-053 | D | The CVC shall sample both steering channels and both brake channels every 10 ms. A read failure, a value outside the calibrated range, or a difference of more than 5 deg (steering) or 5 % (brake) for 2 samples shall mark that input invalid. | SG-003, SG-004 |
 | TSR-054 | D | With an invalid steering input the CVC shall hold the last valid angle, set a steering input fault and enter SAFE_STOP within 100 ms of the first faulty sample. | SG-003 |
 | TSR-055 | D | With disagreeing brake channels the CVC shall use the higher of the two plausible values and enter DEGRADED. With no plausible channel it shall enter SAFE_STOP (brake 100, torque 0). The reaction shall be on the bus within 50 ms of the first faulty sample. | SG-004, SG-005 |
 | TSR-056 | C | The CVC shall limit the steering command to 43 deg up to 1.0 m/s, falling linearly to 15 deg at 3.35 m/s (calibratable), and to 15 deg in LIMP. A missing or stale speed counts as 3.35 m/s. | SG-003 |
@@ -143,7 +143,7 @@ Software requirements, each in `sw-safety-reqs.md` (SSR) and `SWR-CVC.md` (SWR),
 | IDs | Content | Parent |
 |---|---|---|
 | SSR-CVC-036, SWR-CVC-036 | read the four channels with their own chip selects | TSR-053 |
-| SSR-CVC-037, SWR-CVC-037 | plausibility, stuck detection and validity flags in `Swc_DriverInput` | TSR-053 to TSR-055 |
+| SSR-CVC-037, SWR-CVC-037 | plausibility and validity flags in `Swc_DriverInput` (no separate stuck check, review finding R1) | TSR-053 to TSR-055 |
 | SSR-CVC-038, SWR-CVC-038 | steering shaping: clamp, speed limit, state limit, rate, in this order, in 0.01 deg | TSR-056, TSR-057 |
 | SSR-CVC-039, SWR-CVC-039 | arbitration of section 6 in one function | TSR-058, FSR-029 |
 | SSR-CVC-040, SWR-CVC-040 | torque inhibit while braking, in `Swc_Pedal` | TSR-059 |
@@ -200,8 +200,9 @@ Highest priority first. A lower row never weakens a higher one.
 | 8 | RUN (1) | driver | driver, speed limit, 30 deg/s |
 
 State values: `firmware/ecu/cvc/include/Cvc_Cfg.h:556`-`:571`. Degradation table: `functional-safety-concept.md:466`-`:470`.
-Lidar emergency braking (TSR-019) has no path to the brake actuator today (section 1.2). This plan does not add it and
-does not make it worse; the owner of that gap is XP51-01.
+Lidar emergency braking (TSR-019) had no path to the brake actuator when this plan was written (section 1.2). The gap is
+closed since: the FZC applies its own lidar brake request on top of the command of the CVC (SSR-FZC-012, SM-026 of the
+safety concept).
 
 ## 7. Signals, trouble codes, SC
 
@@ -423,6 +424,6 @@ approved.
 ## 11. Not covered
 
 - Steering and brake input on real boards (F11, sensor purchase, HIL and PIL).
-- Lidar emergency braking in the FZC brake path.
+- Lidar emergency braking in the FZC brake path (done outside this plan, see section 6).
 - Anti-lock braking, steering force feedback, speed control.
 - A UDS or network source for driver input.

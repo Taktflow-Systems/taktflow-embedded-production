@@ -1347,11 +1347,11 @@ This cross-plausibility check detects hardware faults in the motor driver (e.g.,
 - **Verification method**: Test (unit test + SIL + fault injection)
 - **Status**: draft
 
-The CVC shall sample both steering channels and both brake channels every 10 ms. A read failure, a value outside the calibrated range, a signal frozen beyond the stuck criterion (not more than the noise band for 1 s while the other channel moves by five bands), or a difference of more than 5 deg (steering) or 5 percent (brake) for 2 samples shall mark that input invalid. A confirmed fault stays until a restart. The status values are: 0 ok, 1 not confirmed, 2 one brake sensor lost or the two disagree (DEGRADED), 3 fault (SAFE_STOP). A status other than 0 blocks the start from INIT (SD-14). A board without the four sensors is built with `CVC_DRIVER_INPUT_FITTED` FALSE: wheel centred, brake released, no fault. The CVC reports request and status of both inputs on CAN 0x104 (`Driver_Input`, QM, display and test only).
+The CVC shall sample both steering channels and both brake channels every 10 ms. A read failure, a value outside the calibrated range, or a difference of more than 5 deg (steering) or 5 percent (brake) shall count as a faulty sample. Two faulty samples in a row, or a fault in every second sample for 50 ms, shall confirm the fault; one faulty sample in three or fewer shall not. A sensor that stands still is found by the difference as soon as the input has moved 5 deg or 5 percent away from it. There is no separate stuck criterion: at a steady input the readings do not show which of the two sensors is stuck. A confirmed fault stays until a restart. The status values are: 0 ok, 1 not confirmed, 2 one brake sensor lost or the two disagree (DEGRADED), 3 fault (SAFE_STOP). A status other than 0 blocks the start from INIT (SD-14). A board without the four sensors is built with `CVC_DRIVER_INPUT_FITTED` FALSE: wheel centred, brake released, no fault. The CVC reports request and status of both inputs on CAN 0x104 (`Driver_Input`, QM, display and test only).
 
 **Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
 
-**Rationale**: Two channels and a comparison find a single sensor fault before it moves the vehicle.
+**Rationale**: Two channels and a comparison find a single sensor fault before it moves the vehicle by more than 2.5 deg, half of the allowed difference. The first version had a stuck criterion of 1 s. The review XP51-09 (R1, R2) showed that it took the healthy brake sensor out at a steady pedal, and stopped the vehicle for a drift of 0.34 deg.
 
 ---
 
@@ -1364,11 +1364,11 @@ The CVC shall sample both steering channels and both brake channels every 10 ms.
 - **Verification method**: Test (unit test + SIL + fault injection)
 - **Status**: draft
 
-With an invalid steering input the CVC shall hold the last valid angle, set the trouble code 0x00D006 and enter SAFE_STOP within 100 ms of the first faulty sample. The fault stays until a restart.
+With an invalid steering input the CVC shall hold the steering command, set the trouble code 0x00D006 and enter SAFE_STOP within 100 ms of the first faulty sample. The command that holds is the last one sent, after the limits of TSR-056 and TSR-057; in a fast turn of the wheel it is behind the last valid angle. While the fault is not confirmed the command goes on towards the last valid angle at the rate of TSR-057. For a fault that comes and goes the time counts from its confirmation (TSR-053, 50 ms). The fault stays until a restart.
 
 **Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
 
-**Rationale**: A held angle does not turn a vehicle in a turn straight. A restart is the only proof that the input works again.
+**Rationale**: A held command does not turn a vehicle in a turn straight. A restart is the only proof that the input works again.
 
 ---
 
@@ -1381,7 +1381,7 @@ With an invalid steering input the CVC shall hold the last valid angle, set the 
 - **Verification method**: Test (unit test + SIL + fault injection)
 - **Status**: draft
 
-With disagreeing brake channels the CVC shall use the higher of the two plausible values and enter DEGRADED; a single differing sample holds the last value. With no plausible channel it shall enter SAFE_STOP (brake 100, torque 0). It shall set the trouble code 0x00E206. The reaction shall be on the bus within 50 ms of the first faulty sample. A confirmed fault stays until a restart.
+With disagreeing brake channels the CVC shall use the higher of the two values that are in range and enter DEGRADED; a differing sample that is not confirmed holds the last value. A value in range is never left out of this choice, whatever the other sensor says and however long the pedal rests. With no plausible channel it shall enter SAFE_STOP (brake 100, torque 0). It shall set the trouble code 0x00E206. The reaction shall be on the bus within 50 ms of the first faulty sample; for a fault that comes and goes the time counts from its confirmation (TSR-053, 50 ms). A confirmed fault stays until a restart.
 
 **Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
 
@@ -1423,10 +1423,10 @@ The CVC shall change the steering command by at most 30 deg/s in RUN, 15 deg/s i
 
 ---
 
-#### TSR-058: Brake Demand Arbitration
+#### TSR-058: Arbitration of Driver and Safe-State Demand
 
 - **ASIL**: D
-- **Traces up**: FSR-028, FSR-029 (SG-004)
+- **Traces up**: FSR-028, FSR-029 (SG-003, SG-004)
 - **Traces down**: SSR-CVC-039
 - **Allocated to**: CVC
 - **Verification method**: Test (unit test + SIL)
@@ -1434,7 +1434,11 @@ The CVC shall change the steering command by at most 30 deg/s in RUN, 15 deg/s i
 
 The brake command (CAN 0x103) shall be the maximum of the driver request and the safe-state demand (100 percent in INIT, SAFE_STOP and SHUTDOWN, SD-41). A rising brake request is never limited. The release is limited to 2 percent per 10 ms (200 percent per second, the speed of the servo).
 
+In SAFE_STOP and SHUTDOWN the steering input of the driver shall have no effect: the steering command holds while the vehicle moves and goes to the centre at standstill, as TSR-057 says.
+
 **Changed 2026-12-26 (XP-51)**: new requirement. The release limit is an addition to the plan: a pumped pedal would start the travel check of the FZC again and hide a stuck servo (finding R43 of `docs/platform/reports/drive-chain.md`). Review of the new text by the safety owner is open.
+
+**Note**: after INIT the command falls from 100 percent at the same rate, so the brake is open 500 ms after RUN began. This also holds for boards without the driver sensors; before this requirement the brake opened at once.
 
 **Rationale**: The driver can never lower a safe-state demand, and a driver can always brake harder at once.
 
