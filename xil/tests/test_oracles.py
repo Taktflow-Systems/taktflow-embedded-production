@@ -324,9 +324,9 @@ def motion_streams(name):
         return {PASS: (hot + [mode(1200, DEGRADED)], 2000), FAIL: (hot + [mode(1700, RUN)], 2000),
                 OPEN: (hot, 1400), NA: (cool, 2000)}
     if name == "steering_held_in_safe_state":
-        rolling = safe + [truth(20, speed_mps=1.0)]
+        rolling = safe + [truth(20, speed_mps=1.0), frame(20, "Motor_Status", MotorSpeed_RPM=1200)]
         return {PASS: (rolling + steer(30, 500, lambda t: 10), 500), FAIL: (rolling + steer(30, 500, slope(10, -30)), 500),
-                OPEN: (rolling, 500), NA: (run + [truth(20, speed_mps=1.0)] + steer(30, 500, slope(10, -30)), 500)}
+                OPEN: (rolling, 500), NA: (run + rolling[-2:] + steer(30, 500, slope(10, -30)), 500)}
     if name.startswith("steering_rate_in_"):
         state, per_s = {"run": (RUN, 30), "degraded": (DEGRADED, 15), "limp": (LIMP, 7.5)}[name.rpartition("_")[2]]
         order = [mode(10, state), frame(10, "CVC_Heartbeat", OperatingMode=state)]
@@ -518,6 +518,24 @@ def test_a_torque_request_from_before_a_flood_is_no_torque_while_braking(flooded
              frame(1650, "Torque_Request", Command_pct=5), frame(1700, "Torque_Request", Command_pct=0)]
     items += [stimulus(710, "bus.flood", 930, id=0x100)] if flooded else []
     assert (rule("brake_cuts_torque", items, 2000) is FAIL) is wanted
+
+
+@pytest.mark.parametrize("rpm, wanted", [(0, False), (200, True)])
+def test_a_car_that_has_just_begun_to_roll_may_centre_its_steering(rpm, wanted):
+    """Campaign x002: standing, then 0.14 m/s within 30 ms. The CVC hears the speed every 100 ms."""
+    items = [mode(10, SAFE_STOP), frame(10, "Motor_Status", MotorSpeed_RPM=rpm), *held(20, 100, speed_mps=0.13),
+             *steer(20, 100, lambda t: -1.2 + 0.012 * t)]
+    assert (rule("steering_held_in_safe_state", items, 100) is FAIL) is wanted
+
+
+@pytest.mark.parametrize("fault", [("plant.brake_supply", {"on": False}), ("plant.brake_stuck", {"pct": 60})], ids=["supply", "stuck"])
+@pytest.mark.parametrize("full_after_ms, wanted", [(560, False), (1500, True)])
+def test_a_lost_brake_command_waits_for_a_servo_that_could_not_move(full_after_ms, wanted, fault):
+    """Campaigns x002 and x003: 100 ms without supply, or stuck, in the middle of the stroke."""
+    items = [mode(40, RUN), truth(40, brake_pct=0.0), *commands(50, 1000, 0),
+             stimulus(1150, fault[0], 100, **fault[1]), *held(1010, 1240 + full_after_ms, brake_pct=60.0),
+             *held(1250 + full_after_ms, 3500, brake_pct=100.0)]
+    assert (rule("lost_brake_command_full", items, 3500) is FAIL) is wanted
 
 
 def test_two_brake_sensors_that_stand_still_cut_no_torque():
@@ -1443,14 +1461,15 @@ def test_an_obstacle_excuses_a_brake_only_after_it_was_inside_the_zone():
     assert rule(name, braked(0.4, 0.66, 0.66, 0.66), 3000) is FAIL
 
 
+@pytest.mark.parametrize("fault", [("plant.brake_supply", {"on": False}), ("plant.brake_stuck", {"pct": 0})], ids=["supply", "stuck"])
 @pytest.mark.parametrize("name, distance, needs_ms", [("obstacle_braking_force", 0.4, 250), ("obstacle_emergency_force", 0.1, 500)])
-def test_a_servo_that_had_no_supply_gets_its_travel_time_after_it(name, distance, needs_ms):
+def test_a_servo_that_could_not_move_gets_its_travel_time_after_it(name, distance, needs_ms, fault):
     """Campaign c009: the supply came back 230 ms before the limit, the servo needs 250 ms for half a stroke."""
     seen = {"obstacle_m": distance, "speed_mps": 0.0, "relay_closed": 1, "drive_torque_nm": 0.0}
     def braked(full_after_ms):
         start = 1300 + full_after_ms
         return [mode(900, RUN), truth(900, brake_pct=0, **{**seen, "obstacle_m": 10.0}),
-                stimulus(950, "plant.brake_supply", 350, on=False),
+                stimulus(950, fault[0], 350, **fault[1]),
                 *held(1000, start - 10, brake_pct=0, **seen), *held(start, 3500, brake_pct=100, **seen)]
 
     assert rule(name, braked(needs_ms + 30), 3500) is not FAIL
@@ -1723,6 +1742,17 @@ def test_overlapping_delays_of_one_message_excuse_their_sum():
 
 
 # Triage of campaign 001, group "states".
+
+@pytest.mark.parametrize("name, temp_c", [("derating_degrades_state", 65), ("overtemperature_cutoff", 100)])
+@pytest.mark.parametrize("heat_ms, wanted", [(60, False), (120, True)])
+def test_a_heat_between_two_readings_of_the_rzc_asks_for_nothing(name, temp_c, heat_ms, wanted):
+    """Exploration Nightly of 2026-12-26: 60 ms at 65 degrees. The RZC reads the temperature every 100 ms."""
+    seen = {"relay_closed": 1, "drive_torque_nm": 1.0}
+    items = [mode(900, RUN), truth(900, motor_temp_c=20, **seen), frame(900, "Torque_Request", Command_pct=20),
+             *held(1000, 1000 + heat_ms, motor_temp_c=temp_c, **seen), *held(1010 + heat_ms, 3000, motor_temp_c=20, **seen),
+             mode(2900, RUN)]
+    assert (rule(name, items, 3000) is FAIL) is wanted
+
 
 def test_a_derating_asks_nothing_of_a_motor_without_power():
     """The CVC is silent, its last state is RUN: with the relay open the motor needs no derating."""
