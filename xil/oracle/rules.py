@@ -1165,9 +1165,10 @@ class CycleTime(PerMessage):
         since, seen = self._counted_from(name, last), last
         if since != last:
             low, last = 0, since  # after a disturbance only the wait for the next frame counts
-        if name in self.changed and self.early.get(name, 0) < 2:
+        early = name in self.changed and t - last < low
+        self.early[name] = self.early.get(name, 0) + 1 if early else 0
+        if name in self.changed and self.early[name] <= 2:
             low = 0
-        self.early[name] = self.early.get(name, 0) + 1 if low == 0 and t - last < self._bounds(info)[0] else 0
         previous, self.before[name] = self.before.get(name), seen
         # On a late host the frame after a late one comes early: both together still cover two periods.
         if self.allowed and t - last < low and previous is not None and t - previous >= 2 * low:
@@ -1652,6 +1653,9 @@ class RateLimit(Rule):
         self.values: dict[str, float] = {}
         self.reference: tuple[int, float] | None = None
         self.previous: tuple[int, float] | None = None
+        info = ctx.messages.get(self.key.split(".")[0])
+        self.shortest_us = 3 * info.period_ms * 1000 if info else 0  # shorter than this there are no two samples
+        self.since, self.longest_us, self.excused = None, 0, False
         self.entered, self.checked, self.bad = False, 0, None
 
     def feed(self, item, signals):
@@ -1660,9 +1664,12 @@ class RateLimit(Rule):
         if self.discarded(item, signals) or from_test(item):
             return
         sample(item, signals, self.trigger.watch, self.values)
-        holds = self.trigger.eval(self.values)
+        before, holds = self.since, self.trigger.eval(self.values)
         self.entered = self.entered or bool(holds)
+        self.longest_us = max(self.longest_us, t - before if before is not None else 0)
+        self.since = (t if before is None else before) if holds else None
         if not holds or self.excuses.covers(t):
+            self.excused = self.excused or bool(holds)
             self.reference = None
             return
         if not sample(item, signals, (self.key,), self.values):
@@ -1687,6 +1694,10 @@ class RateLimit(Rule):
         if self.checked:
             return [self.verdict(Status.PASS, t_us, f"held in {self.checked} samples")]
         known = all(key in self.values for key in self.trigger.watch)
+        if self.since is not None:
+            self.longest_us = max(self.longest_us, t_us - self.since)
+        if self.entered and not self.excused and self.longest_us < self.shortest_us:
+            return [self.verdict(Status.NOT_APPLICABLE, t_us, "the condition was over before there were two samples")]
         status = Status.NOT_APPLICABLE if known and not self.entered else Status.INCONCLUSIVE
         return [self.verdict(status, t_us, "the condition never came" if status is Status.NOT_APPLICABLE else "too little seen to judge")]
 

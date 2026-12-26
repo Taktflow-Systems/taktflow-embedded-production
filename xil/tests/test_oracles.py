@@ -459,6 +459,14 @@ def test_a_jump_inside_the_window_of_a_rate_limit_is_found():
         assert rule("steering_rate_in_run", items, 1000) is FAIL, at
 
 
+@pytest.mark.parametrize("limp_ms, commands_come, status", [(10, True, NA), (10, False, NA), (500, False, OPEN), (500, True, PASS)])
+def test_a_state_of_one_cycle_has_no_rate_to_judge(limp_ms, commands_come, status):
+    """XP-51: on the way to SAFE_STOP the vehicle is in LIMP for one cycle; that leaves no run undecided."""
+    items = [mode(10, RUN), mode(500, LIMP), mode(500 + limp_ms, SAFE_STOP)]
+    items += steer(25, 1500, lambda t: 5.0) if commands_come else []
+    assert rule("steering_rate_in_limp", items, 1500) is status
+
+
 def test_a_missing_frame_gives_the_rate_limit_its_time():
     items = [mode(10, RUN), *steer(20, 1000, slope(0, 30))]
     assert rule("steering_rate_in_run", items[:20] + items[35:], 1000) is PASS
@@ -628,6 +636,15 @@ def test_sc_status_may_come_early_only_with_a_relay_change(times, opens_at, stat
     failed = [v for v in cycle_verdicts(items, times[-1] + 20)
               if v.status is FAIL and v.message.startswith("SC_Status: interval")]
     assert bool(failed) is (status is FAIL)
+
+
+def test_the_first_frame_after_an_excused_outage_is_no_early_change():
+    """Campaign x001: the SC is back from a restart, one period later its relay closes and opens again."""
+    end = 2100 + 50 + CTX.boot_ms + 200  # when the excuse of the restart is over
+    late = [(end + 60, 0), (end + 135, 1), (end + 175, 0), (end + 275, 0), (end + 375, 0)]
+    items = [frame(t, "SC_Status", RelayEnergized=v) for t, v in [(t, 0) for t in range(0, 2100, 100)] + [(end - 40, 0)] + late]
+    items.append(stimulus(2050, "node.restart", node="sc", off_ms=100))
+    assert not [v for v in cycle_verdicts(items, end + 400) if v.status is FAIL and v.message.startswith("SC_Status: interval")]
 
 
 @pytest.mark.parametrize("known", [[], [world(*NODES)]], ids=["nodes-unknown", "nodes-known"])
