@@ -10,6 +10,17 @@ findings:
     reason: >-
       Accepted risk of safety-decisions.md section 5: two faults, a current sensor that reads low and a creep current.
       Ends with a second current sensor.
+  - signature: "derating_degrades_state"
+    with_actions: &cold_actions [driver.pedal, plant.motor_temp, plant.sensor_bias]
+    needs_one_of: &cold_sensors
+      - {do: plant.sensor_bias, with: {sensor: motor_temp_dc}, at_most: {offset: -10}}
+    reason: &cold_reason >-
+      Accepted risk of safety-decisions.md section 5: the simulation gives both temperature sensors of the motor one
+      value, so this bias is both of them wrong in the same way. The comparison in the RZC cannot see that.
+  - signature: "overtemperature_cutoff"
+    with_actions: *cold_actions
+    needs_one_of: *cold_sensors
+    reason: *cold_reason
   - signature: "no_brake_without_command"
     with_actions: [driver.pedal, env.grade, env.obstacle, plant.sensor_bias]
     needs_one_of:

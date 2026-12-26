@@ -47,6 +47,9 @@ typedef uint8           Std_ReturnType;
 #define CVC_SIG_OBSTACLE_ZONE      95u
 #define CVC_LIDAR_ZONE_BRAKING     2u
 #define CVC_COM_RX_LIDAR_DISTANCE 10u
+#define CVC_COM_RX_BRAKE_STATUS    7u
+#define CVC_SIG_BRAKE_STATUS_BRAKE_POSITION     46u
+#define CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD   31u
 
 typedef enum {
     COM_SIGNAL_QUALITY_FRESH     = 0u,
@@ -55,9 +58,13 @@ typedef enum {
 } Com_SignalQualityType;
 
 static Com_SignalQualityType mock_lidar_quality;
+static Com_SignalQualityType mock_brake_quality;
 
 Com_SignalQualityType Com_GetRxPduQuality(uint16 RxPduId)
 {
+    if (RxPduId == CVC_COM_RX_BRAKE_STATUS) {
+        return mock_brake_quality;
+    }
     return (RxPduId == CVC_COM_RX_LIDAR_DISTANCE) ? mock_lidar_quality : COM_SIGNAL_QUALITY_FRESH;
 }
 
@@ -241,6 +248,7 @@ void setUp(void)
     mock_rte_last_write_id = 0u;
     mock_vehicle_state     = CVC_STATE_RUN;
     mock_lidar_quality     = COM_SIGNAL_QUALITY_FRESH;
+    mock_brake_quality     = COM_SIGNAL_QUALITY_FRESH;
     for (i = 0u; i < MOCK_RTE_MAX_SIGNALS; i++) {
         mock_rte_signals[i] = 0u;
     }
@@ -395,6 +403,53 @@ void test_Obstacle_zone_survives_a_lost_message(void)
     run_cycles(100u, 100u, 1u);   /* SD-19: released once */
     run_cycles(8192u, 8192u, 200u);
     TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+}
+
+/** @verifies SD-43, SG-007 - without 0x220 a brake that nobody commanded is the FZC in front of an obstacle */
+void test_Brake_shows_the_obstacle_when_the_lidar_message_is_lost(void)
+{
+    mock_lidar_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
+    run_cycles(8192u, 8192u, 250u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);   /* TSR-021: drives on in DEGRADED */
+    mock_rte_signals[CVC_SIG_BRAKE_STATUS_BRAKE_POSITION] = 10u;
+    run_cycles(8192u, 8192u, 1u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+    mock_rte_signals[CVC_SIG_BRAKE_STATUS_BRAKE_POSITION] = 11u;
+    run_cycles(8192u, 8192u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    mock_rte_signals[CVC_SIG_BRAKE_STATUS_BRAKE_POSITION] = 0u;
+    run_cycles(8192u, 8192u, 300u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);   /* SD-19: until released */
+    run_cycles(100u, 100u, 1u);
+    run_cycles(8192u, 8192u, 250u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+}
+
+/** @verifies SD-43 - the brake the CVC itself asked for shows nothing */
+void test_Own_brake_command_is_no_obstacle(void)
+{
+    mock_lidar_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
+    mock_rte_signals[CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD] = 50u;
+    mock_rte_signals[CVC_SIG_BRAKE_STATUS_BRAKE_POSITION]   = 60u;
+    run_cycles(8192u, 8192u, 250u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+}
+
+/** @verifies SD-43 - without 0x220 and without Brake_Status nothing would show it: no torque */
+void test_No_torque_without_lidar_and_brake_message(void)
+{
+    uint8 quality;
+    for (quality = COM_SIGNAL_QUALITY_E2E_FAIL; quality <= COM_SIGNAL_QUALITY_TIMED_OUT; quality++) {
+        setUp();
+        run_cycles(100u, 100u, 1u);
+        run_cycles(8192u, 8192u, 250u);
+        mock_brake_quality = (Com_SignalQualityType)quality;
+        run_cycles(8192u, 8192u, 1u);
+        TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+        mock_lidar_quality = (Com_SignalQualityType)quality;
+        run_cycles(8192u, 8192u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    }
 }
 
 /** @verifies SG-007 - once the pedal was released, the torque returns over the ramp, not in one step */
@@ -1231,6 +1286,9 @@ int main(void)
     RUN_TEST(test_Obstacle_zone_takes_the_torque);
     RUN_TEST(test_Cutoff_request_takes_the_torque);
     RUN_TEST(test_Torque_ramps_after_obstacle);
+    RUN_TEST(test_Brake_shows_the_obstacle_when_the_lidar_message_is_lost);
+    RUN_TEST(test_Own_brake_command_is_no_obstacle);
+    RUN_TEST(test_No_torque_without_lidar_and_brake_message);
     RUN_TEST(test_Obstacle_zone_survives_a_lost_message);
     RUN_TEST(test_Torque_needs_release_after_stop);
     RUN_TEST(test_Release_during_stop);

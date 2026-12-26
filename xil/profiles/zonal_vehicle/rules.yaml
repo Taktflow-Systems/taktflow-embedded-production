@@ -581,6 +581,9 @@ rules:
         - {signal: Motor_Cutoff_Req.RequestType, ne: 0}
     release: {stimulus: driver.pedal, argument: pct, below: 5}
     require: {signal: Torque_Request.Command_pct, eq: 0}
+    excused_by:
+      # An old frame says nothing about the CVC; that the RZC does not follow it is no_torque_in_safe_state.
+      - {stimulus: [bus.replay, bus.delay, bus.flood], affects: [Torque_Request]}
     settle_ms: 200
     reset_nodes: [cvc]
 
@@ -700,6 +703,9 @@ rules:
       # Only the position the brake is stuck at.
       - &brake_position {stimulus: plant.brake_stuck, bounded_by: {signal: truth.brake_pct, argument: pct, margin: 1}}
       - &no_supply {stimulus: plant.brake_supply, with: {"on": false}}
+      # accepted risk, see brake_unit_down
+      - &brake_unit_gone {stimulus: [node.kill, node.freeze, node.restart], with: {node: fzc}, min_for_ms: 30,
+                          recovery_ms: 0}
     settle_ms: 500
 
   - id: brake_with_open_relay
@@ -718,8 +724,7 @@ rules:
     excused_by: &no_brake_unit
       - *brake_position
       - *no_supply
-      # accepted risk, see brake_unit_down
-      - {stimulus: [node.kill, node.freeze, node.restart], with: {node: fzc}, min_for_ms: 30, recovery_ms: 0}
+      - *brake_unit_gone
     settle_ms: 200
 
   - id: brake_with_silent_sc

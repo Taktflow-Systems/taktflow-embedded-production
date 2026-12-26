@@ -32,6 +32,7 @@ FIXED = {
     "hot-motor-without-cvc": "derating_degrades_state",
     "injector-behind-a-flood": "cycle_time:Brake_Command",
     "lidar-out-of-range": "obstacle_braking",
+    "obstacle-behind-a-lost-lidar-message": "no_collision",
     "obstacle-with-open-relay": "obstacle_braking",
     "overlapping-delays": "cycle_time:Brake_Status",
     "recovery-to-init": "state_transitions:SAFE_STOP>INIT",
@@ -46,6 +47,7 @@ FIXED = {
 OPEN = {
     "lidar-reads-too-far": "obstacle_braking",
     "lidar-reads-too-near": "no_brake_without_command",
+    "temperature-sensors-read-too-low": "derating_degrades_state",
 }
 
 needs_ecus = pytest.mark.skipif(not (sys.platform.startswith("linux") and ECUS and Path(ECUS, "cvc").is_file()),
@@ -93,6 +95,8 @@ def test_an_open_finding_still_shows_and_is_known(name):
     ("plant.sensor_bias", {"sensor": "lidar_distance_cm", "offset": 1500}, "obstacle_braking"),  # TSR-020 range check
     ("plant.sensor_bias", {"sensor": "lidar_distance_cm", "offset": 800}, "no_brake_without_command"),
     ("node.restart", {"node": "cvc"}, "no_brake_without_command"),
+    ("plant.sensor_bias", {"sensor": "motor_temp_dc", "offset": 500}, "derating_degrades_state"),
+    ("bus.drop", {"id": 0x302}, "derating_degrades_state"),
     ("plant.sensor_bias", {"sensor": "lidar_distance_cm"}, "uncommanded_current")])
 def test_the_list_does_not_hide_what_was_fixed(action, args, signature):
     causes = {"overcurrent_cutoff": "plant.overcurrent", "uncommanded_current": "plant.creep_current"}

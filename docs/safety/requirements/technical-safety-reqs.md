@@ -526,7 +526,9 @@ The FZC shall perform the following lidar plausibility checks on every valid fra
 - **Verification method**: Test (unit test + SIL)
 - **Status**: draft
 
-On any lidar sensor fault (communication timeout per TSR-018, range violation per TSR-020, stuck sensor per TSR-020, or signal strength failure per TSR-020), the FZC shall substitute a safe default distance of 0 cm (obstacle present at minimum range) and log a diagnostic trouble code via the Dem module. If the lidar fault persists for more than 2 seconds, the FZC shall request the CVC to transition to DEGRADED mode with speed limiting.
+On any lidar sensor fault (communication timeout per TSR-018, range violation per TSR-020, stuck sensor per TSR-020, or signal strength failure per TSR-020), the FZC shall substitute a safe default distance of 0 cm (obstacle present at minimum range) and log a diagnostic trouble code via the Dem module. If the lidar fault persists for more than 2 seconds, the FZC shall request the CVC to transition to DEGRADED mode with speed limiting. While the CVC receives no valid `Lidar_Distance` it shall request zero torque when the measured brake position is more than 10% above its own brake command, or when `Brake_Status` is not valid either; the torque returns after the pedal was released once.
+
+**Changed 2026-12-26 (SD-43)**: the CVC drove against the braking FZC when only the lidar message was lost. Review of the new text by the safety owner is open.
 
 **Rationale**: The safe default of 0 cm causes the graduated response (TSR-019) to invoke emergency braking, which is the most conservative action. Persistent fault escalation to DEGRADED prevents indefinite emergency braking from a permanently failed sensor.
 

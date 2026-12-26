@@ -1044,6 +1044,24 @@ def test_a_relay_closed_onto_current_is_found_after_a_kill_and_after_an_instant_
     assert rule(name, closed(3000, 0, stimulus(1000, "node.restart", node="fzc", off_ms=0)), 1300) is NA
 
 
+def test_an_old_torque_request_that_is_replayed_is_not_the_cvc_after_an_obstacle():
+    replay = stimulus(1500, "bus.replay", 1000, id=CTX.messages["Torque_Request"].id)
+    assert rule("torque_after_obstacle", after_zone(replay), 2400) is not FAIL
+    other = stimulus(1500, "bus.replay", 1000, id=CTX.messages["Steer_Command"].id)
+    assert rule("torque_after_obstacle", after_zone(other), 2400) is FAIL
+    over = stimulus(1000, "bus.replay", 600, id=CTX.messages["Torque_Request"].id)
+    assert rule("torque_after_obstacle", after_zone(over), 2400) is FAIL  # 2000 ms is after the replay
+
+
+def test_a_rolling_vehicle_in_the_safe_state_is_excused_only_while_the_fzc_is_down():
+    def rolling(*stimuli):
+        items = [mode(10, SAFE_STOP), *held(20, 3000, relay_closed=1, speed_mps=1.0, brake_pct=0), *stimuli]
+        return rule("brake_in_safe_state", items, 3000)
+    assert rolling(stimulus(15, "node.freeze", node="fzc")) is not FAIL
+    assert rolling(stimulus(15, "node.freeze", node="rzc")) is FAIL
+    assert rolling(stimulus(15, "node.freeze", 500, node="fzc")) is FAIL  # it is back and has to brake
+
+
 def test_a_brake_without_commands_is_the_fzc_on_its_own_but_with_commands_it_is_a_failure():
     base = [mode(100, RUN), *held(1000, 1900, brake_pct=60)]
     silent = base + commands(100, 1000, 0)
