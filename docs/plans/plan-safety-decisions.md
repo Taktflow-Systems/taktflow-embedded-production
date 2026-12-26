@@ -7,7 +7,7 @@ status: active
 
 # Plan: carry out the safety decisions
 
-**Status**: IN PROGRESS
+**Status**: DONE 2026-12-26 (pull request 33)
 **Created**: 2026-12-25
 **Goal**: every answer of `docs/safety/design/safety-decisions.md` is in the firmware, the simulation and the safety documents.
 
@@ -22,16 +22,16 @@ gate and one sentence that says when it is done. The gates GX-1 to GX-4 are defi
 
 | Step | Goal | Status |
 |---|---|---|
-| SDP-01 | Give every slice the messages and signals it needs. | OPEN |
-| SDP-02 | Safety Controller: SD-02, SD-03, SD-04, SD-06, SD-11, SD-16. | OPEN |
-| SDP-03 | CVC: SD-07 to SD-09, SD-12 to SD-14, SD-16, SD-19. | OPEN |
-| SDP-04 | RZC: SD-04, SD-16, SD-24, SD-30. | OPEN |
-| SDP-05 | FZC: SD-10, SD-16, SD-18, SD-21 and its watchdog. | OPEN |
-| SDP-06 | Diagnostics and the tests that failed before this work. | OPEN |
-| SDP-07 | Bring the simulated world and its rules to the decisions. | OPEN |
-| SDP-08 | Write the decisions into the safety documents. | OPEN |
-| SDP-09 | Prove the whole on the simulated vehicle. | OPEN |
-| SDP-10 | Have the changes reviewed by someone who did not write them, and land them. | OPEN |
+| SDP-01 | Give every slice the messages and signals it needs. | DONE: signals and messages generated from the DBC, codegen gate of the CI green |
+| SDP-02 | Safety Controller: SD-02, SD-03, SD-04, SD-06, SD-11, SD-16. | DONE: SC unit tests; decisions SD-02 to SD-16 |
+| SDP-03 | CVC: SD-07 to SD-09, SD-12 to SD-14, SD-16, SD-19. | DONE: CVC unit tests (419); SD-41 and SD-43 added |
+| SDP-04 | RZC: SD-04, SD-16, SD-24, SD-30. | DONE: RZC unit tests; SD-37 and SD-39 added |
+| SDP-05 | FZC: SD-10, SD-16, SD-18, SD-21 and its watchdog. | DONE: FZC unit tests (346); SD-38 and SD-42 added |
+| SDP-06 | Diagnostics and the tests that failed before this work. | DONE: 110 tests of `tools/arxml` and 666 tests of `firmware/bsw` pass |
+| SDP-07 | Bring the simulated world and its rules to the decisions. | DONE: `xil/tests`, rules corrected in ten places |
+| SDP-08 | Write the decisions into the safety documents. | DONE: texts marked "Changed", their review by the safety owner is open |
+| SDP-09 | Prove the whole on the simulated vehicle. | DONE: `docs/platform/reports/campaign-002.md` |
+| SDP-10 | Have the changes reviewed by someone who did not write them, and land them. | DONE: `docs/platform/reviews/safety-decisions.md`, pull request 33 |
 
 Not in this plan: driver steering and braking (`plan-driver-steer-brake.md`), actuator units of the STM32 `Pwm` port (row
 O6, needs the board), and everything that needs a bought part (design 3.10).
