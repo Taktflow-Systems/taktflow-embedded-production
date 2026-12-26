@@ -61,4 +61,9 @@
 /** @brief  Demonstration build only: SAFE_STOP recovers by itself, nobody can cycle its ignition (SD-12) */
 #define CVC_SAFE_STOP_AUTO_RECOVERY
 
+/** @brief  Driver steering and brake input: the simulation has the four sensors, SPI_DRIVER_UDP_PORT moves them */
+#ifndef CVC_DRIVER_INPUT_FITTED
+  #define CVC_DRIVER_INPUT_FITTED        TRUE
+#endif
+
 #endif /* CVC_CFG_PLATFORM_H */

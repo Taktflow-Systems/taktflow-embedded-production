@@ -21,7 +21,8 @@ SC_REASONS = ("NONE", "HB_TIMEOUT", "PLAUSIBILITY", "SELFTEST", "ESM", "BUSOFF",
 _HEARTBEATS = {f"{ecu}_Heartbeat" for ecu in ("CVC", "FZC", "RZC", "ICU", "TCU", "BCM")} | {"SC_Status"}
 _LOSS_US = 200_000
 _FAULT_SIGNALS = {"Steering_Status.SteerFaultStatus": "steer", "Brake_Status.BrakeFaultStatus": "brake",
-                  "Motor_Status.MotorFaultStatus": "motor"}
+                  "Motor_Status.MotorFaultStatus": "motor", "Driver_Input.SteerInputStatus": "steer_input",
+                  "Driver_Input.BrakeInputStatus": "brake_input"}
 # class bounds: the first whose bound is above the value
 _TRUTH = {
     "speed_mps": ("speed", ((0.01, "still"), (0.5, "slow"), (2.0, "mid"), (float("inf"), "fast"))),

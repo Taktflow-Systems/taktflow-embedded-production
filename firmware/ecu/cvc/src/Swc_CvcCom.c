@@ -37,6 +37,17 @@
 #endif
 
 #define CVC_SAFE_BRAKE_CMD   100u   /**< Max brake for safe-state TX */
+#define CVC_BRAKE_RELEASE_STEP  2u  /**< Percent per 10 ms: the speed of the servo, 200 %/s */
+
+/* Brake_Command.BrakeMode */
+#define CVC_BRAKE_MODE_NONE      0u
+#define CVC_BRAKE_MODE_DRIVER    1u
+#define CVC_BRAKE_MODE_SAFE      2u
+
+/* Steer_Command.SteerRateLimit, 0.2 deg/s: 30, 15 and 7.4 deg/s (TSR-057) */
+#define CVC_STEER_RATE_RUN     150u
+#define CVC_STEER_RATE_DEGRADED 75u
+#define CVC_STEER_RATE_LIMP     37u
 
 /* ==================================================================
  * Module State
@@ -55,6 +66,9 @@ static uint8   CvcCom_ScAlive;
 static uint8   CvcCom_ScStill;
 static uint8   CvcCom_ScSilent;
 
+/** Brake command on the bus. Starts at full brake, as INIT asks for it (SD-41) */
+static uint8   CvcCom_BrakeOut;
+
 /* ==================================================================
  * API: Swc_CvcCom_Init
  * ================================================================== */
@@ -62,6 +76,7 @@ static uint8   CvcCom_ScSilent;
 void Swc_CvcCom_Init(void)
 {
     CvcCom_Initialized = TRUE;
+    CvcCom_BrakeOut    = CVC_SAFE_BRAKE_CMD;
     CvcCom_ScSeen      = FALSE;
     CvcCom_ScAlive     = 0u;
     CvcCom_ScStill     = 0u;
@@ -71,6 +86,27 @@ void Swc_CvcCom_Init(void)
 uint8 Swc_CvcCom_IsScSilent(void)
 {
     return CvcCom_ScSilent;
+}
+
+/**
+ * @brief  Highest of the safe state demand and the driver (TSR-058, FSR-029)
+ * @note   A rising demand is sent at once. The release is as fast as the servo and not faster: a pedal that is
+ *         pumped would otherwise start the servo check of the FZC again and again and hide a stuck servo (R43).
+ */
+static uint8 CvcCom_ArbitrateBrake(uint8 state, uint32 driver, uint8* mode)
+{
+    uint8 safe   = ((state >= CVC_STATE_SAFE_STOP) || (state == CVC_STATE_INIT)) ? CVC_SAFE_BRAKE_CMD : 0u;
+    uint8 asked  = (driver > CVC_SAFE_BRAKE_CMD) ? CVC_SAFE_BRAKE_CMD : (uint8)driver;
+    uint8 demand = (safe > asked) ? safe : asked;
+
+    if (((uint32)demand + CVC_BRAKE_RELEASE_STEP) < CvcCom_BrakeOut) {
+        demand = (uint8)(CvcCom_BrakeOut - CVC_BRAKE_RELEASE_STEP);
+    }
+    CvcCom_BrakeOut = demand;
+
+    *mode = (asked != 0u) ? CVC_BRAKE_MODE_DRIVER : CVC_BRAKE_MODE_NONE;
+    *mode = (safe != 0u) ? CVC_BRAKE_MODE_SAFE : *mode;
+    return demand;
 }
 
 /* SD-31: a dead or frozen SC cannot say that the relay dropped. Latched: a late frame must not count */
@@ -213,31 +249,34 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
         }
     }
 
-    /* Publish steering and brake commands.
-     * In SAFE_STOP / SHUTDOWN: override to safe-state values
-     * (max brake, center steering) so FZC clears its fault latch.
-     * SD-41: INIT brakes too, a restarted CVC must not release a rolling vehicle. */
+    /* Steering as Swc_DriverInput limited it; it holds the angle in the safe state (D3) */
     {
-        uint8  vs = Swc_VehicleState_GetState();
-        sint16 tx_steer = 0;      /* Center = 0 degrees (plain degrees, no DBC) */
+        uint32 shaped   = 0u;
+        uint32 driver   = 0u;
+        uint8  vs       = Swc_VehicleState_GetState();
         uint8  tx_brake;
+        uint8  tx_mode;
+        uint8  tx_rate;
+        sint16 tx_steer;
 
-        if ((vs >= CVC_STATE_SAFE_STOP) || (vs == CVC_STATE_INIT))
-        {
-            tx_brake = CVC_SAFE_BRAKE_CMD;
-        }
-        else
-        {
-            tx_brake = 0u;
-        }
+        (void)Rte_Read(CVC_SIG_DRIVER_STEER_SHAPED, &shaped);
+        (void)Rte_Read(CVC_SIG_DRIVER_INPUT_BRAKE_REQUEST, &driver);
+        tx_steer = (sint16)(uint16)shaped;
+        tx_brake = CvcCom_ArbitrateBrake(vs, driver, &tx_mode);
+        tx_rate  = (vs == CVC_STATE_DEGRADED) ? CVC_STEER_RATE_DEGRADED : CVC_STEER_RATE_RUN;
+        tx_rate  = (vs == CVC_STATE_LIMP) ? CVC_STEER_RATE_LIMP : tx_rate;
 
         if (tx_brake != 0u) {
             CVCCOM_DIAG("TX brake=%u vs=%u", (unsigned)tx_brake, (unsigned)vs);
         }
         (void)Com_SendSignal(CVC_COM_SIG_STEER_COMMAND_STEER_ANGLE_CMD, &tx_steer);
-        (void)Rte_Write(CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD, (uint32)tx_steer);
+        (void)Rte_Write(CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD, (uint32)(uint16)tx_steer);
+        (void)Com_SendSignal(CVC_COM_SIG_STEER_COMMAND_STEER_RATE_LIMIT, &tx_rate);
+        (void)Rte_Write(CVC_SIG_STEER_COMMAND_STEER_RATE_LIMIT, (uint32)tx_rate);
         (void)Com_SendSignal(CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD, &tx_brake);
         (void)Rte_Write(CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD, (uint32)tx_brake);
+        (void)Com_SendSignal(CVC_COM_SIG_BRAKE_COMMAND_BRAKE_MODE, &tx_mode);
+        (void)Rte_Write(CVC_SIG_BRAKE_COMMAND_BRAKE_MODE, (uint32)tx_mode);
     }
 
     /* Bridge E-Stop broadcast — always update signals (PERIODIC PDU).

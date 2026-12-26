@@ -43,6 +43,9 @@ class ZonalVehicle:
         for can_id, data, node in self._codec.sensor_frames(values):
             engine.send(BUS, can_id, data, to=(node,))
 
+    def truth(self) -> Mapping[str, float]:
+        return self._driver.truth()
+
     def apply(self, engine: Engine, plant: Plant, stimulus: Stimulus) -> None:
         if stimulus.action.startswith("driver."):
             self._driver.apply(engine, stimulus)

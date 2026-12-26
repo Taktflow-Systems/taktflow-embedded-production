@@ -24,6 +24,7 @@ static const CanIf_TxPduConfigType cvc_tx_pdu_config[] = {
     { 0x101u,  CVC_COM_TX_TORQUE_REQUEST,  8u, 1u },
     { 0x102u,  CVC_COM_TX_STEER_COMMAND,  8u, 1u },
     { 0x103u,  CVC_COM_TX_BRAKE_COMMAND,  8u, 1u },
+    { 0x104u,  CVC_COM_TX_DRIVER_INPUT,  8u, 0u },
     { 0x350u,  CVC_COM_TX_BODY_CONTROL_CMD,  4u, 0u },
     { 0x500u,  CVC_COM_TX_DTC_BROADCAST,  8u, 2u },
     { 0x551u,  CVC_COM_TX_XCP_RESP_CVC,  8u, 2u },

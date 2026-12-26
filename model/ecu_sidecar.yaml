@@ -89,6 +89,7 @@ ecus:
     rte_internal_signals:
       - FZC_COMM_STATUS
       - RZC_COMM_STATUS
+      - DRIVER_STEER_SHAPED   # steering command after limits, signed 0.01 deg (Swc_DriverInput to Swc_CvcCom)
 
     enums:
       CVC_STATE_INIT: 0
@@ -133,6 +134,11 @@ ecus:
         period_ms: 10
         priority: 7
         wdgm_se_id: 2
+      # Before the pedal: a driver who brakes takes the torque away in the same cycle (TSR-059)
+      Swc_DriverInput_MainFunction:
+        period_ms: 10
+        priority: 7
+        wdgm_se_id: 5
       Swc_Pedal_MainFunction:
         period_ms: 10
         priority: 6
@@ -3233,6 +3239,35 @@ swc_signal_mapping:
             interface: SRI_Motor_Status_MotorSpeed_RPM
             sharing_group: sm3-cvc-required-Motor_Status-Motor_Status_MotorSpeed_RPM
             safety_approval_ref: SM6-STRICT-001
+        Swc_DriverInput:
+          arxml_short_name: CVC_Swc_DriverInput
+          runnables:
+          - function: Swc_DriverInput_Init
+            trigger: init
+          - function: Swc_DriverInput_MainFunction
+            trigger: periodic
+            period_ms: 10
+          ports:
+          - name: PP_Driver_Input_BrakeInputStatus
+            direction: provided
+            message: Driver_Input
+            signal: Driver_Input_BrakeInputStatus
+            interface: SRI_Driver_Input_BrakeInputStatus
+          - name: PP_Driver_Input_BrakeRequest
+            direction: provided
+            message: Driver_Input
+            signal: Driver_Input_BrakeRequest
+            interface: SRI_Driver_Input_BrakeRequest
+          - name: PP_Driver_Input_SteerInputStatus
+            direction: provided
+            message: Driver_Input
+            signal: Driver_Input_SteerInputStatus
+            interface: SRI_Driver_Input_SteerInputStatus
+          - name: PP_Driver_Input_SteerRequest
+            direction: provided
+            message: Driver_Input
+            signal: Driver_Input_SteerRequest
+            interface: SRI_Driver_Input_SteerRequest
         Swc_EStop:
           arxml_short_name: CVC_Swc_EStop
           runnables:
@@ -5926,6 +5961,26 @@ swc_signal_mapping:
             signal: Vehicle_State_FaultMask
             interface: SRI_Vehicle_State_FaultMask
       unmapped_signals:
+      - direction: required
+        message: Driver_Input
+        signal: Driver_Input_BrakeInputStatus
+        disposition: legacy-no-swc-port
+        rationale: For display and test only (XP-51); the display does not show it yet.
+      - direction: required
+        message: Driver_Input
+        signal: Driver_Input_BrakeRequest
+        disposition: legacy-no-swc-port
+        rationale: For display and test only (XP-51); the display does not show it yet.
+      - direction: required
+        message: Driver_Input
+        signal: Driver_Input_SteerInputStatus
+        disposition: legacy-no-swc-port
+        rationale: For display and test only (XP-51); the display does not show it yet.
+      - direction: required
+        message: Driver_Input
+        signal: Driver_Input_SteerRequest
+        disposition: legacy-no-swc-port
+        rationale: For display and test only (XP-51); the display does not show it yet.
       - direction: provided
         message: ICU_Heartbeat
         signal: ICU_Heartbeat_AliveCounter

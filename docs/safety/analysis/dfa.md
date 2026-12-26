@@ -391,6 +391,24 @@ A defect in a shared BSW module (e.g., CanIf message routing error, Com serializ
 | CCF-004 | Shared ground | RZC ADC sensors primarily | SG-006 (ASIL A) | Star ground, filtering, plausibility, HW overcurrent backup | High | Negligible; multiple noise mitigation layers |
 | CCF-005 | Same compiler (GCC ARM) | CVC, FZC, RZC | SG-001 to SG-007 | SC uses TI ARM compiler (diverse toolchain), compiler validation | High | SC detection within 200 ms; compiler diversity is architectural |
 | CCF-006 | Shared BSW stack | CVC, FZC, RZC | SG-001 to SG-007 | SC has no BSW (bare-metal ~400 LOC), SC kill relay, BSW testing | High | SC detects BSW failure via heartbeat; diverse software stack |
+| CCF-007 | Driver input on SPI1, one supply, one CVC (XP-51) | CVC | SG-003, SG-004, SG-005 | Two sensors per input, range and difference check, SAFE_STOP | Partial | Common shift of both channels and a wrong CVC output are not detected; no independent monitor |
+
+### 6.8 CCF-007: Driver Input Sensors on SPI1, Supply, Ground and One CVC (XP-51)
+
+**Changed 2026-12-26 (XP-51)**: new analysis for the steering and service brake inputs. Review of the new text by the safety owner is open.
+
+The plan claims ASIL B(D) per channel with a comparator at D. It is valid only if the common causes below are covered. Each input has two AS5048A sensors. All six sensors (pedal, steering, brake) share SPI1, the sensor supply and ground, and the one CVC that reads and compares them.
+
+| Common cause | Effect | Detection and reaction | Residual |
+|---|---|---|---|
+| SPI1 failure | No sensor can be read | Read failure in two samples: steering fault, brake fault, pedal fault. SAFE_STOP: brake 100, torque 0, steering held | Stop is safe. The driver loses steering and braking control of the input |
+| Sensor supply lost or out of range | Readings lost or out of range | Range check, as above | A supply or ground shift that moves both channels alike and stays in range is not detected |
+| Ground noise or offset | Both channels shift alike | Difference check does not see it | Same as above |
+| Same sensor type and magnet principle | Same fault in both | Range check only | A fault that gives two agreeing wrong values is not detected |
+| One CVC: software or compiler fault | Both channels and the arbitration are wrong | SC sees only heartbeat and relay conditions | **The Safety Controller does not watch the driver input** (D5). It receives no steering or brake frame. It is no second channel for a wrong input or a wrong command |
+| CVC hang | No command leaves the CVC | FZC full brake on lost brake command (110 ms), steering returns to centre; SC opens the relay on lost heartbeat | See SM-012 and accepted risks |
+
+**Verdict**: partially independent. Braking has no independent monitor (accepted, SD-29, D5). The ASIL B(D) claim per channel is not shown for supply, ground, sensor type and the single CVC. The safety owner has to accept or reject it. Separate supply and SPI buses for the two channels would reduce the coupling.
 
 ## 7. Cascading Failure Analysis
 
@@ -721,6 +739,7 @@ This section provides the evidence that the assumed independence between the zon
 | IA-004: Dual pedal sensors independent | **Partially satisfied** | Two AS5048A sensors on the same SPI bus with separate chip selects. Independent sensor ICs but shared SPI bus (CCF risk). SPI bus failure = both sensors lost (FM-CVC-012). Mitigated by SM-003 (SC cross-plausibility). For full ASIL D, separate SPI buses would strengthen independence. |
 | IA-005: Zone ECU mechanisms and SC kill relay independent | **Satisfied** | Zone ECU mechanisms are software-based on STM32. SC kill relay is hardware-based on TMS570. No shared code, no shared hardware (except 12V rail). Kill relay works without zone ECU cooperation. |
 | IA-006: External watchdog and MCU independent | **Satisfied** | TPS3823 is an independent IC with its own oscillator. It monitors only the WDI toggle signal. MCU firmware must actively service the watchdog; any MCU failure that stops the toggle triggers a reset. |
+| IA-007: The two channels of each driver input independent (XP-51, 2026-12-26, review open) | **Partially satisfied** | Separate sensors and chip selects, shared SPI1, supply, ground and CVC (CCF-007). |
 
 ### 9.5 Independence Gap: Dual Pedal Sensors on Shared SPI Bus
 
@@ -796,6 +815,8 @@ The Taktflow Zonal Vehicle Platform architecture provides robust defense against
 | DFA-W-003 | SC cross-plausibility timing (60 ms) exceeds SG-001 FTTI (50 ms) | Medium | Optimize SC processing to reduce detection time to < 50 ms. Primary mechanisms (SM-001, SM-002) provide FTTI-compliant coverage. |
 | DFA-W-004 | Kill relay stuck-closed is a residual single-point failure | Medium | Implement relay contact feedback circuit (ADC readback). Kill relay self-test at every startup. |
 | DFA-W-005 | Shared 12V supply for SC and zone ECUs | Low | Energize-to-run pattern makes this safe by design. No additional mitigation needed. |
+| DFA-W-006 | Driver input channels share SPI1, supply, ground and CVC (CCF-007, XP-51) | High | Separate buses and supplies before the sensors are built |
+| DFA-W-007 | Braking by the driver has no independent monitor; the SC does not watch the driver input (XP-51) | High | Accepted by SD-29 (D5). Review if the ASIL claim of SM-025 is kept |
 
 ### 11.3 Actions Required
 
@@ -851,6 +872,7 @@ The Taktflow Zonal Vehicle Platform architecture provides robust defense against
 | IA-004 (Dual pedal sensors) | CCF-004 (ground noise on SPI), SPI bus commonality | Partially satisfied (shared SPI bus) |
 | IA-005 (Zone ECU mechanisms vs SC relay) | CCF-002, CCF-005, CCF-006 | Satisfied |
 | IA-006 (External watchdog vs MCU) | N/A (separate IC with independent oscillator) | Satisfied |
+| IA-007 (Driver input channels) | CCF-007 | Partially satisfied |
 
 ## 13. Revision History
 

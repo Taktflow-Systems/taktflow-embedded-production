@@ -65,6 +65,10 @@
 /** Internal scaling: degrees -> tenths of degrees */
 #define DEG_TO_TENTHS              10
 
+/** Steer_Command.SteerAngleCmd: 0.01 deg, as the CAN database says */
+#define CMD_PER_DEG                100
+#define CMD_PER_TENTH              10
+
 /** SWR-FZC-028: 100 ms without a valid command; Com reports the loss 30 ms after the last frame */
 #define STEER_TIMEOUT_CYCLES       10u
 #define STEER_COM_DEADLINE_CYCLES   3u
@@ -91,6 +95,8 @@ static sint16   Steering_CurrentAngle10;
 
 /** Commanded angle in whole degrees from RTE */
 static sint16   Steering_CommandAngle;
+/** Last valid command in 0.01 deg */
+static sint16   Steering_Command100;
 
 /** Previous commanded angle for new-command detection */
 static sint16   Steering_PrevCommandAngle;
@@ -275,6 +281,7 @@ void Swc_Steering_Init(const Swc_Steering_ConfigType* ConfigPtr)
 
     Steering_CurrentAngle10     = 0;
     Steering_CommandAngle       = 0;
+    Steering_Command100         = 0;
     Steering_PrevCommandAngle   = 0;
     Steering_Fault              = FZC_STEER_NO_FAULT;
     Steering_PlausDebounce      = 0u;
@@ -377,17 +384,18 @@ void Swc_Steering_MainFunction(void)
     /* Commands are ignored while timed out: keep the previous one */
     if ((new_cmd_received == TRUE) && (Steering_CmdTimedOut == FALSE)) {
         /* Cast uint32 to sint16 via uint16 intermediate */
-        cmd_angle = (sint16)((uint16)rte_cmd_raw);
+        Steering_Command100 = (sint16)((uint16)rte_cmd_raw);
     } else {
-        cmd_angle = Steering_CommandAngle;
+        /* keeps the last command */
     }
 
     /* SWR-FZC-024: CAN loss commands centre until power cycle */
     can_loss = 0u;
     (void)Rte_Read(FZC_SIG_CAN_LOSS, &can_loss);
     if (can_loss != 0u) {
-        cmd_angle = 0;
+        Steering_Command100 = 0;
     }
+    cmd_angle = (sint16)(Steering_Command100 / CMD_PER_DEG);
 
     Steering_PrevCommandAngle = cmd_angle;
     Steering_CommandAngle     = cmd_angle;
@@ -424,8 +432,8 @@ void Swc_Steering_MainFunction(void)
     hold      = FALSE;
     if (ret != E_OK) {
         bad_cycle = FZC_STEER_SPI_FAIL;
-    } else if ((cmd_angle > (sint16)FZC_STEER_ANGLE_MAX) ||
-               (cmd_angle < (sint16)FZC_STEER_ANGLE_MIN)) {
+    } else if ((Steering_Command100 > (sint16)(FZC_STEER_ANGLE_MAX * CMD_PER_DEG)) ||
+               (Steering_Command100 < (sint16)(FZC_STEER_ANGLE_MIN * CMD_PER_DEG))) {
         bad_cycle = FZC_STEER_OUT_OF_RANGE;
     } else {
         /* Good cycle */
@@ -514,7 +522,7 @@ void Swc_Steering_MainFunction(void)
         }
     } else {
         /* Normal operation: use commanded angle, converted to tenths */
-        target10 = (sint16)(cmd_angle * (sint16)DEG_TO_TENTHS);
+        target10 = (sint16)(Steering_Command100 / CMD_PER_TENTH);
     }
 
     /* ----------------------------------------------------------

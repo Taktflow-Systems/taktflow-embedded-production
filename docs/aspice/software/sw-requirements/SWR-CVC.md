@@ -362,8 +362,11 @@ The CVC software shall transmit the following CAN messages on schedule:
 | 0x001 | E-stop broadcast | 10 ms (when active) | 4 | Yes |
 | 0x010 | CVC heartbeat | 20 ms (SD-02, 2026-12-25) | 4 | Yes |
 | 0x100 | Vehicle state + torque request | 10 ms | 6 | Yes |
-| 0x200 | Brake command to FZC | 10 ms | 4 | Yes |
-| 0x201 | Steering command to FZC | 10 ms | 4 | Yes |
+| 0x102 | Steering command to FZC | 10 ms | 8 | Yes |
+| 0x103 | Brake command to FZC | 10 ms | 8 | Yes |
+| 0x104 | Driver input (display and test only, QM) | 10 ms | 8 | No |
+
+**Changed 2026-12-26 (XP-51)**: brake command 0x103 and steering command 0x102 (were 0x200 and 0x201), DLC 8, message 0x104 added. Review of the new text by the safety owner is open.
 
 All messages shall be transmitted within their specified period with a jitter tolerance of +/- 1 ms. The CAN transmit function shall return an error if the CAN hardware transmit mailbox is full, and the error shall be counted. If transmit errors exceed 10 within 1 second, a CAN fault shall be declared.
 
@@ -710,6 +713,75 @@ Write access to DIDs 0xF190 and calibration DIDs shall require UDS Security Acce
 
 ---
 
+## 15A. Driver Input Requirements (XP-51)
+
+**Changed 2026-12-26 (XP-51)**: new requirements SWR-CVC-036 to SWR-CVC-040. Review of the new text by the safety owner is open.
+
+### SWR-CVC-036: Driver Input Acquisition
+
+- **ASIL**: D
+- **Traces up**: SYS-057, SYS-058, TSR-053, SSR-CVC-036
+- **Traces down**: firmware/ecu/cvc/src/Swc_DriverInput.c:Swc_DriverInput_MainFunction()
+- **Verified by**: test_Steer_request_scale, test_Brake_request_scale, test_Not_fitted_reads_nothing (test_Swc_DriverInput_asild.c)
+- **Verification method**: Unit test + SIL
+- **Status**: draft
+
+The CVC software shall read the two steering and the two brake sensors every 10 ms, each with its own chip select on SPI1, and publish the steering request (0.01 deg) and the brake request (percent). With `CVC_DRIVER_INPUT_FITTED` FALSE the wheel is centred, the brake released and there is no fault.
+
+---
+
+### SWR-CVC-037: Driver Input Plausibility and Reaction
+
+- **ASIL**: D
+- **Traces up**: SYS-057, SYS-058, TSR-053, TSR-054, TSR-055, SSR-CVC-037
+- **Traces down**: firmware/ecu/cvc/src/Swc_DriverInput.c, firmware/ecu/cvc/src/Swc_VehicleState.c
+- **Verified by**: test_Start_values_are_no_fault, test_No_configuration_is_a_fault, test_Steer_faults, test_Steer_limits_of_the_checks, test_Steer_single_samples_do_not_add_up, test_Steer_alternating_fault, test_Steer_stuck_sensor, test_Steer_small_drift_is_no_fault, test_Steer_held_wheel_is_not_stuck, test_Brake_one_sensor_lost, test_Brake_disagreement_takes_the_higher, test_Brake_one_wrong_sample, test_Brake_both_sensors_lost, test_Brake_steady_pedal_keeps_the_healthy_sensor, test_Brake_stuck_sensor, test_Brake_alternating_fault (test_Swc_DriverInput_asild.c); test_Driver_input_fault_is_SAFE_STOP, test_One_brake_sensor_lost_is_DEGRADED, test_INIT_waits_for_the_driver_input, test_SAFE_STOP_no_recovery_with_a_faulty_driver_input (test_Swc_VehicleState_asild.c)
+- **Verification method**: Unit test + SIL + fault injection
+- **Status**: draft
+
+The CVC software shall check both inputs as SSR-CVC-037 says, publish the status 0 to 3 per input, report 0x00D006 (steering) or 0x00E206 (brake), and raise INPUT_FAULT (SAFE_STOP) or INPUT_DEGRADED (DEGRADED). A confirmed fault stays until a restart.
+
+---
+
+### SWR-CVC-038: Steering Shaping
+
+- **ASIL**: C
+- **Traces up**: SYS-057, TSR-056, TSR-057, SSR-CVC-038
+- **Traces down**: firmware/ecu/cvc/src/Swc_DriverInput.c:Steer_Shape()
+- **Verified by**: test_Steer_limit_follows_the_speed, test_Steer_limit_without_speed, test_Steer_rate_in_every_state, test_Steer_tighter_limit_is_no_jump (test_Swc_DriverInput_asild.c); test_TX_steer_is_the_shaped_angle (test_Swc_CvcCom_asild.c)
+- **Verification method**: Unit test + SIL
+- **Status**: draft
+
+The CVC software shall limit the steering request to 43 deg up to 1.0 m/s, falling linearly to 15 deg at 3.35 m/s and to 15 deg in LIMP, then to 30, 15 or 7.5 deg/s in RUN, DEGRADED or LIMP, in both directions. A stale speed counts as 3.35 m/s.
+
+---
+
+### SWR-CVC-039: Arbitration of Driver and Safe State
+
+- **ASIL**: D
+- **Traces up**: SYS-057, SYS-058, TSR-058, SSR-CVC-039
+- **Traces down**: firmware/ecu/cvc/src/Swc_CvcCom.c:CvcCom_ArbitrateBrake()
+- **Verified by**: test_Brake_release_rate, test_Brake_rising_request_is_not_limited, test_Brake_request_is_clamped, test_Arbitration_in_every_state, test_Safe_state_wins_over_the_driver (test_Swc_CvcCom_asild.c); test_Steer_holds_in_the_safe_state, test_Steer_ignored_in_init (test_Swc_DriverInput_asild.c)
+- **Verification method**: Unit test + SIL
+- **Status**: draft
+
+The CVC software shall send the higher of driver request and safe-state demand (100 percent in INIT, SAFE_STOP, SHUTDOWN). A rise is sent at once, a release at most 2 percent per 10 ms. In SAFE_STOP and SHUTDOWN the steering holds the last angle while the vehicle moves (30 rpm or more, or speed unknown) and goes to the centre at standstill.
+
+---
+
+### SWR-CVC-040: Torque Inhibit While Braking
+
+- **ASIL**: B
+- **Traces up**: SYS-058, TSR-059, SSR-CVC-040
+- **Traces down**: firmware/ecu/cvc/src/Swc_Pedal.c
+- **Verified by**: test_Driver_brake_cuts_the_torque, test_Torque_needs_release_after_driver_brake (test_Swc_Pedal_asild.c)
+- **Verification method**: Unit test + SIL
+- **Status**: draft
+
+The CVC software shall send torque request 0 while the driver brake request is above 10 percent, and give torque again only after the accelerator was released once.
+
+---
+
 ## 16. Traceability Summary
 
 ### 16.1 SWR to Upstream Mapping
@@ -751,16 +823,21 @@ Write access to DIDs 0xF190 and calibration DIDs shall require UDS Security Acce
 | SWR-CVC-033 | SYS-037, SYS-038, SYS-039, SYS-040 | — | — |
 | SWR-CVC-034 | SYS-038, SYS-041 | — | — |
 | SWR-CVC-035 | SYS-039 | — | — |
+| SWR-CVC-036 | SYS-057, SYS-058 | TSR-053 | SSR-CVC-036 |
+| SWR-CVC-037 | SYS-057, SYS-058 | TSR-053, TSR-054, TSR-055 | SSR-CVC-037 |
+| SWR-CVC-038 | SYS-057 | TSR-056, TSR-057 | SSR-CVC-038 |
+| SWR-CVC-039 | SYS-057, SYS-058 | TSR-058 | SSR-CVC-039 |
+| SWR-CVC-040 | SYS-058 | TSR-059 | SSR-CVC-040 |
 
 ### 16.2 ASIL Distribution
 
 | ASIL | Count | SWR IDs |
 |------|-------|---------|
-| D | 18 | SWR-CVC-001 to 012, 014, 015, 017, 023, 029, 032 |
-| C | 6 | SWR-CVC-013, 016, 020, 021, 022, 024, 025 |
-| B | 2 | SWR-CVC-018, 019 |
+| D | 21 | SWR-CVC-001 to 012, 014, 015, 017, 023, 029, 032, 036, 037, 039 |
+| C | 7 | SWR-CVC-013, 016, 020, 021, 022, 024, 025, 038 |
+| B | 3 | SWR-CVC-018, 019, 040 |
 | QM | 9 | SWR-CVC-026, 027, 028, 030, 031, 033, 034, 035 |
-| **Total** | **35** | |
+| **Total** | **40** | |
 
 ### 16.3 Verification Method Summary
 

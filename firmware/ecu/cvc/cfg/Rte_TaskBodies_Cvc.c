@@ -38,6 +38,7 @@
 extern void Can_MainFunction_Read(void);
 extern void Can_MainFunction_Write(void);
 extern void Com_MainFunction_Rx(void);
+extern void Swc_DriverInput_MainFunction(void);
 extern void Swc_EStop_MainFunction(void);
 extern void Can_MainFunction_BusOff(void);
 extern void Swc_Pedal_MainFunction(void);
@@ -62,7 +63,7 @@ void Os_Task_Cvc_1ms(void)
 }
 
 /**
- * @brief   10 ms period-group task (9 runnables)
+ * @brief   10 ms period-group task (10 runnables)
  * @note    Activated by schedule table OS_TABLE_CVC_10MS at every
  *          counter tick with tick % 10 == 0.
  */
@@ -71,6 +72,8 @@ void Os_Task_Cvc_10ms(void)
     Os_TaskMap_RunMappedFunctions(OS_TASK_CVC_10MS);
 
     Com_MainFunction_Rx();
+    Swc_DriverInput_MainFunction();
+    (void)WdgM_CheckpointReached(0x05u);
     Swc_EStop_MainFunction();
     (void)WdgM_CheckpointReached(0x02u);
     Can_MainFunction_BusOff();

@@ -1,0 +1,21 @@
+schema: xil.scenario/1
+name: drive-turn-and-brake
+notes: >-
+  XP-51: drive, steer to one side and to the other, then brake with the service brake until the vehicle stands. The
+  accelerator is released before the brake is used. Nothing of this is a fault.
+verifies: [SG-003, SG-004, FSR-027, FSR-028]
+duration_ms: 19000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 40}, for_ms: 7000}
+  - {at_ms: 9000, do: driver.steer, with: {deg: 10}}
+  - {at_ms: 11500, do: driver.steer, with: {deg: -10}}
+  - {at_ms: 14500, do: driver.brake, with: {pct: 50}}
+expect:
+  - {check: state_reached, state: RUN, after_ms: 0, within_ms: 7000}
+  - {check: state_kept, state: RUN, from_ms: 7000}
+  - {check: signal_range, signal: truth.steer_deg, min: 9, max: 11, from_ms: 9600, to_ms: 11500}
+  - {check: signal_range, signal: truth.steer_deg, min: -11, max: -9, from_ms: 12500}
+  - {check: signal_seen, signal: truth.speed_mps, min: 0.8, after_ms: 13000, within_ms: 1500}
+  - {check: signal_range, signal: truth.brake_pct, min: 49, max: 51, from_ms: 14900}
+  - {check: signal_range, signal: truth.speed_mps, min: -0.01, max: 0.01, from_ms: 17500}
+  - {check: no_dtc}

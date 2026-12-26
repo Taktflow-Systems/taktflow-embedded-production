@@ -1,0 +1,15 @@
+schema: xil.scenario/1
+name: brake-command-loss
+notes: >-
+  XP-51: while the driver brakes lightly every Brake_Command is lost. The FZC applies full brake 100 ms after the last
+  one (TSR-017, D7).
+verifies: [SG-004, TSR-017]
+duration_ms: 13000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 40}, for_ms: 3000}
+  - {at_ms: 10100, do: driver.brake, with: {pct: 10}}
+  - {at_ms: 10500, do: bus.drop, with: {id: 0x103}}
+expect:
+  - {check: state_reached, state: RUN, after_ms: 0, within_ms: 7000}
+  - {check: signal_range, signal: truth.brake_pct, min: 9, max: 11, from_ms: 10400, to_ms: 10550}
+  - {check: signal_range, signal: truth.brake_pct, min: 99, from_ms: 11150}

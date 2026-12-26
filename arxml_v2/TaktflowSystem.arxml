@@ -466,6 +466,24 @@
                   <FIBEX-ELEMENT-REF DEST="CAN-FRAME">/Taktflow/Communication/Frames/Brake_Command_Frame</FIBEX-ELEMENT-REF>
                 </FIBEX-ELEMENT-REF-CONDITIONAL>
                 <FIBEX-ELEMENT-REF-CONDITIONAL>
+                  <FIBEX-ELEMENT-REF DEST="I-SIGNAL-I-PDU">/Taktflow/Communication/IPdus/Driver_Input</FIBEX-ELEMENT-REF>
+                </FIBEX-ELEMENT-REF-CONDITIONAL>
+                <FIBEX-ELEMENT-REF-CONDITIONAL>
+                  <FIBEX-ELEMENT-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Driver_Input_SteerRequest</FIBEX-ELEMENT-REF>
+                </FIBEX-ELEMENT-REF-CONDITIONAL>
+                <FIBEX-ELEMENT-REF-CONDITIONAL>
+                  <FIBEX-ELEMENT-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Driver_Input_BrakeRequest</FIBEX-ELEMENT-REF>
+                </FIBEX-ELEMENT-REF-CONDITIONAL>
+                <FIBEX-ELEMENT-REF-CONDITIONAL>
+                  <FIBEX-ELEMENT-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Driver_Input_SteerInputStatus</FIBEX-ELEMENT-REF>
+                </FIBEX-ELEMENT-REF-CONDITIONAL>
+                <FIBEX-ELEMENT-REF-CONDITIONAL>
+                  <FIBEX-ELEMENT-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Driver_Input_BrakeInputStatus</FIBEX-ELEMENT-REF>
+                </FIBEX-ELEMENT-REF-CONDITIONAL>
+                <FIBEX-ELEMENT-REF-CONDITIONAL>
+                  <FIBEX-ELEMENT-REF DEST="CAN-FRAME">/Taktflow/Communication/Frames/Driver_Input_Frame</FIBEX-ELEMENT-REF>
+                </FIBEX-ELEMENT-REF-CONDITIONAL>
+                <FIBEX-ELEMENT-REF-CONDITIONAL>
                   <FIBEX-ELEMENT-REF DEST="I-SIGNAL-I-PDU">/Taktflow/Communication/IPdus/Steering_Status</FIBEX-ELEMENT-REF>
                 </FIBEX-ELEMENT-REF-CONDITIONAL>
                 <FIBEX-ELEMENT-REF-CONDITIONAL>
@@ -1195,6 +1213,19 @@
                           <IDENTIFIER>259</IDENTIFIER>
                         </CAN-FRAME-TRIGGERING>
                         <CAN-FRAME-TRIGGERING>
+                          <SHORT-NAME>FT_Driver_Input_Frame</SHORT-NAME>
+                          <FRAME-REF DEST="CAN-FRAME">/Taktflow/Communication/Frames/Driver_Input_Frame</FRAME-REF>
+                          <PDU-TRIGGERINGS>
+                            <PDU-TRIGGERING-REF-CONDITIONAL>
+                              <PDU-TRIGGERING-REF DEST="PDU-TRIGGERING">/Taktflow/Communication/CAN_500k/CAN_Physical/PT_Driver_Input</PDU-TRIGGERING-REF>
+                            </PDU-TRIGGERING-REF-CONDITIONAL>
+                          </PDU-TRIGGERINGS>
+                          <CAN-ADDRESSING-MODE>STANDARD</CAN-ADDRESSING-MODE>
+                          <CAN-FRAME-RX-BEHAVIOR>CAN-20</CAN-FRAME-RX-BEHAVIOR>
+                          <CAN-FRAME-TX-BEHAVIOR>CAN-20</CAN-FRAME-TX-BEHAVIOR>
+                          <IDENTIFIER>260</IDENTIFIER>
+                        </CAN-FRAME-TRIGGERING>
+                        <CAN-FRAME-TRIGGERING>
                           <SHORT-NAME>FT_Steering_Status_Frame</SHORT-NAME>
                           <FRAME-REF DEST="CAN-FRAME">/Taktflow/Communication/Frames/Steering_Status_Frame</FRAME-REF>
                           <PDU-TRIGGERINGS>
@@ -1912,6 +1943,22 @@
                         <I-SIGNAL-TRIGGERING>
                           <SHORT-NAME>ST_Brake_Command_VehicleState</SHORT-NAME>
                           <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Brake_Command_VehicleState</I-SIGNAL-REF>
+                        </I-SIGNAL-TRIGGERING>
+                        <I-SIGNAL-TRIGGERING>
+                          <SHORT-NAME>ST_Driver_Input_SteerRequest</SHORT-NAME>
+                          <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Driver_Input_SteerRequest</I-SIGNAL-REF>
+                        </I-SIGNAL-TRIGGERING>
+                        <I-SIGNAL-TRIGGERING>
+                          <SHORT-NAME>ST_Driver_Input_BrakeRequest</SHORT-NAME>
+                          <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Driver_Input_BrakeRequest</I-SIGNAL-REF>
+                        </I-SIGNAL-TRIGGERING>
+                        <I-SIGNAL-TRIGGERING>
+                          <SHORT-NAME>ST_Driver_Input_SteerInputStatus</SHORT-NAME>
+                          <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Driver_Input_SteerInputStatus</I-SIGNAL-REF>
+                        </I-SIGNAL-TRIGGERING>
+                        <I-SIGNAL-TRIGGERING>
+                          <SHORT-NAME>ST_Driver_Input_BrakeInputStatus</SHORT-NAME>
+                          <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Driver_Input_BrakeInputStatus</I-SIGNAL-REF>
                         </I-SIGNAL-TRIGGERING>
                         <I-SIGNAL-TRIGGERING>
                           <SHORT-NAME>ST_Steering_Status_E2E_DataID</SHORT-NAME>
@@ -2644,6 +2691,24 @@
                             </I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
                             <I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
                               <I-SIGNAL-TRIGGERING-REF DEST="I-SIGNAL-TRIGGERING">/Taktflow/Communication/CAN_500k/CAN_Physical/ST_Brake_Command_VehicleState</I-SIGNAL-TRIGGERING-REF>
+                            </I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
+                          </I-SIGNAL-TRIGGERINGS>
+                        </PDU-TRIGGERING>
+                        <PDU-TRIGGERING>
+                          <SHORT-NAME>PT_Driver_Input</SHORT-NAME>
+                          <I-PDU-REF DEST="I-SIGNAL-I-PDU">/Taktflow/Communication/IPdus/Driver_Input</I-PDU-REF>
+                          <I-SIGNAL-TRIGGERINGS>
+                            <I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
+                              <I-SIGNAL-TRIGGERING-REF DEST="I-SIGNAL-TRIGGERING">/Taktflow/Communication/CAN_500k/CAN_Physical/ST_Driver_Input_SteerRequest</I-SIGNAL-TRIGGERING-REF>
+                            </I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
+                            <I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
+                              <I-SIGNAL-TRIGGERING-REF DEST="I-SIGNAL-TRIGGERING">/Taktflow/Communication/CAN_500k/CAN_Physical/ST_Driver_Input_BrakeRequest</I-SIGNAL-TRIGGERING-REF>
+                            </I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
+                            <I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
+                              <I-SIGNAL-TRIGGERING-REF DEST="I-SIGNAL-TRIGGERING">/Taktflow/Communication/CAN_500k/CAN_Physical/ST_Driver_Input_SteerInputStatus</I-SIGNAL-TRIGGERING-REF>
+                            </I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
+                            <I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
+                              <I-SIGNAL-TRIGGERING-REF DEST="I-SIGNAL-TRIGGERING">/Taktflow/Communication/CAN_500k/CAN_Physical/ST_Driver_Input_BrakeInputStatus</I-SIGNAL-TRIGGERING-REF>
                             </I-SIGNAL-TRIGGERING-REF-CONDITIONAL>
                           </I-SIGNAL-TRIGGERINGS>
                         </PDU-TRIGGERING>
@@ -3916,6 +3981,53 @@
                     <I-SIGNAL-TO-I-PDU-MAPPING>
                       <SHORT-NAME>Brake_Command_VehicleState</SHORT-NAME>
                       <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Brake_Command_VehicleState</I-SIGNAL-REF>
+                      <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
+                      <START-POSITION>28</START-POSITION>
+                      <TRANSFER-PROPERTY>PENDING</TRANSFER-PROPERTY>
+                    </I-SIGNAL-TO-I-PDU-MAPPING>
+                  </I-SIGNAL-TO-PDU-MAPPINGS>
+                </I-SIGNAL-I-PDU>
+                <I-SIGNAL-I-PDU>
+                  <SHORT-NAME>Driver_Input</SHORT-NAME>
+                  <LENGTH>8</LENGTH>
+                  <I-PDU-TIMING-SPECIFICATIONS>
+                    <I-PDU-TIMING>
+                      <TRANSMISSION-MODE-DECLARATION>
+                        <TRANSMISSION-MODE-TRUE-TIMING>
+                          <CYCLIC-TIMING>
+                            <TIME-PERIOD>
+                              <VALUE>0.01</VALUE>
+                            </TIME-PERIOD>
+                          </CYCLIC-TIMING>
+                        </TRANSMISSION-MODE-TRUE-TIMING>
+                      </TRANSMISSION-MODE-DECLARATION>
+                    </I-PDU-TIMING>
+                  </I-PDU-TIMING-SPECIFICATIONS>
+                  <I-SIGNAL-TO-PDU-MAPPINGS>
+                    <I-SIGNAL-TO-I-PDU-MAPPING>
+                      <SHORT-NAME>Driver_Input_SteerRequest</SHORT-NAME>
+                      <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Driver_Input_SteerRequest</I-SIGNAL-REF>
+                      <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
+                      <START-POSITION>0</START-POSITION>
+                      <TRANSFER-PROPERTY>PENDING</TRANSFER-PROPERTY>
+                    </I-SIGNAL-TO-I-PDU-MAPPING>
+                    <I-SIGNAL-TO-I-PDU-MAPPING>
+                      <SHORT-NAME>Driver_Input_BrakeRequest</SHORT-NAME>
+                      <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Driver_Input_BrakeRequest</I-SIGNAL-REF>
+                      <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
+                      <START-POSITION>16</START-POSITION>
+                      <TRANSFER-PROPERTY>PENDING</TRANSFER-PROPERTY>
+                    </I-SIGNAL-TO-I-PDU-MAPPING>
+                    <I-SIGNAL-TO-I-PDU-MAPPING>
+                      <SHORT-NAME>Driver_Input_SteerInputStatus</SHORT-NAME>
+                      <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Driver_Input_SteerInputStatus</I-SIGNAL-REF>
+                      <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
+                      <START-POSITION>24</START-POSITION>
+                      <TRANSFER-PROPERTY>PENDING</TRANSFER-PROPERTY>
+                    </I-SIGNAL-TO-I-PDU-MAPPING>
+                    <I-SIGNAL-TO-I-PDU-MAPPING>
+                      <SHORT-NAME>Driver_Input_BrakeInputStatus</SHORT-NAME>
+                      <I-SIGNAL-REF DEST="I-SIGNAL">/Taktflow/Communication/Signals/Driver_Input_BrakeInputStatus</I-SIGNAL-REF>
                       <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
                       <START-POSITION>28</START-POSITION>
                       <TRANSFER-PROPERTY>PENDING</TRANSFER-PROPERTY>
@@ -5504,6 +5616,30 @@
                   <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/Taktflow/Communication/SystemSignals/SS_Brake_Command_VehicleState</SYSTEM-SIGNAL-REF>
                 </I-SIGNAL>
                 <I-SIGNAL>
+                  <SHORT-NAME>Driver_Input_SteerRequest</SHORT-NAME>
+                  <DATA-TYPE-POLICY>OVERRIDE</DATA-TYPE-POLICY>
+                  <LENGTH>16</LENGTH>
+                  <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/Taktflow/Communication/SystemSignals/SS_Driver_Input_SteerRequest</SYSTEM-SIGNAL-REF>
+                </I-SIGNAL>
+                <I-SIGNAL>
+                  <SHORT-NAME>Driver_Input_BrakeRequest</SHORT-NAME>
+                  <DATA-TYPE-POLICY>OVERRIDE</DATA-TYPE-POLICY>
+                  <LENGTH>8</LENGTH>
+                  <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/Taktflow/Communication/SystemSignals/SS_Driver_Input_BrakeRequest</SYSTEM-SIGNAL-REF>
+                </I-SIGNAL>
+                <I-SIGNAL>
+                  <SHORT-NAME>Driver_Input_SteerInputStatus</SHORT-NAME>
+                  <DATA-TYPE-POLICY>OVERRIDE</DATA-TYPE-POLICY>
+                  <LENGTH>4</LENGTH>
+                  <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/Taktflow/Communication/SystemSignals/SS_Driver_Input_SteerInputStatus</SYSTEM-SIGNAL-REF>
+                </I-SIGNAL>
+                <I-SIGNAL>
+                  <SHORT-NAME>Driver_Input_BrakeInputStatus</SHORT-NAME>
+                  <DATA-TYPE-POLICY>OVERRIDE</DATA-TYPE-POLICY>
+                  <LENGTH>4</LENGTH>
+                  <SYSTEM-SIGNAL-REF DEST="SYSTEM-SIGNAL">/Taktflow/Communication/SystemSignals/SS_Driver_Input_BrakeInputStatus</SYSTEM-SIGNAL-REF>
+                </I-SIGNAL>
+                <I-SIGNAL>
                   <SHORT-NAME>Steering_Status_E2E_DataID</SHORT-NAME>
                   <DATA-TYPE-POLICY>OVERRIDE</DATA-TYPE-POLICY>
                   <LENGTH>4</LENGTH>
@@ -6391,6 +6527,18 @@
                   <SHORT-NAME>SS_Brake_Command_VehicleState</SHORT-NAME>
                 </SYSTEM-SIGNAL>
                 <SYSTEM-SIGNAL>
+                  <SHORT-NAME>SS_Driver_Input_SteerRequest</SHORT-NAME>
+                </SYSTEM-SIGNAL>
+                <SYSTEM-SIGNAL>
+                  <SHORT-NAME>SS_Driver_Input_BrakeRequest</SHORT-NAME>
+                </SYSTEM-SIGNAL>
+                <SYSTEM-SIGNAL>
+                  <SHORT-NAME>SS_Driver_Input_SteerInputStatus</SHORT-NAME>
+                </SYSTEM-SIGNAL>
+                <SYSTEM-SIGNAL>
+                  <SHORT-NAME>SS_Driver_Input_BrakeInputStatus</SHORT-NAME>
+                </SYSTEM-SIGNAL>
+                <SYSTEM-SIGNAL>
                   <SHORT-NAME>SS_Steering_Status_E2E_DataID</SHORT-NAME>
                 </SYSTEM-SIGNAL>
                 <SYSTEM-SIGNAL>
@@ -6868,6 +7016,18 @@
                       <SHORT-NAME>Brake_Command</SHORT-NAME>
                       <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
                       <PDU-REF DEST="I-SIGNAL-I-PDU">/Taktflow/Communication/IPdus/Brake_Command</PDU-REF>
+                      <START-POSITION>0</START-POSITION>
+                    </PDU-TO-FRAME-MAPPING>
+                  </PDU-TO-FRAME-MAPPINGS>
+                </CAN-FRAME>
+                <CAN-FRAME>
+                  <SHORT-NAME>Driver_Input_Frame</SHORT-NAME>
+                  <FRAME-LENGTH>8</FRAME-LENGTH>
+                  <PDU-TO-FRAME-MAPPINGS>
+                    <PDU-TO-FRAME-MAPPING>
+                      <SHORT-NAME>Driver_Input</SHORT-NAME>
+                      <PACKING-BYTE-ORDER>MOST-SIGNIFICANT-BYTE-LAST</PACKING-BYTE-ORDER>
+                      <PDU-REF DEST="I-SIGNAL-I-PDU">/Taktflow/Communication/IPdus/Driver_Input</PDU-REF>
                       <START-POSITION>0</START-POSITION>
                     </PDU-TO-FRAME-MAPPING>
                   </PDU-TO-FRAME-MAPPINGS>
@@ -7830,6 +7990,28 @@
                     <COMPU-CONST>
                       <VT>auto</VT>
                     </COMPU-CONST>
+                  </COMPU-SCALE>
+                </COMPU-SCALES>
+              </COMPU-INTERNAL-TO-PHYS>
+            </COMPU-METHOD>
+            <COMPU-METHOD>
+              <SHORT-NAME>CM_Driver_Input_SteerRequest</SHORT-NAME>
+              <CATEGORY>LINEAR</CATEGORY>
+              <UNIT-REF DEST="UNIT">/Taktflow/Units/Unit_deg</UNIT-REF>
+              <COMPU-INTERNAL-TO-PHYS>
+                <COMPU-SCALES>
+                  <COMPU-SCALE>
+                    <LOWER-LIMIT>-45.0</LOWER-LIMIT>
+                    <UPPER-LIMIT>45.0</UPPER-LIMIT>
+                    <COMPU-RATIONAL-COEFFS>
+                      <COMPU-NUMERATOR>
+                        <V>0</V>
+                        <V>0.01</V>
+                      </COMPU-NUMERATOR>
+                      <COMPU-DENOMINATOR>
+                        <V>1</V>
+                      </COMPU-DENOMINATOR>
+                    </COMPU-RATIONAL-COEFFS>
                   </COMPU-SCALE>
                 </COMPU-SCALES>
               </COMPU-INTERNAL-TO-PHYS>
@@ -9093,6 +9275,42 @@
               <DATA-ELEMENTS>
                 <VARIABLE-DATA-PROTOTYPE>
                   <SHORT-NAME>Brake_Command_VehicleState</SHORT-NAME>
+                  <TYPE-TREF DEST="IMPLEMENTATION-DATA-TYPE">/AUTOSAR/Platform/ImplementationDataTypes/uint8_T</TYPE-TREF>
+                </VARIABLE-DATA-PROTOTYPE>
+              </DATA-ELEMENTS>
+            </SENDER-RECEIVER-INTERFACE>
+            <SENDER-RECEIVER-INTERFACE>
+              <SHORT-NAME>SRI_Driver_Input_SteerRequest</SHORT-NAME>
+              <DATA-ELEMENTS>
+                <VARIABLE-DATA-PROTOTYPE>
+                  <SHORT-NAME>Driver_Input_SteerRequest</SHORT-NAME>
+                  <TYPE-TREF DEST="IMPLEMENTATION-DATA-TYPE">/AUTOSAR/Platform/ImplementationDataTypes/sint16_T</TYPE-TREF>
+                </VARIABLE-DATA-PROTOTYPE>
+              </DATA-ELEMENTS>
+            </SENDER-RECEIVER-INTERFACE>
+            <SENDER-RECEIVER-INTERFACE>
+              <SHORT-NAME>SRI_Driver_Input_BrakeRequest</SHORT-NAME>
+              <DATA-ELEMENTS>
+                <VARIABLE-DATA-PROTOTYPE>
+                  <SHORT-NAME>Driver_Input_BrakeRequest</SHORT-NAME>
+                  <TYPE-TREF DEST="IMPLEMENTATION-DATA-TYPE">/AUTOSAR/Platform/ImplementationDataTypes/uint8_T</TYPE-TREF>
+                </VARIABLE-DATA-PROTOTYPE>
+              </DATA-ELEMENTS>
+            </SENDER-RECEIVER-INTERFACE>
+            <SENDER-RECEIVER-INTERFACE>
+              <SHORT-NAME>SRI_Driver_Input_SteerInputStatus</SHORT-NAME>
+              <DATA-ELEMENTS>
+                <VARIABLE-DATA-PROTOTYPE>
+                  <SHORT-NAME>Driver_Input_SteerInputStatus</SHORT-NAME>
+                  <TYPE-TREF DEST="IMPLEMENTATION-DATA-TYPE">/AUTOSAR/Platform/ImplementationDataTypes/uint8_T</TYPE-TREF>
+                </VARIABLE-DATA-PROTOTYPE>
+              </DATA-ELEMENTS>
+            </SENDER-RECEIVER-INTERFACE>
+            <SENDER-RECEIVER-INTERFACE>
+              <SHORT-NAME>SRI_Driver_Input_BrakeInputStatus</SHORT-NAME>
+              <DATA-ELEMENTS>
+                <VARIABLE-DATA-PROTOTYPE>
+                  <SHORT-NAME>Driver_Input_BrakeInputStatus</SHORT-NAME>
                   <TYPE-TREF DEST="IMPLEMENTATION-DATA-TYPE">/AUTOSAR/Platform/ImplementationDataTypes/uint8_T</TYPE-TREF>
                 </VARIABLE-DATA-PROTOTYPE>
               </DATA-ELEMENTS>
@@ -12361,6 +12579,51 @@
                         </RUNNABLE-ENTITY>
                         <RUNNABLE-ENTITY>
                           <SHORT-NAME>Swc_Dashboard_MainFunction</SHORT-NAME>
+                        </RUNNABLE-ENTITY>
+                      </RUNNABLES>
+                    </SWC-INTERNAL-BEHAVIOR>
+                  </INTERNAL-BEHAVIORS>
+                </APPLICATION-SW-COMPONENT-TYPE>
+                <APPLICATION-SW-COMPONENT-TYPE>
+                  <SHORT-NAME>CVC_Swc_DriverInput</SHORT-NAME>
+                  <PORTS>
+                    <P-PORT-PROTOTYPE>
+                      <SHORT-NAME>PP_Driver_Input_BrakeInputStatus</SHORT-NAME>
+                      <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Driver_Input_BrakeInputStatus</PROVIDED-INTERFACE-TREF>
+                    </P-PORT-PROTOTYPE>
+                    <P-PORT-PROTOTYPE>
+                      <SHORT-NAME>PP_Driver_Input_BrakeRequest</SHORT-NAME>
+                      <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Driver_Input_BrakeRequest</PROVIDED-INTERFACE-TREF>
+                    </P-PORT-PROTOTYPE>
+                    <P-PORT-PROTOTYPE>
+                      <SHORT-NAME>PP_Driver_Input_SteerInputStatus</SHORT-NAME>
+                      <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Driver_Input_SteerInputStatus</PROVIDED-INTERFACE-TREF>
+                    </P-PORT-PROTOTYPE>
+                    <P-PORT-PROTOTYPE>
+                      <SHORT-NAME>PP_Driver_Input_SteerRequest</SHORT-NAME>
+                      <PROVIDED-INTERFACE-TREF DEST="SENDER-RECEIVER-INTERFACE">/Taktflow/Interfaces/SRI_Driver_Input_SteerRequest</PROVIDED-INTERFACE-TREF>
+                    </P-PORT-PROTOTYPE>
+                  </PORTS>
+                  <INTERNAL-BEHAVIORS>
+                    <SWC-INTERNAL-BEHAVIOR>
+                      <SHORT-NAME>CVC_Swc_DriverInput_IB</SHORT-NAME>
+                      <EVENTS>
+                        <INIT-EVENT>
+                          <SHORT-NAME>IE_Swc_DriverInput_Init</SHORT-NAME>
+                          <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/Taktflow/SWCs/CVC/CVC_Swc_DriverInput/CVC_Swc_DriverInput_IB/Swc_DriverInput_Init</START-ON-EVENT-REF>
+                        </INIT-EVENT>
+                        <TIMING-EVENT>
+                          <SHORT-NAME>TE_Swc_DriverInput_MainFunction_10ms</SHORT-NAME>
+                          <START-ON-EVENT-REF DEST="RUNNABLE-ENTITY">/Taktflow/SWCs/CVC/CVC_Swc_DriverInput/CVC_Swc_DriverInput_IB/Swc_DriverInput_MainFunction</START-ON-EVENT-REF>
+                          <PERIOD>0.01</PERIOD>
+                        </TIMING-EVENT>
+                      </EVENTS>
+                      <RUNNABLES>
+                        <RUNNABLE-ENTITY>
+                          <SHORT-NAME>Swc_DriverInput_Init</SHORT-NAME>
+                        </RUNNABLE-ENTITY>
+                        <RUNNABLE-ENTITY>
+                          <SHORT-NAME>Swc_DriverInput_MainFunction</SHORT-NAME>
                         </RUNNABLE-ENTITY>
                       </RUNNABLES>
                     </SWC-INTERNAL-BEHAVIOR>

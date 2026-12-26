@@ -17,7 +17,7 @@
  * These values size the static signal buffer and runnable arrays in Rte.c.
  * They MUST be consistent across all translation units that include Rte.h.
  */
-#define RTE_MAX_SIGNALS    207u
+#define RTE_MAX_SIGNALS    211u
 #define RTE_MAX_RUNNABLES  13u
 
 #endif /* RTE_PBCFG_H */

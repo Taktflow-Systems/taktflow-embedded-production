@@ -58,6 +58,8 @@ static const uint16 Pedal_TorqueLut[TORQUE_LUT_SIZE] = {
     533u,  600u,  667u,  733u,  800u,  867u,  933u, 1000u
 };
 
+/** TSR-059: a driver who brakes more than this gets no torque until the pedal was released once */
+#define PEDAL_BRAKE_INHIBIT_PCT     10u
 /** SD-43: a brake this far above the command of the CVC is the FZC in front of an obstacle */
 #define PEDAL_FZC_BRAKE_PCT         10u
 
@@ -370,6 +372,7 @@ void Swc_Pedal_MainFunction(void)
     uint16 mode_limit;
     uint32 obstacle_zone;
     uint32 motor_cutoff;
+    uint32 driver_brake;
     uint32 vehicle_state;
     uint8  new_fault;
 
@@ -514,6 +517,8 @@ void Swc_Pedal_MainFunction(void)
      * ---------------------------------------------------------- */
     obstacle_zone = 0u;
     motor_cutoff  = 0u;
+    driver_brake  = 0u;
+    (void)Rte_Read(CVC_SIG_DRIVER_INPUT_BRAKE_REQUEST, &driver_brake);
     (void)Rte_Read(CVC_SIG_OBSTACLE_ZONE, &obstacle_zone);
     (void)Rte_Read(CVC_SIG_MOTOR_CUTOFF, &motor_cutoff);
 
@@ -529,7 +534,7 @@ void Swc_Pedal_MainFunction(void)
 
     /* SD-19: must not drive on, or off at start, by itself. A lidar fault arrives as the emergency zone */
     if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u) || (vehicle_state == CVC_STATE_INIT) ||
-        (new_fault != CVC_PEDAL_NO_FAULT)) {
+        (new_fault != CVC_PEDAL_NO_FAULT) || (driver_brake > PEDAL_BRAKE_INHIBIT_PCT)) {
         Pedal_ReleaseNeeded = TRUE;
     }
     /* A reading on a rail is no released pedal, even before it counts as a fault */
@@ -537,7 +542,8 @@ void Swc_Pedal_MainFunction(void)
         (Pedal_RailCounter[0] == 0u) && (Pedal_RailCounter[1] == 0u)) {
         Pedal_ReleaseNeeded = FALSE;
     }
-    if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u) || (Pedal_ReleaseNeeded == TRUE)) {
+    if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u) || (Pedal_ReleaseNeeded == TRUE) ||
+        (driver_brake > PEDAL_BRAKE_INHIBIT_PCT)) {
         torque           = 0u;
         Pedal_PrevTorque = 0u;
     }

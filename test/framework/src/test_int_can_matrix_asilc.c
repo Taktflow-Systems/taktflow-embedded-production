@@ -38,7 +38,7 @@
  * ==================================================================== */
 
 /** Maximum TX captures for multi-PDU tests */
-#define MAX_TX_CAPTURES  8u
+#define MAX_TX_CAPTURES  32u   /* 100 ms of all four PDUs are 26 frames */
 
 /** Captured CAN frame from each Can_Write call */
 typedef struct {
@@ -193,26 +193,26 @@ static uint8 sig_steer_angle_shadow;
 /* --- Com signal config --- */
 static const Com_SignalConfigType matrix_com_signals[] = {
     /* SignalId,       BitPos, BitSize, Type,     PduId,            ShadowBuffer            */
-    {  SIG_TORQUE_VAL,  16u,    8u,    COM_UINT8, PDU_TX_TORQUE,    &sig_torque_shadow      },
-    {  SIG_STEER_VAL,   16u,    8u,    COM_UINT8, PDU_TX_STEER,     &sig_steer_shadow       },
-    {  SIG_MOTOR_RPM,   16u,    8u,    COM_UINT8, PDU_TX_MOTOR_STS, &sig_motor_rpm_shadow   },
-    {  SIG_BODY_LIGHTS,  0u,    8u,    COM_UINT8, PDU_TX_BODY,      &sig_body_lights_shadow },
-    {  SIG_STEER_ANGLE, 16u,    8u,    COM_UINT8, PDU_RX_STEER_STS, &sig_steer_angle_shadow }
+    {  SIG_TORQUE_VAL,  16u,    8u,    COM_UINT8, PDU_TX_TORQUE,    &sig_torque_shadow, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
+    {  SIG_STEER_VAL,   16u,    8u,    COM_UINT8, PDU_TX_STEER,     &sig_steer_shadow, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
+    {  SIG_MOTOR_RPM,   16u,    8u,    COM_UINT8, PDU_TX_MOTOR_STS, &sig_motor_rpm_shadow, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
+    {  SIG_BODY_LIGHTS,  0u,    8u,    COM_UINT8, PDU_TX_BODY,      &sig_body_lights_shadow, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
+    {  SIG_STEER_ANGLE, 16u,    8u,    COM_UINT8, PDU_RX_STEER_STS, &sig_steer_angle_shadow, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT }
 };
 
 /* --- Com TX PDU config (DLCs must match matrix) --- */
 static const Com_TxPduConfigType matrix_com_tx_pdus[] = {
-    { PDU_TX_TORQUE,    DLC_TORQUE_REQ,   10u },  /* 0x101 10ms */
-    { PDU_TX_STEER,     DLC_STEER_CMD,    10u },  /* 0x102 10ms */
-    { PDU_TX_MOTOR_STS, DLC_MOTOR_STATUS, 20u },  /* 0x300 20ms */
-    { PDU_TX_BODY,      DLC_BODY_CTRL,   100u }   /* 0x350 100ms */
+    { PDU_TX_TORQUE,    DLC_TORQUE_REQ,   10u, COM_TX_MODE_PERIODIC, FALSE, 0u, 0u, 0u },  /* 0x101 10ms */
+    { PDU_TX_STEER,     DLC_STEER_CMD,    10u, COM_TX_MODE_PERIODIC, FALSE, 0u, 0u, 0u },  /* 0x102 10ms */
+    { PDU_TX_MOTOR_STS, DLC_MOTOR_STATUS, 20u, COM_TX_MODE_PERIODIC, FALSE, 0u, 0u, 0u },  /* 0x300 20ms */
+    { PDU_TX_BODY,      DLC_BODY_CTRL,   100u, COM_TX_MODE_PERIODIC, FALSE, 0u, 0u, 0u }   /* 0x350 100ms */
 };
 
 /* --- Com RX PDU config --- */
 static const Com_RxPduConfigType matrix_com_rx_pdus[] = {
-    { PDU_RX_STEER_STS, DLC_STEER_STATUS, 60u  },  /* 0x200 60ms timeout */
-    { PDU_RX_BODY,      DLC_BODY_CTRL,   500u  },  /* 0x350 */
-    { PDU_RX_DIAG,      DLC_DIAG_REQ,   1000u  }   /* 0x7E0 */
+    { PDU_RX_STEER_STS, DLC_STEER_STATUS, 60u, FALSE, 0u, 0u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },  /* 0x200 60ms timeout */
+    { PDU_RX_BODY,      DLC_BODY_CTRL,   500u, FALSE, 0u, 0u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },  /* 0x350 */
+    { PDU_RX_DIAG,      DLC_DIAG_REQ,   1000u, FALSE, 0u, 0u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE }   /* 0x7E0 */
 };
 
 static Com_ConfigType matrix_com_cfg;
@@ -343,6 +343,15 @@ static const CanTxCapture* find_tx_by_canid(Can_IdType canId)
     return NULL_PTR;
 }
 
+/** Every PDU has been sent at least once: the longest cycle is 100 ms */
+static void send_for_100ms(void)
+{
+    uint8 i;
+    for (i = 0u; i < 10u; i++) {
+        Com_MainFunction_Tx();
+    }
+}
+
 /* ====================================================================
  * INT-011-01: TX CAN IDs match the message matrix
  * ==================================================================== */
@@ -375,8 +384,7 @@ void test_int_can_matrix_tx_ids_correct(void)
     val = 0x03u;
     Com_SendSignal(SIG_BODY_LIGHTS, &val);
 
-    /* Trigger TX for all pending PDUs */
-    Com_MainFunction_Tx();
+    send_for_100ms();
 
     /* Verify at least 4 frames were transmitted */
     TEST_ASSERT_TRUE_MESSAGE(mock_can_tx_count >= 4u,
@@ -431,7 +439,7 @@ void test_int_can_matrix_dlc_correct(void)
     val = 0x03u;
     Com_SendSignal(SIG_BODY_LIGHTS, &val);
 
-    Com_MainFunction_Tx();
+    send_for_100ms();
 
     /* Verify DLC for each CAN ID */
     cap = find_tx_by_canid(CAN_ID_TORQUE_REQ);
@@ -567,7 +575,7 @@ void test_int_can_matrix_non_e2e_messages(void)
     lights_val = 0x05u;
     Com_SendSignal(SIG_BODY_LIGHTS, &lights_val);
 
-    Com_MainFunction_Tx();
+    send_for_100ms();
 
     /* Find the Body_Control_Cmd frame */
     cap = find_tx_by_canid(CAN_ID_BODY_CTRL);

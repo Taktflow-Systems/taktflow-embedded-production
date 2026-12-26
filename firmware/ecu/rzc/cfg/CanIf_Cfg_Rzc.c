@@ -48,6 +48,7 @@ static const CanIf_RxPduConfigType rzc_rx_pdu_config[] = {
     { 0x101u,  RZC_COM_RX_TORQUE_REQUEST,  8u, FALSE },
     { 0x102u,  RZC_COM_RX_STEER_COMMAND,  8u, FALSE },
     { 0x103u,  RZC_COM_RX_BRAKE_COMMAND,  8u, FALSE },
+    { 0x104u,  RZC_COM_RX_DRIVER_INPUT,  8u, FALSE },
     { 0x200u,  RZC_COM_RX_STEERING_STATUS,  8u, FALSE },
     { 0x201u,  RZC_COM_RX_BRAKE_STATUS,  8u, FALSE },
     { 0x210u,  RZC_COM_RX_BRAKE_FAULT,  4u, FALSE },

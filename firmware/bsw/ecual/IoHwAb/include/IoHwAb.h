@@ -47,6 +47,10 @@ typedef struct {
     uint8   PedalCsChannel1;        /**< DIO chip select for sensor 1       */
     uint8   PedalSpiSequence;       /**< SPI sequence for pedal read        */
 
+    /* Driver steering and brake input: on the SPI bus of the pedal, four chip selects of their own */
+    uint8   DriverSteerCsChannel[2];
+    uint8   DriverBrakeCsChannel[2];
+
     /* Steering angle sensor (AS5048A via SPI) */
     uint8   SteeringSpiChannel;     /**< SPI channel for steering sensor    */
     uint8   SteeringCsChannel;      /**< DIO chip select for steering       */
@@ -127,6 +131,22 @@ Std_ReturnType IoHwAb_ReadPedalAngle(uint8 SensorId, uint16* Angle);
  * @return E_OK on success, E_NOT_OK on null pointer / SPI failure
  */
 Std_ReturnType IoHwAb_ReadSteeringAngle(uint16* Angle);
+
+/**
+ * @brief  Read a steering wheel sensor of the driver (AS5048A, 14-bit)
+ * @param  SensorId  Sensor index 0 or 1 (dual redundant)
+ * @param  Angle     Output: raw 14-bit angle value (0..16383)
+ * @return E_OK on success, E_NOT_OK on null pointer / SPI failure / invalid ID
+ */
+Std_ReturnType IoHwAb_ReadDriverSteer(uint8 SensorId, uint16* Angle);
+
+/**
+ * @brief  Read a service brake sensor of the driver (AS5048A, 14-bit)
+ * @param  SensorId  Sensor index 0 or 1 (dual redundant)
+ * @param  Angle     Output: raw 14-bit angle value (0..16383)
+ * @return E_OK on success, E_NOT_OK on null pointer / SPI failure / invalid ID
+ */
+Std_ReturnType IoHwAb_ReadDriverBrake(uint8 SensorId, uint16* Angle);
 
 /**
  * @brief  Read motor current via ADC (ACS723 current sensor)

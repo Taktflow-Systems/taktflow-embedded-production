@@ -69,4 +69,9 @@
   #error "CVC_SAFE_STOP_AUTO_RECOVERY is not allowed with production timing"
 #endif
 
+/** @brief  Driver steering and brake input: no board has the four sensors yet: wheel centred, brake released */
+#ifndef CVC_DRIVER_INPUT_FITTED
+  #define CVC_DRIVER_INPUT_FITTED        FALSE
+#endif
+
 #endif /* CVC_CFG_PLATFORM_H */

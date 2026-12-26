@@ -20,6 +20,8 @@
 CC      = gcc
 CFLAGS  = -Wall -Wextra -Werror -std=c99 -pedantic -g
 CFLAGS += -DUNIT_TEST -DINTEGRATION_TEST
+# The tests send in the first cycle; the vehicle keeps quiet for 500 ms after a start
+CFLAGS += -DCOM_STARTUP_DELAY_MS=0u
 
 # Coverage flags (set by coverage target)
 COV_CFLAGS  =
@@ -41,7 +43,8 @@ INCLUDES += -I$(BSW_DIR)/ecual/CanIf/include -I$(BSW_DIR)/ecual/PduR/include -I$
 INCLUDES += -I$(BSW_DIR)/services/Com/include -I$(BSW_DIR)/services/Dcm/include -I$(BSW_DIR)/services/Dem/include
 INCLUDES += -I$(BSW_DIR)/services/E2E/include -I$(BSW_DIR)/services/WdgM/include -I$(BSW_DIR)/services/BswM/include
 INCLUDES += -I$(BSW_DIR)/services/NvM/include -I$(BSW_DIR)/services/SchM/include -I$(BSW_DIR)/services/Det/include
-INCLUDES += -I$(BSW_DIR)/services/CanTp/include
+INCLUDES += -I$(BSW_DIR)/services/CanTp/include -I$(BSW_DIR)/services/CanSM/include
+INCLUDES += -I$(BSW_DIR)/services/Xcp/include
 INCLUDES += -I$(BSW_DIR)/rte/include
 INCLUDES += -I$(BSW_DIR)/os/include
 INCLUDES += -I$(UNITY_DIR)
@@ -56,6 +59,9 @@ UNITY_SRC = $(UNITY_DIR)/unity.c
 # --- BSW Source Groups ---
 # Communication stack: Can -> CanIf -> PduR -> Com
 BSW_COM_STACK = $(BSW_DIR)/ecual/CanIf/src/CanIf.c $(BSW_DIR)/ecual/PduR/src/PduR.c $(BSW_DIR)/services/Com/src/Com.c
+# What CanIf, PduR and Com call; the rest of the CAN driver, CanTp and Xcp are stubs
+CAN_USERS  = $(BSW_DIR)/services/CanSM/src/CanSM.c int_can_stub.c
+BSW_COM_USERS = $(CAN_USERS) $(BSW_DIR)/services/SchM/src/SchM_Timing.c $(BSW_SAFETY) $(BSW_DIR)/rte/src/Rte.c
 
 # Safety services (Dem depends on NvM for persistence)
 BSW_SAFETY = $(BSW_DIR)/services/WdgM/src/WdgM.c $(BSW_DIR)/services/BswM/src/BswM.c $(BSW_DIR)/services/Dem/src/Dem.c $(BSW_DIR)/services/NvM/src/NvM.c
@@ -134,11 +140,11 @@ test-safety: $(TEST_SAFETY)
 # =============================================================================
 
 # INT-003: E2E protect -> transmit -> receive -> check (ASIL D)
-$(BUILD_DIR)/test_int_e2e_chain_asild: test_int_e2e_chain_asild.c $(BSW_E2E) $(BSW_COM_STACK) $(BSW_CORE) $(UNITY_SRC) | $(BUILD_DIR)
+$(BUILD_DIR)/test_int_e2e_chain_asild: test_int_e2e_chain_asild.c $(BSW_E2E) $(BSW_COM_STACK) $(BSW_COM_USERS) $(BSW_CORE) $(UNITY_SRC) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(COV_CFLAGS) $(INCLUDES) $^ -o $@ $(COV_LDFLAGS)
 
 # INT-004: DEM error report -> DCM DTC readout (ASIL C)
-$(BUILD_DIR)/test_int_dem_to_dcm_asilc: test_int_dem_to_dcm_asilc.c $(BSW_DIAG) $(BSW_DIR)/ecual/PduR/src/PduR.c $(BSW_DIR)/ecual/CanIf/src/CanIf.c $(BSW_CORE) $(UNITY_SRC) | $(BUILD_DIR)
+$(BUILD_DIR)/test_int_dem_to_dcm_asilc: test_int_dem_to_dcm_asilc.c $(BSW_DIAG) $(BSW_DIR)/ecual/PduR/src/PduR.c $(BSW_DIR)/ecual/CanIf/src/CanIf.c $(CAN_USERS) $(BSW_DIR)/services/CanTp/src/CanTp.c $(BSW_CORE) $(UNITY_SRC) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(COV_CFLAGS) $(INCLUDES) $^ -o $@ $(COV_LDFLAGS)
 
 # INT-005: WdgM checkpoint -> deadline violation -> BswM safe state (ASIL D)
@@ -162,11 +168,11 @@ $(BUILD_DIR)/test_int_overcurrent_chain_asild: test_int_overcurrent_chain_asild.
 	$(CC) $(CFLAGS) $(COV_CFLAGS) $(INCLUDES) $^ -o $@ $(COV_LDFLAGS)
 
 # INT-011: CAN message matrix verification (ASIL C)
-$(BUILD_DIR)/test_int_can_matrix_asilc: test_int_can_matrix_asilc.c $(BSW_COM_STACK) $(BSW_E2E) $(BSW_CORE) $(UNITY_SRC) | $(BUILD_DIR)
+$(BUILD_DIR)/test_int_can_matrix_asilc: test_int_can_matrix_asilc.c $(BSW_COM_STACK) $(BSW_COM_USERS) $(BSW_E2E) $(BSW_CORE) $(UNITY_SRC) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(COV_CFLAGS) $(INCLUDES) $^ -o $@ $(COV_LDFLAGS)
 
 # INT-012: Signal routing full stack (ASIL C)
-$(BUILD_DIR)/test_int_signal_routing_asilc: test_int_signal_routing_asilc.c $(BSW_COM_STACK) $(BSW_CORE) $(UNITY_SRC) | $(BUILD_DIR)
+$(BUILD_DIR)/test_int_signal_routing_asilc: test_int_signal_routing_asilc.c $(BSW_COM_STACK) $(BSW_COM_USERS) $(BSW_E2E) $(BSW_CORE) $(UNITY_SRC) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(COV_CFLAGS) $(INCLUDES) $^ -o $@ $(COV_LDFLAGS)
 
 # INT-013/014: E2E CRC corruption and sequence gap detection (ASIL D)
@@ -174,7 +180,7 @@ $(BUILD_DIR)/test_int_e2e_faults_asild: test_int_e2e_faults_asild.c $(BSW_E2E) $
 	$(CC) $(CFLAGS) $(COV_CFLAGS) $(INCLUDES) $^ -o $@ $(COV_LDFLAGS)
 
 # INT-015: CAN bus-off recovery (ASIL D)
-$(BUILD_DIR)/test_int_can_busoff_asild: test_int_can_busoff_asild.c $(BSW_COM_STACK) $(BSW_CORE) $(UNITY_SRC) | $(BUILD_DIR)
+$(BUILD_DIR)/test_int_can_busoff_asild: test_int_can_busoff_asild.c $(BSW_COM_STACK) $(BSW_COM_USERS) $(BSW_E2E) $(BSW_CORE) $(UNITY_SRC) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(COV_CFLAGS) $(INCLUDES) $^ -o $@ $(COV_LDFLAGS)
 
 # =============================================================================

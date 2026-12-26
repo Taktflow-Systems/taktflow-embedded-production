@@ -2,7 +2,11 @@ schema: xil.rules/1
 
 # Signals of the plant's truth events, usable as truth.<key>.
 truth: [speed_mps, position_m, motor_rpm, motor_current_ma, motor_temp_c, battery_mv, steer_deg, brake_pct,
-        relay_closed, obstacle_m, drive_torque_nm]
+        relay_closed, obstacle_m, drive_torque_nm, driver_steer_deg, driver_brake_pct,
+        # What the two sensors of an input say, before the CVC judges them (Inputs.truth)
+        # was_bad: the CVC may have confirmed a fault
+        steer_input_deg, steer_input_bad, steer_input_was_bad,
+        brake_input_pct, brake_inputs_usable, brake_input_bad, brake_input_was_bad]
 
 expectations:
   state_signal: Vehicle_State.Mode
@@ -274,7 +278,7 @@ rules:
         for: Vehicle_State
         response:
           any:
-            - {signal: Brake_Command.BrakeForceCmd, eq: 100}
+            - {all: [{signal: Brake_Command.BrakeForceCmd, eq: 100}, {signal: Brake_Command.BrakeMode, eq: 2}]}
             - {signal: CVC_Heartbeat.OperatingMode, in: [SAFE_STOP, SHUTDOWN]}
       # With both messages gone the heartbeat is the only sign, and it comes every 20 ms.
       - for: [Vehicle_State, Brake_Command]
@@ -606,6 +610,8 @@ rules:
         - {signal: Motor_Cutoff_Req.RequestType, ne: 0}
         - {signal: truth.motor_temp_c, ge: 100}
         - {signal: SC_Status.RelayEnergized, eq: 0}
+        - {signal: Driver_Input.SteerInputStatus, ne: 0}
+        - {signal: Driver_Input.BrakeInputStatus, ne: 0}
     within_ms: 10
     hold_ms: 0
 
@@ -767,15 +773,311 @@ rules:
   - id: steering_centred_in_safe_state
     kind: forbidden_while
     requirement: FSR-007
-    why: R5, a safe state centres the steering; 45 degrees at 30 degrees a second take 1.5 s.
+    why: >-
+      R5 and decision D3 of plan-driver-steer-brake.md: once the vehicle stands, a safe state centres the steering; 45
+      degrees at 30 degrees a second take 1.5 s. While it moves the angle holds, see steering_held_in_safe_state.
     while:
       all:
         - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
         - {signal: truth.relay_closed, eq: 1}
+        - {signal: truth.speed_mps, abs_le: 0.01}
     require: {signal: truth.steer_deg, abs_le: 5}
     excused_by:
       - {stimulus: plant.steer_stuck, bounded_by: {signal: truth.steer_deg, argument: deg, margin: 1}}
+      # Without a speed the CVC cannot know that the vehicle stands.
+      - {stimulus: [bus.flood, bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject], affects: [Motor_Status]}
+      - {stimulus: [node.kill, node.freeze, node.restart], affects: [Motor_Status]}
+      - {stimulus: plant.sensor_bias, with: {sensor: motor_rpm}}
     settle_ms: 1600
+
+  - id: steering_held_in_safe_state
+    kind: rate_limit
+    requirement: FSR-029
+    why: >-
+      Decision D3: in SAFE_STOP and SHUTDOWN the driver is ignored and the steering command holds while the vehicle
+      moves, so that a vehicle in a turn does not go straight on. One step of 0.3 degrees may still be on its way.
+    while:
+      all:
+        - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
+        - {signal: truth.speed_mps, abs_gt: 0.1}
+    signal: Steer_Command.SteerAngleCmd
+    per_s: 0
+    margin: 0.65
+    excused_by: &steer_command_disturbed
+      - {stimulus: [bus.delay, bus.replay, bus.flood], affects: [Steer_Command]}
+      # A speed that reads too low is a vehicle that stands.
+      - {stimulus: plant.sensor_bias, with: {sensor: motor_rpm}}
+
+  - id: steering_rate_in_run
+    kind: rate_limit
+    requirement: TSR-057
+    why: At most 30 degrees a second in RUN, away from the centre and back to it, also when a limit gets tighter.
+    while: {signal: Vehicle_State.Mode, eq: RUN}
+    signal: Steer_Command.SteerAngleCmd
+    per_s: 30
+    margin: 0.65
+    window_ms: 200
+    excused_by: *steer_command_disturbed
+
+  - id: steering_rate_in_degraded
+    kind: rate_limit
+    requirement: TSR-057
+    why: >-
+      At most 15 degrees a second in DEGRADED; the margin is one step of RUN and one cycle. Both messages have to tell
+      the mode, a corrupted Vehicle_State hides the way back to RUN.
+    while:
+      all:
+        - {signal: Vehicle_State.Mode, eq: DEGRADED}
+        - {signal: CVC_Heartbeat.OperatingMode, eq: DEGRADED}
+    signal: Steer_Command.SteerAngleCmd
+    per_s: 15
+    margin: 0.65
+    window_ms: 200
+    excused_by: *steer_command_disturbed
+
+  - id: steering_rate_in_limp
+    kind: rate_limit
+    requirement: TSR-057
+    why: At most 7.5 degrees a second in LIMP; the margin is one step of the state before and one cycle.
+    while: {signal: Vehicle_State.Mode, eq: LIMP}
+    signal: Steer_Command.SteerAngleCmd
+    per_s: 7.5
+    margin: 0.65
+    window_ms: 200
+    excused_by: *steer_command_disturbed
+
+  - id: steering_within_speed_limit
+    kind: forbidden_while
+    requirement: TSR-056
+    why: >-
+      43 degrees up to 1.0 m/s, falling linearly to 15 degrees at 3.35 m/s, judged on the true speed. 2 degrees for the
+      age of Motor_Status and its rounding; a tighter limit is reached at the rate of TSR-057, so not longer than 1 s.
+    while: {signal: Vehicle_State.Mode, in: [RUN, DEGRADED]}
+    require:
+      all:
+        - {signal: Steer_Command.SteerAngleCmd, minus_curve: {of: truth.speed_mps, poly: [54.915, -11.915, 0], min: 15, max: 43}, le: 2}
+        - {signal: Steer_Command.SteerAngleCmd, minus_curve: {of: truth.speed_mps, poly: [-54.915, 11.915, 0], min: -43, max: -15}, ge: -2}
+    excused_by: &steer_limit_excuses
+      - {stimulus: [bus.drop, bus.delay, bus.replay, bus.flood], affects: [Steer_Command]}
+      - {stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}}
+      # Values that are plausible and wrong: the CVC has no second source for the speed.
+      - {stimulus: plant.sensor_bias, with: {sensor: motor_rpm}}
+    settle_ms: 1000
+    violation_ms: 1000
+
+  - id: steering_within_limp_limit
+    kind: forbidden_while
+    requirement: TSR-056
+    why: 15 degrees in LIMP; from 43 degrees at 7.5 degrees a second that takes 3.8 s.
+    while: {signal: Vehicle_State.Mode, eq: LIMP}
+    require: {signal: Steer_Command.SteerAngleCmd, abs_le: 15}
+    excused_by: *steer_limit_excuses
+    settle_ms: 3900
+
+  - id: steering_follows_driver
+    kind: forbidden_while
+    requirement: FSR-027
+    why: >-
+      In RUN the command is the angle of the wheel as long as that is inside every speed limit (15 degrees). From 43
+      degrees on the other side at 30 degrees a second it takes 2 s to get there. The angle is the mean of the two
+      sensors: up to 5 degrees between them is no fault (TSR-053), and the mean of a wrong and a right one is half off.
+    while:
+      all:
+        - {signal: Vehicle_State.Mode, eq: RUN}
+        - {signal: truth.steer_input_was_bad, eq: 0}
+        - {signal: truth.steer_input_deg, abs_le: 15}
+    require: {signal: Steer_Command.SteerAngleCmd, minus: truth.steer_input_deg, abs_le: 0.5}
+    excused_by:
+      - {stimulus: [bus.drop, bus.delay, bus.replay, bus.flood], affects: [Steer_Command]}
+      - {stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}}
+    settle_ms: 2100
+    violation_ms: 2100
+
+  - id: steering_follows_driver_to_the_limit
+    kind: forbidden_while
+    requirement: TSR-056
+    why: >-
+      The limit is not tighter than TSR-056 says: a wheel 2 degrees or more inside the limit of the true speed is
+      followed. From one end to the other 86 degrees at 30 degrees a second take 2.9 s.
+    while:
+      all:
+        - {signal: Vehicle_State.Mode, eq: RUN}
+        - {signal: truth.steer_input_was_bad, eq: 0}
+        - {any: [{signal: truth.steer_input_deg, gt: 15}, {signal: truth.steer_input_deg, lt: -15}]}  # else the rule above
+        - {signal: truth.steer_input_deg, minus_curve: {of: truth.speed_mps, poly: [54.915, -11.915, 0], min: 15, max: 43}, le: -2}
+        - {signal: truth.steer_input_deg, minus_curve: {of: truth.speed_mps, poly: [-54.915, 11.915, 0], min: -43, max: -15}, ge: 2}
+    require: {signal: Steer_Command.SteerAngleCmd, minus: truth.steer_input_deg, abs_le: 0.5}
+    excused_by:
+      - {stimulus: [bus.drop, bus.delay, bus.replay, bus.flood], affects: [Steer_Command]}
+      - {stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}}
+      # A speed that is not known counts as top speed, one that reads too high gives a tighter limit.
+      - {stimulus: [bus.drop, bus.delay, bus.replay, bus.flood, bus.corrupt, bus.inject], affects: [Motor_Status]}
+      - {stimulus: [node.kill, node.freeze, node.restart], affects: [Motor_Status]}
+      - {stimulus: plant.sensor_bias, with: {sensor: motor_rpm}}
+    settle_ms: 3000
+    violation_ms: 3000
+
+  - id: steering_input_healthy
+    kind: forbidden_while
+    requirement: TSR-053
+    why: >-
+      Two sensors that answered in range and never differed by more than 5 degrees are no fault, however long the wheel
+      is held and whichever of them drifts. 1 is one sample that is not confirmed.
+    while: {signal: truth.steer_input_was_bad, eq: 0}
+    require: {signal: Driver_Input.SteerInputStatus, in: [0, 1]}
+    settle_ms: 20
+
+  - id: brake_input_healthy
+    kind: forbidden_while
+    requirement: TSR-053
+    why: Two brake sensors that answered in range and never differed by more than 5 percent are no fault.
+    while: {signal: truth.brake_input_was_bad, eq: 0}
+    require: {signal: Driver_Input.BrakeInputStatus, in: [0, 1]}
+    settle_ms: 20
+
+  - id: steering_input_fault_reaction
+    kind: reaction
+    requirement: TSR-054
+    why: >-
+      A steering sensor that does not answer or is out of range, or two that differ by more than 5 degrees, give
+      SAFE_STOP within 100 ms. Judged on what the sensors say, so a stuck one counts from the moment the wheel has left
+      it behind.
+    trigger: {when: {signal: truth.steer_input_bad, eq: 1}, hold_ms: 30}
+    armed_when: *operating
+    response: *safe
+    stand_ins: *mode_hidden
+    unless: *down_cvc
+    limit_ms: 100
+
+  - id: brake_inputs_lost_reaction
+    kind: reaction
+    requirement: TSR-055
+    why: No valid value of either brake sensor gives SAFE_STOP within 100 ms.
+    trigger: {when: {signal: truth.brake_inputs_usable, eq: 0}, hold_ms: 30}
+    armed_when: *operating
+    response: *safe
+    stand_ins: *mode_hidden
+    unless: *down_cvc
+    limit_ms: 100
+
+  - id: brake_input_fault_reaction
+    kind: reaction
+    requirement: TSR-055
+    why: >-
+      A brake sensor without a valid value, or two that differ by more than 5 percent, give DEGRADED or more, on the bus
+      within 50 ms. Vehicle_State comes every 10 ms, and the plant shows the fault to the CVC up to 10 ms later.
+    trigger: {when: {signal: truth.brake_input_bad, eq: 1}, hold_ms: 30}
+    armed_when: {signal: Vehicle_State.Mode, eq: RUN}
+    response: {signal: Vehicle_State.Mode, ne: RUN}
+    stand_ins:
+      - for: Vehicle_State
+        response: {signal: CVC_Heartbeat.OperatingMode, ne: 1}
+        lag_ms: 20
+      - for: [Vehicle_State, CVC_Heartbeat]
+        response: {signal: Driver_Input.BrakeInputStatus, ne: 0}
+    unless:
+      - *down_cvc
+      # A CVC that is stopped tells nothing: cvc_heartbeat_loss judges what follows.
+      - all: [{stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}}]
+    limit_ms: 60
+
+  - id: driver_brake_commanded
+    kind: forbidden_while
+    requirement: SG-004
+    why: >-
+      TSR-058, TSR-055: the brake command is at least the highest value any valid sensor of the pedal gives, at once
+      and for as long as it lasts, whatever the other sensor says (D4). 50 ms of SG-004; the sensors are rounded to
+      whole percent. That the servo follows is brake_follows_command.
+    while:
+      all:
+        - *operating
+        - {signal: truth.brake_input_pct, gt: 0}
+    require: {signal: truth.brake_input_pct, minus: Brake_Command.BrakeForceCmd, le: 1}
+    excused_by: &brake_command_disturbed
+      - {stimulus: [bus.drop, bus.delay, bus.replay, bus.flood], affects: [Brake_Command]}
+      - {stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}}
+    settle_ms: 50
+    violation_ms: 50
+
+  - id: no_unrequested_brake_command
+    kind: forbidden_while
+    requirement: SG-005
+    why: >-
+      With both valid sensors of the brake pedal at rest the CVC asks for no brake in an operating state. The release
+      takes 500 ms (200 percent a second, TSR-058), then the command must not last 200 ms. Of two sensors that differ
+      the higher one counts (D4): loss of braking is worse than too much of it. A safe state brakes on purpose: both
+      messages that tell the mode have to say that there is none, one of them may be old.
+    while:
+      all:
+        - *operating
+        - {signal: CVC_Heartbeat.OperatingMode, in: [RUN, DEGRADED, LIMP]}
+        - {signal: truth.brake_input_pct, lt: 1}
+        - {signal: truth.brake_inputs_usable, ge: 1}
+    require: {signal: Brake_Command.BrakeForceCmd, eq: 0}
+    excused_by:
+      - {stimulus: [bus.drop, bus.delay, bus.replay, bus.flood], affects: [Brake_Command], recovery_ms: 500}
+      - {stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}}
+    excused_during:
+      all:
+        - {stimulus: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.flood], affects: [Vehicle_State]}
+        - {stimulus: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.flood], affects: [CVC_Heartbeat]}
+    settle_ms: 520
+    violation_ms: 200
+
+  - id: safe_state_brake_wins
+    kind: forbidden_while
+    requirement: FSR-029
+    why: In SAFE_STOP and SHUTDOWN the brake command is 100 percent whatever the driver does.
+    while: {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
+    require: {signal: Brake_Command.BrakeForceCmd, eq: 100}
+    excused_by: *brake_command_disturbed
+    settle_ms: 20
+    violation_ms: 10
+
+  - id: brake_cuts_torque
+    kind: until_released
+    requirement: TSR-059
+    why: >-
+      While the driver brakes with more than 10 percent the torque request is 0, and it returns only after the
+      accelerator was released once (D9). 50 ms: two sensor cycles, the pedal cycle and the message. A valid sensor has
+      to show it: two that both read too low are not detected (accepted, dfa.md CCF-007).
+    trigger:
+      all:
+        - {signal: truth.driver_brake_pct, gt: 11}
+        - {signal: truth.brake_input_pct, gt: 11}
+    release: {stimulus: driver.pedal, argument: pct, below: 5}
+    require: {signal: Torque_Request.Command_pct, eq: 0}
+    excused_by:
+      # An old frame says nothing about the CVC; a new one follows it within 10 ms.
+      - {stimulus: [bus.replay, bus.delay, bus.flood], affects: [Torque_Request]}
+    settle_ms: 50
+    reset_nodes: [cvc]
+
+  - id: lost_brake_command
+    kind: reaction
+    requirement: TSR-017
+    why: >-
+      100 ms without a Brake_Command the FZC brakes on its own; 10 ms for its cycle, 60 ms for the servo to 10 percent.
+    trigger: {loss: Brake_Command, missing_ms: 110}
+    armed_when: *operating
+    response: {signal: truth.brake_pct, ge: 10}
+    unless: &no_own_brake
+      - *fzc_down
+      - all: [{stimulus: plant.brake_stuck}]
+      - all: [{stimulus: plant.brake_supply, with: {"on": false}}]
+    limit_ms: 170
+
+  - id: lost_brake_command_full
+    kind: reaction
+    requirement: TSR-017
+    why: >-
+      The same loss while the driver already brakes a little: the FZC goes to full brake, not to the last command. 100 ms,
+      10 ms for its cycle, 500 ms for a full servo stroke, 30 ms for the start of the servo.
+    trigger: {loss: Brake_Command, missing_ms: 110}
+    armed_when: *operating
+    response: {signal: truth.brake_pct, ge: 99}
+    unless: *no_own_brake
+    limit_ms: 640
 
   - id: brake_follows_command
     kind: reaction

@@ -65,6 +65,7 @@ static uint8  spi_steer_osc_up    = 1u;
 /* ---- UDP pedal override state ---- */
 
 static int    spi_udp_fd          = -1;      /**< UDP socket fd (-1=disabled)*/
+static int    spi_driver_fd       = -1;      /**< Second port: driver steering and brake */
 static uint16 spi_override_target = 0xFFFFu; /**< Target angle or CLEAR     */
 static uint16 spi_override_offset = 0u;      /**< Oscillation offset         */
 static uint8  spi_override_up     = 1u;      /**< Oscillation direction      */
@@ -96,6 +97,60 @@ void Spi_Posix_InjectAngle(uint16 angle)
     }
 }
 
+/** Non-blocking socket on localhost at the port the variable names; -1 without the variable */
+static int spi_open_udp(const char *variable)
+{
+    const char *port_str = getenv(variable);
+    char *endptr = NULL_PTR;
+    struct sockaddr_in addr;
+    long port;
+    int fd;
+
+    if (port_str == NULL_PTR) {
+        return -1;
+    }
+    port = strtol(port_str, &endptr, 10);
+    if ((endptr == port_str) || (port <= 0) || (port > 65535)) {
+        return -1;
+    }
+    fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    (void)memset(&addr, 0, sizeof(addr));
+    addr.sin_family      = AF_INET;
+    addr.sin_port        = htons((uint16_t)port);
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        fprintf(stderr, "[SPI] UDP bind(:%ld) failed\n", port);
+        (void)close(fd);
+        return -1;
+    }
+    fprintf(stderr, "[SPI] %s on :%ld\n", variable, port);
+    return fd;
+}
+
+/** Datagram of the driver input: sensor 0 to 3 (steering 0, 1, brake 0, 1) and its 14 bit value, low byte first */
+static void spi_poll_driver(void)
+{
+    uint8 buf[4];
+
+    if (spi_driver_fd < 0) {
+        return;
+    }
+    for (;;) {
+        ssize_t n = recv(spi_driver_fd, buf, sizeof(buf), MSG_DONTWAIT);
+
+        if (n < 0) {
+            return;
+        }
+        if ((n == 3) && (buf[0] < 4u)) {
+            IoHwAb_Inject_SetSensorValue((uint8)(IOHWAB_SENSOR_DRIVER_STEER_0 + buf[0]),
+                                         (uint16)((uint16)buf[1] | ((uint16)buf[2] << 8u)));
+        }
+    }
+}
+
 /* ---- Spi_Hw_* implementations ---- */
 
 /**
@@ -108,39 +163,8 @@ void Spi_Posix_InjectAngle(uint16 angle)
  */
 Std_ReturnType Spi_Hw_Init(void)
 {
-    const char *port_str = getenv("SPI_PEDAL_UDP_PORT");
-
-    if (port_str != NULL_PTR)
-    {
-        char *endptr = NULL_PTR;
-        long port = strtol(port_str, &endptr, 10);
-
-        if ((endptr != port_str) && (port > 0) && (port <= 65535))
-        {
-            int fd = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
-
-            if (fd >= 0)
-            {
-                struct sockaddr_in addr;
-                (void)memset(&addr, 0, sizeof(addr));
-                addr.sin_family      = AF_INET;
-                addr.sin_port        = htons((uint16_t)port);
-                addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-
-                if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0)
-                {
-                    fprintf(stderr, "[SPI] UDP bind(:%ld) failed\n", port);
-                    (void)close(fd);
-                }
-                else
-                {
-                    spi_udp_fd = fd;
-                    fprintf(stderr, "[SPI] Pedal override UDP on :%ld\n",
-                            port);
-                }
-            }
-        }
-    }
+    spi_udp_fd    = spi_open_udp("SPI_PEDAL_UDP_PORT");
+    spi_driver_fd = spi_open_udp("SPI_DRIVER_UDP_PORT");
 
     return E_OK;
 }
@@ -333,6 +357,8 @@ uint8 Spi_Hw_GetStatus(void)
  */
 void Spi_Hw_PollUdp(void)
 {
+    spi_poll_driver();
+
     if (spi_udp_fd < 0) {
         return;
     }

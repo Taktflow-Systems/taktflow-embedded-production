@@ -1107,7 +1107,8 @@ class CycleTime(PerMessage):
 
     late_intervals in that event is what a world on wall-clock time allows its host per message: count or share
     of the intervals, whichever is more, none longer than max_ms. Simulated time allows none.
-    early_on_change names signals whose change is told at once: that frame may come early, never late."""
+    early_on_change names signals whose change is told at once: that frame may come early, never late. So may the one
+    after it, a relay that closes onto a fault opens again; a third in a row is a signal that chatters."""
 
     REQUIRED = {"tolerance_pct", "slack_ms", "startup_ms"}
     OPTIONAL = {"ignore", "only", "early_on_change"}
@@ -1118,7 +1119,7 @@ class CycleTime(PerMessage):
         self.at_once = {key.split(".")[0]: key for key in keys}
         self.told: dict[str, Any] = {}
         self.changed: set[str] = set()  # messages whose last frame told a change
-        self.early: set[str] = set()  # messages whose last frame came early for that reason
+        self.early: dict[str, int] = {}  # message -> frames in a row that came early for that reason
         super().setup(spec, ctx, where)
         self.share, self.slack_us = spec["tolerance_pct"] / 100, spec["slack_ms"] * 1000
         self.startup_us = spec["startup_ms"] * 1000
@@ -1164,9 +1165,10 @@ class CycleTime(PerMessage):
         since, seen = self._counted_from(name, last), last
         if since != last:
             low, last = 0, since  # after a disturbance only the wait for the next frame counts
-        if name in self.changed and name not in self.early:
-            low = 0  # twice in a row is no single change any more
-        (self.early.add if low == 0 and t - last < self._bounds(info)[0] else self.early.discard)(name)
+        early = name in self.changed and t - last < low
+        self.early[name] = self.early.get(name, 0) + 1 if early else 0
+        if name in self.changed and self.early[name] <= 2:
+            low = 0
         previous, self.before[name] = self.before.get(name), seen
         # On a late host the frame after a late one comes early: both together still cover two periods.
         if self.allowed and t - last < low and previous is not None and t - previous >= 2 * low:
@@ -1633,6 +1635,73 @@ class Approach(Rule):
         return [self.verdict(Status.PASS, t_us, f"{self.judged} obstacles not reached")]
 
 
+class RateLimit(Rule):
+    """While a condition holds, a signal moves by at most per_s for each second since a reference value, plus margin.
+
+    The reference is taken anew every window_ms; without window_ms it is the value at the start of the condition, so
+    per_s 0 says that the signal stands still. Two samples in a row are held to the same formula: a window alone lets
+    a jump of per_s * window_ms pass."""
+
+    REQUIRED = {"while", "signal", "per_s", "margin"}
+    OPTIONAL = {"window_ms", "excused_by"}
+
+    def setup(self, spec, ctx, where):
+        self.trigger, self.key = Condition(spec["while"], ctx, where), ctx.signal(spec["signal"], where)
+        self.per_s, self.margin = spec["per_s"], spec["margin"]
+        self.window_us = spec["window_ms"] * 1000 if "window_ms" in spec else _FOREVER
+        self.excuses = Excuses(spec.get("excused_by", []), ctx, where, 0)
+        self.values: dict[str, float] = {}
+        self.reference: tuple[int, float] | None = None
+        self.previous: tuple[int, float] | None = None
+        info = ctx.messages.get(self.key.split(".")[0])
+        self.shortest_us = 3 * info.period_ms * 1000 if info else 0  # shorter than this there are no two samples
+        self.since, self.longest_us, self.excused = None, 0, False
+        self.entered, self.checked, self.bad = False, 0, None
+
+    def feed(self, item, signals):
+        t = item.t_us
+        self.excuses.feed(item, signals)
+        if self.discarded(item, signals) or from_test(item):
+            return
+        sample(item, signals, self.trigger.watch, self.values)
+        before, holds = self.since, self.trigger.eval(self.values)
+        self.entered = self.entered or bool(holds)
+        self.longest_us = max(self.longest_us, t - before if before is not None else 0)
+        self.since = (t if before is None else before) if holds else None
+        if not holds or self.excuses.covers(t):
+            self.excused = self.excused or bool(holds)
+            self.reference = None
+            return
+        if not sample(item, signals, (self.key,), self.values):
+            return
+        value = self.values[self.key]
+        if self.reference is None:
+            self.reference = self.previous = (t, value)
+            return
+        self.checked += 1
+        for since, start in (self.reference, self.previous):
+            if abs(value - start) > self.per_s * (t - since) / 1e6 + self.margin and self.bad is None:
+                self.bad = self.verdict(Status.FAIL, t,
+                                        f"{self.key} went from {start} to {value} in {(t - since) / 1000} ms",
+                                        evidence=dict(self.values, since_us=since))
+        self.previous = (t, value)
+        if t - self.reference[0] >= self.window_us:
+            self.reference = (t, value)
+
+    def finish(self, t_us):
+        if self.bad:
+            return [self.bad]
+        if self.checked:
+            return [self.verdict(Status.PASS, t_us, f"held in {self.checked} samples")]
+        known = all(key in self.values for key in self.trigger.watch)
+        if self.since is not None:
+            self.longest_us = max(self.longest_us, t_us - self.since)
+        if self.entered and not self.excused and self.longest_us < self.shortest_us:
+            return [self.verdict(Status.NOT_APPLICABLE, t_us, "the condition was over before there were two samples")]
+        status = Status.NOT_APPLICABLE if known and not self.entered else Status.INCONCLUSIVE
+        return [self.verdict(status, t_us, "the condition never came" if status is Status.NOT_APPLICABLE else "too little seen to judge")]
+
+
 class UntilReleased(Rule):
     """While trigger holds, and after it until the release stimulus, require holds (settle_ms to get there).
 
@@ -1713,6 +1782,7 @@ class UntilReleased(Rule):
 
 
 KINDS: dict[str, type[Rule]] = {"approach": Approach, "until_released": UntilReleased,
+                                "rate_limit": RateLimit,
                                 "switched_on": SwitchedOn, "transition": Transition,
                                 "forbidden_while": ForbiddenWhile, "reaction": Reaction,
                                 "agreement": Agreement, "cycle_time": CycleTime, "e2e": EndToEnd, "sender": Sender,

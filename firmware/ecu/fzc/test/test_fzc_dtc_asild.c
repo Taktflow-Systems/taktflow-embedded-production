@@ -200,7 +200,7 @@ void test_Steering_plausibility_fault_is_broadcast(void)
 void test_Steering_range_fault_is_broadcast(void)
 {
     steer(50u);
-    sig[FZC_SIG_STEER_CMD] = 60u;
+    sig[FZC_SIG_STEER_CMD] = 6000u;
     steer_until_fault();
     sig[FZC_SIG_STEER_CMD] = 0u;
     steer(100u);

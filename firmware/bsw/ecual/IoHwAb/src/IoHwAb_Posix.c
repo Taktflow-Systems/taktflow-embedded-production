@@ -87,6 +87,11 @@ void IoHwAb_Init(const IoHwAb_ConfigType* ConfigPtr)
     iohwab_sensor_values[IOHWAB_SENSOR_STEERING] = 8191u;  /* 14-bit center = 0° */
     iohwab_sensor_values[IOHWAB_SENSOR_PEDAL_0]  = IOHWAB_PEDAL_REST_RAW;
     iohwab_sensor_values[IOHWAB_SENSOR_PEDAL_1]  = IOHWAB_PEDAL_REST_RAW;
+    /* Calibration of Swc_DriverInput: wheel in the middle, brake released */
+    iohwab_sensor_values[IOHWAB_SENSOR_DRIVER_STEER_0] = 8192u;
+    iohwab_sensor_values[IOHWAB_SENSOR_DRIVER_STEER_1] = 8192u;
+    iohwab_sensor_values[IOHWAB_SENSOR_DRIVER_BRAKE_0] = 1000u;
+    iohwab_sensor_values[IOHWAB_SENSOR_DRIVER_BRAKE_1] = 1000u;
     for (i = 0u; i < IOHWAB_PIN_COUNT; i++) {
         iohwab_pin_states[i] = STD_LOW;
     }
@@ -120,6 +125,27 @@ Std_ReturnType IoHwAb_ReadPedalAngle(uint8 SensorId, uint16* Angle)
     }
 
     return E_OK;
+}
+
+/* A value above 14 bits stands for a sensor that does not answer */
+static Std_ReturnType iohwab_read_driver(uint8 First, uint8 SensorId, uint16* Angle)
+{
+    if ((iohwab_initialized == FALSE) || (Angle == NULL_PTR) || (SensorId >= 2u)) {
+        Det_ReportError(DET_MODULE_IOHWAB, 0u, IOHWAB_API_READ_SENSOR, DET_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    *Angle = iohwab_sensor_values[First + SensorId];
+    return (*Angle > 0x3FFFu) ? E_NOT_OK : E_OK;
+}
+
+Std_ReturnType IoHwAb_ReadDriverSteer(uint8 SensorId, uint16* Angle)
+{
+    return iohwab_read_driver(IOHWAB_SENSOR_DRIVER_STEER_0, SensorId, Angle);
+}
+
+Std_ReturnType IoHwAb_ReadDriverBrake(uint8 SensorId, uint16* Angle)
+{
+    return iohwab_read_driver(IOHWAB_SENSOR_DRIVER_BRAKE_0, SensorId, Angle);
 }
 
 Std_ReturnType IoHwAb_ReadSteeringAngle(uint16* Angle)

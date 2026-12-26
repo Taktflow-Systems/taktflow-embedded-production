@@ -25,7 +25,7 @@ def test_in_house_models_are_consistent():
     result = run_checker(ARXML)
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout == "Round-trip consistency check passed: 45 frames, 183 signals.\n"
+    assert result.stdout == "Round-trip consistency check passed: 46 frames, 187 signals.\n"
 
 
 def test_start_bit_mutation_reports_object_and_values(tmp_path):

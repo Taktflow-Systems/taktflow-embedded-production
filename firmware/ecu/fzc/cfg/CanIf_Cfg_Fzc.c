@@ -49,6 +49,7 @@ static const CanIf_RxPduConfigType fzc_rx_pdu_config[] = {
     { 0x101u,  FZC_COM_RX_TORQUE_REQUEST,  8u, FALSE },
     { 0x102u,  FZC_COM_RX_STEER_COMMAND,  8u, FALSE },
     { 0x103u,  FZC_COM_RX_BRAKE_COMMAND,  8u, FALSE },
+    { 0x104u,  FZC_COM_RX_DRIVER_INPUT,  8u, FALSE },
     { 0x300u,  FZC_COM_RX_MOTOR_STATUS,  8u, FALSE },
     { 0x301u,  FZC_COM_RX_MOTOR_CURRENT,  8u, FALSE },
     { 0x302u,  FZC_COM_RX_MOTOR_TEMPERATURE,  8u, FALSE },

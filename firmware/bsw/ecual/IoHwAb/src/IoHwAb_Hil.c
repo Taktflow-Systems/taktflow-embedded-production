@@ -186,6 +186,33 @@ Std_ReturnType IoHwAb_ReadPedalAngle(uint8 SensorId, uint16* Angle)
                                   Angle);
 }
 
+/* Steering wheel and brake input of the driver share the SPI bus of the pedal (TSR-053) */
+static Std_ReturnType iohwab_read_driver(const uint8* csChannels, uint8 SensorId, uint16* Angle)
+{
+    if ((csChannels == NULL_PTR) || (Angle == NULL_PTR) || (SensorId >= 2u)) {
+        Det_ReportError(DET_MODULE_IOHWAB, 0u, IOHWAB_API_READ_SENSOR, DET_E_PARAM_POINTER);
+        return E_NOT_OK;
+    }
+    return iohwab_read_spi_angle(iohwab_config->PedalSpiChannel, iohwab_config->PedalSpiSequence,
+                                 csChannels[SensorId], Angle);
+}
+
+Std_ReturnType IoHwAb_ReadDriverSteer(uint8 SensorId, uint16* Angle)
+{
+    if ((iohwab_initialized == FALSE) || (iohwab_config == NULL_PTR)) {
+        return E_NOT_OK;
+    }
+    return iohwab_read_driver(iohwab_config->DriverSteerCsChannel, SensorId, Angle);
+}
+
+Std_ReturnType IoHwAb_ReadDriverBrake(uint8 SensorId, uint16* Angle)
+{
+    if ((iohwab_initialized == FALSE) || (iohwab_config == NULL_PTR)) {
+        return E_NOT_OK;
+    }
+    return iohwab_read_driver(iohwab_config->DriverBrakeCsChannel, SensorId, Angle);
+}
+
 Std_ReturnType IoHwAb_ReadSteeringAngle(uint16* Angle)
 {
     if ((iohwab_initialized == FALSE) || (iohwab_config == NULL_PTR)) {

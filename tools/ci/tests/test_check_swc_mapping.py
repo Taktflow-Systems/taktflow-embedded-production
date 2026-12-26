@@ -45,15 +45,15 @@ def test_inventory_is_repeatable_and_path_scrubbed():
     inventory = json.loads(raw)
     assert list(inventory["ecus"]) == ["BCM", "CVC", "FZC", "ICU", "RZC", "SC", "TCU"]
     assert inventory["summary"] == {
-        "arxml_events": 71,
-        "arxml_ports": 861,
-        "arxml_runnables": 71,
-        "arxml_swcs": 48,
-        "arxml_interfaces": 183,
-        "dbc_required_routes": 395,
-        "dbc_provided_routes": 174,
-        "extracted_functions": 140,
-        "extracted_swcs": 48,
+        "arxml_events": 73,
+        "arxml_ports": 865,
+        "arxml_runnables": 73,
+        "arxml_swcs": 49,
+        "arxml_interfaces": 187,
+        "dbc_required_routes": 399,
+        "dbc_provided_routes": 178,
+        "extracted_functions": 142,
+        "extracted_swcs": 49,
     }
     assert inventory["ecus"]["SC"]["unmapped_counts"] == {
         "provided": 8,
@@ -61,7 +61,7 @@ def test_inventory_is_repeatable_and_path_scrubbed():
     }
     assert inventory["ecus"]["ICU"]["unmapped_counts"] == {
         "provided": 5,
-        "required": 97,
+        "required": 101,
     }
     assert inventory["ecus"]["TCU"]["unmapped_counts"] == {
         "provided": 5,
@@ -94,7 +94,7 @@ def test_inventory_fails_on_unmapped_baseline_drift(tmp_path):
         build_inventory(DBC, SWC_MODEL, mutated)
 
     assert str(failure.value) == (
-        "legacy inventory drift: ICU unmapped required routes: expected 97, actual 98"
+        "legacy inventory drift: ICU unmapped required routes: expected 101, actual 102"
     )
 
 
@@ -213,14 +213,14 @@ def test_project_strict_report_is_exact_repeatable_and_path_scrubbed(tmp_path: P
     report = json.loads(first.read_text(encoding="utf-8"))
     assert report["summary"] == {
         "differences": 0,
-        "events": 71,
-        "interfaces": 183,
-        "mapped_signal_identities": 384,
-        "ports": 861,
-        "runnables": 71,
-        "swcs": 48,
+        "events": 73,
+        "interfaces": 187,
+        "mapped_signal_identities": 388,
+        "ports": 865,
+        "runnables": 73,
+        "swcs": 49,
         "unmapped_runnables": 69,
-        "unmapped_signals": 185,
+        "unmapped_signals": 189,
     }
     raw = first.read_text(encoding="utf-8")
     assert str(ROOT) not in raw
@@ -242,10 +242,10 @@ def test_project_mapping_has_exact_coverage_and_reviewed_shared_writers():
     }
 
     assert len(mapping.ecus) == 7
-    assert sum(len(ecu.swcs) for ecu in mapping.ecus) == 48
-    assert sum(len(swc.ports) for ecu in mapping.ecus for swc in ecu.swcs) == 861
-    assert sum(len(swc.runnables) for ecu in mapping.ecus for swc in ecu.swcs) == 71
-    assert sum(len(ecu.unmapped_signals) for ecu in mapping.ecus) == 185
+    assert sum(len(ecu.swcs) for ecu in mapping.ecus) == 49
+    assert sum(len(swc.ports) for ecu in mapping.ecus for swc in ecu.swcs) == 865
+    assert sum(len(swc.runnables) for ecu in mapping.ecus for swc in ecu.swcs) == 73
+    assert sum(len(ecu.unmapped_signals) for ecu in mapping.ecus) == 189
     assert sum(len(ecu.unmapped_runnables) for ecu in mapping.ecus) == 69
     assert not any(ecu.unmapped_signal_sets for ecu in mapping.ecus)
 

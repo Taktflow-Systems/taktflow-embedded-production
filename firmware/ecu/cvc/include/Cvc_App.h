@@ -138,6 +138,8 @@
 #define CVC_DTC_ESTOP_ACTIVATED     CVC_DTC_ESTOP_FAULT
 #define CVC_DTC_NVM_CRC_FAIL        27u
 #define CVC_DTC_DRIVE_LOST          28u
+#define CVC_DTC_STEER_INPUT         29u
+#define CVC_DTC_BRAKE_INPUT         30u
 
 /* FZC_Heartbeat.FaultStatus bits (SD-09) */
 #define CVC_FZC_HB_FAULT_STEER    0x01u
@@ -170,7 +172,9 @@
 #define CVC_EVT_THERMAL_STOP        19u  /* motor derating 0 % */
 #define CVC_EVT_LIDAR_FAULT         20u  /* no usable distance from the FZC (TSR-021) */
 #define CVC_EVT_DRIVE_LOST          21u  /* torque asked, the RZC reports the motor off (SD-07) */
-#define CVC_EVT_COUNT               22u
+#define CVC_EVT_INPUT_DEGRADED      22u  /* one brake input sensor lost (TSR-055) */
+#define CVC_EVT_INPUT_FAULT         23u  /* no usable steering or brake input (TSR-054, TSR-055) */
+#define CVC_EVT_COUNT               24u
 
 /* Lidar_Distance (0x220) of the FZC: ObstacleZone from here on brakes, SensorStatus asks for DEGRADED */
 #define CVC_LIDAR_ZONE_BRAKING       2u

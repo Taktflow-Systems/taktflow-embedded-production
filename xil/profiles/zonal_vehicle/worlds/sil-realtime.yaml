@@ -22,7 +22,7 @@ nodes:
     buses: {vcan0: can0}
     options:
       program: "{ecus}/cvc"
-      env: {SPI_PEDAL_UDP_PORT: "9100"}
+      env: {SPI_PEDAL_UDP_PORT: "9100", SPI_DRIVER_UDP_PORT: "9101"}
       udp: [9100]
       xcp: {request: 0x550, response: 0x551}
   fzc:

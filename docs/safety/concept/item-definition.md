@@ -80,18 +80,24 @@ The driver commands vehicle speed via dual pedal sensors. The Central Vehicle Co
 The CVC transmits steering angle commands to the Front Zone Controller (FZC), which drives a steering servo to the target angle. A steering angle sensor provides position feedback for closed-loop control.
 
 - **Input**: CAN steering command from CVC, AS5048A angle feedback (SPI)
+- **Driver input**: dual AS5048A steering wheel sensors (SPI1 on the CVC). The CVC checks them, limits the angle by speed and state and limits the rate, then sends the command in 0.01 deg
 - **Processing**: Angle limiting, rate limiting, closed-loop position control
 - **Output**: PWM to metal gear servo
-- **Safety**: Return-to-center on sensor fault, servo authority limits
+- **Safety**: Return-to-center on sensor fault, servo authority limits, two-channel check of the driver input
+
+**Changed 2026-12-26 (XP-51)**: the driver input of F-STR was not described. Review of the new text by the safety owner is open.
 
 ### 2.3 Braking Control (F-BRK)
 
 The CVC transmits brake commands to the FZC, which drives a brake servo to apply braking force. Emergency braking is triggered autonomously by the lidar distance sensing system.
 
 - **Input**: CAN brake command from CVC, lidar emergency brake trigger
+- **Driver input**: dual AS5048A service brake sensors (SPI1 on the CVC). The CVC sends the higher of the driver request and the safe-state demand
 - **Processing**: Brake force mapping, auto-brake on CAN timeout
 - **Output**: PWM to metal gear servo (brake actuator)
-- **Safety**: Auto-brake on communication loss, lidar emergency brake override
+- **Safety**: Auto-brake on communication loss, lidar emergency brake override, two-channel check of the driver input
+
+**Changed 2026-12-26 (XP-51)**: the driver input of F-BRK was not described. No board has the four sensors yet; such boards are built without the input (wheel centred, brake released). Review of the new text by the safety owner is open.
 
 ### 2.4 Distance Sensing (F-DIST)
 
@@ -178,6 +184,8 @@ The Instrument Cluster Unit (simulated) displays vehicle status and warnings. Th
 | Boundary | Direction | Interface | Description |
 |----------|-----------|-----------|-------------|
 | Driver → CVC | Input | SPI (AS5048A) | Pedal position (dual redundant) |
+| Driver → CVC | Input | SPI (AS5048A) | Steering wheel angle (dual redundant; XP-51, 2026-12-26) |
+| Driver → CVC | Input | SPI (AS5048A) | Service brake position (dual redundant; XP-51, 2026-12-26) |
 | Driver → CVC | Input | GPIO (EXTI) | Emergency stop button |
 | CVC → Driver | Output | I2C (SSD1306) | OLED status display |
 | FZC → Driver | Output | GPIO (piezo) | Audible warning buzzer |
@@ -214,6 +222,8 @@ The Instrument Cluster Unit (simulated) displays vehicle status and warnings. Th
 |-----|--------|---------|--------|-------|------|
 | CVC | AS5048A pedal sensor 1 | SPI1 | PA4 | 10 MHz | 14-bit angle |
 | CVC | AS5048A pedal sensor 2 | SPI1 | PA15 | 10 MHz | 14-bit angle |
+| CVC | AS5048A driver steering sensors 1 and 2 (XP-51) | SPI1 | open | 10 MHz | 14-bit angle |
+| CVC | AS5048A driver brake sensors 1 and 2 (XP-51) | SPI1 | open | 10 MHz | 14-bit angle |
 | FZC | AS5048A steering sensor | SPI2 | PB12 | 10 MHz | 14-bit angle |
 
 ### 4.3 UART Interfaces

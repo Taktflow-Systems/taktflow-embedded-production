@@ -121,18 +121,18 @@ static uint8  sig_speed_shadow;
 
 static const Com_SignalConfigType int_com_signals[] = {
     /* SignalId, BitPosition, BitSize, Type,      PduId,    ShadowBuffer */
-    {  SIG_TORQUE_ID, 16u,    8u,     COM_UINT8, PDU_ID_0, &sig_torque_shadow },
-    {  SIG_SPEED_ID,  16u,    8u,     COM_UINT8, PDU_ID_1, &sig_speed_shadow  }
+    {  SIG_TORQUE_ID, 16u,    8u,     COM_UINT8, PDU_ID_0, &sig_torque_shadow, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
+    {  SIG_SPEED_ID,  16u,    8u,     COM_UINT8, PDU_ID_1, &sig_speed_shadow, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT }
 };
 
 static const Com_TxPduConfigType int_com_tx_pdus[] = {
-    { PDU_ID_0, 8u, 10u },
-    { PDU_ID_1, 8u, 10u }
+    { PDU_ID_0, 8u, 10u, COM_TX_MODE_PERIODIC, FALSE, 0u, 0u, 0u },
+    { PDU_ID_1, 8u, 0u, COM_TX_MODE_DIRECT, FALSE, 0u, 0u, 0u }   /* only when a signal was sent */
 };
 
 static const Com_RxPduConfigType int_com_rx_pdus[] = {
-    { PDU_ID_0, 8u, 100u },
-    { PDU_ID_1, 8u, 100u }
+    { PDU_ID_0, 8u, 100u, FALSE, 0u, 0u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },
+    { PDU_ID_1, 8u, 100u, FALSE, 0u, 0u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE }
 };
 
 static Com_ConfigType int_com_cfg;

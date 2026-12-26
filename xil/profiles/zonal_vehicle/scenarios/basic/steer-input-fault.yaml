@@ -1,0 +1,19 @@
+schema: xil.scenario/1
+name: steer-input-fault
+notes: >-
+  XP-51: in a turn one of the two steering sensors goes silent. SAFE_STOP within 100 ms, the steering command holds its
+  angle while the vehicle moves and goes to the centre once it stands (TSR-054, D3).
+verifies: [SG-003, TSR-054]
+duration_ms: 18000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 60}}
+  - {at_ms: 8000, do: driver.steer, with: {deg: 15}}
+  - {at_ms: 11000, do: driver.input_silent, with: {input: steer, sensor: 1}}
+  - {at_ms: 11050, do: driver.steer, with: {deg: -15}}
+expect:
+  - {check: state_kept, state: RUN, from_ms: 7000, to_ms: 11000}
+  - {check: state_reached, state: [SAFE_STOP, SHUTDOWN], after_ms: 11000, within_ms: 100}
+  - {check: signal_range, signal: Steer_Command.SteerAngleCmd, min: 14.5, max: 15.5, from_ms: 9000, to_ms: 11300}
+  - {check: signal_range, signal: truth.speed_mps, max: 0.01, from_ms: 15000}
+  - {check: signal_range, signal: Steer_Command.SteerAngleCmd, min: -0.01, max: 0.01, from_ms: 17000}
+  - {check: dtc_seen, number: 0xD006}

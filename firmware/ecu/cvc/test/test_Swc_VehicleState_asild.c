@@ -87,10 +87,18 @@ typedef uint8 Std_ReturnType;
 #define CVC_EVT_THERMAL_STOP      19u
 #define CVC_EVT_LIDAR_FAULT       20u
 #define CVC_EVT_DRIVE_LOST        21u
-#define CVC_EVT_COUNT             22u
+#define CVC_EVT_INPUT_DEGRADED    22u
+#define CVC_EVT_INPUT_FAULT       23u
+#define CVC_EVT_COUNT             24u
 
 /* SDP-03: inputs of the drive-lost check, the relay guard and the zone fault bits */
 #define CVC_SIG_MOTOR_CURRENT_MOTOR_ENABLE  36u
+#define CVC_SIG_DRIVER_INPUT_STEER_INPUT_STATUS  37u
+#define CVC_SIG_DRIVER_INPUT_BRAKE_INPUT_STATUS  38u
+#define DRIVERINPUT_OK            0u
+#define DRIVERINPUT_UNCONFIRMED   1u
+#define DRIVERINPUT_ONE_CHANNEL   2u
+#define DRIVERINPUT_FAULT         3u
 #define CVC_COM_RX_FZC_HEARTBEAT      0u
 #define CVC_COM_RX_SC_STATUS          2u
 #define CVC_COM_RX_MOTOR_CURRENT     12u
@@ -1729,6 +1737,28 @@ void test_SAFE_STOP_stays_while_turning_or_speed_unknown(void)
 }
 #endif
 
+#ifdef CVC_SAFE_STOP_AUTO_RECOVERY
+/** @verifies TSR-054, TSR-055 - the demonstration build does not go back to INIT with a faulty driver input */
+void test_SAFE_STOP_no_recovery_with_a_faulty_driver_input(void)
+{
+    const uint16 input[2] = { CVC_SIG_DRIVER_INPUT_STEER_INPUT_STATUS, CVC_SIG_DRIVER_INPUT_BRAKE_INPUT_STATUS };
+    uint8 i;
+
+    for (i = 0u; i < 2u; i++) {
+        setUp();
+        get_to_run();
+        mock_rte_signals[CVC_SIG_SC_RELAY_KILL]  = 1u;
+        mock_rte_signals[CVC_SIG_BATTERY_STATUS] = 2u;
+        mock_rte_signals[input[i]] = DRIVERINPUT_FAULT;
+        run_vsm(2000u);
+        TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+        mock_rte_signals[input[i]] = DRIVERINPUT_OK;
+        run_vsm(200u);
+        TEST_ASSERT_EQUAL_UINT8(CVC_STATE_INIT, Swc_VehicleState_GetState());
+    }
+}
+#endif
+
 /** @verifies SD-13 - a critical battery goes over DEGRADED, LIMP one cycle later */
 void test_Battery_critical_from_RUN_is_DEGRADED_first(void)
 {
@@ -1755,6 +1785,60 @@ void test_Heartbeat_loss_in_LIMP_is_SAFE_STOP(void)
         TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
         run_vsm(1u);
         TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+    }
+}
+
+/** @verifies TSR-054, TSR-055 - no usable input gives SAFE_STOP in the same cycle, from every driving state */
+void test_Driver_input_fault_is_SAFE_STOP(void)
+{
+    const uint16 input[2] = { CVC_SIG_DRIVER_INPUT_STEER_INPUT_STATUS, CVC_SIG_DRIVER_INPUT_BRAKE_INPUT_STATUS };
+    uint8 i;
+    uint8 from;
+
+    for (i = 0u; i < 2u; i++) {
+        for (from = CVC_STATE_RUN; from <= CVC_STATE_LIMP; from++) {
+            setUp();
+            get_to_run();
+            if (from != CVC_STATE_RUN) {
+                run_derating((from == CVC_STATE_LIMP) ? 50u : 75u, 2u);
+            }
+            TEST_ASSERT_EQUAL_UINT8(from, Swc_VehicleState_GetState());
+            mock_rte_signals[input[i]] = DRIVERINPUT_UNCONFIRMED;
+            run_vsm(1u);
+            TEST_ASSERT_EQUAL_UINT8(from, Swc_VehicleState_GetState());
+            mock_rte_signals[input[i]] = DRIVERINPUT_FAULT;
+            run_vsm(1u);
+            TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+        }
+    }
+}
+
+/** @verifies TSR-055 - one lost brake sensor gives DEGRADED and holds it */
+void test_One_brake_sensor_lost_is_DEGRADED(void)
+{
+    get_to_run();
+    mock_rte_signals[CVC_SIG_DRIVER_INPUT_BRAKE_INPUT_STATUS] = DRIVERINPUT_ONE_CHANNEL;
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    run_vsm(1000u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+}
+
+/** @verifies SD-14, TSR-053 - a faulty input blocks the start */
+void test_INIT_waits_for_the_driver_input(void)
+{
+    const uint16 input[2] = { CVC_SIG_DRIVER_INPUT_STEER_INPUT_STATUS, CVC_SIG_DRIVER_INPUT_BRAKE_INPUT_STATUS };
+    uint8 i;
+
+    for (i = 0u; i < 2u; i++) {
+        setUp();
+        mock_rte_signals[input[i]] = DRIVERINPUT_ONE_CHANNEL;
+        Swc_VehicleState_OnEvent(CVC_EVT_SELF_TEST_PASS);
+        run_vsm(CVC_INIT_HOLD_CYCLES + 100u);
+        TEST_ASSERT_EQUAL_UINT8(CVC_STATE_INIT, Swc_VehicleState_GetState());
+        mock_rte_signals[input[i]] = DRIVERINPUT_OK;
+        run_vsm(2u);
+        TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
     }
 }
 
@@ -2044,6 +2128,7 @@ int main(void)
 #ifdef CVC_SAFE_STOP_AUTO_RECOVERY
     RUN_TEST(test_SAFE_STOP_recovery_when_all_faults_clear);
     RUN_TEST(test_SAFE_STOP_no_recovery_when_fault_persists);
+    RUN_TEST(test_SAFE_STOP_no_recovery_with_a_faulty_driver_input);
     RUN_TEST(test_SAFE_STOP_recovery_counter_resets_on_fault);
 #else
     RUN_TEST(test_SAFE_STOP_never_returns_to_INIT);
@@ -2098,6 +2183,9 @@ int main(void)
     RUN_TEST(test_Heartbeat_fault_bits_ignored_when_stale);
     RUN_TEST(test_Heartbeat_loss_total_200ms);
     RUN_TEST(test_Heartbeat_loss_in_LIMP_is_SAFE_STOP);
+    RUN_TEST(test_Driver_input_fault_is_SAFE_STOP);
+    RUN_TEST(test_One_brake_sensor_lost_is_DEGRADED);
+    RUN_TEST(test_INIT_waits_for_the_driver_input);
     RUN_TEST(test_Silent_SC);
 
     return UNITY_END();
@@ -2112,6 +2200,7 @@ int main(void)
 #define STD_TYPES_H
 #define SWC_VEHICLESTATE_H
 #define SWC_CVCCOM_H
+#define SWC_DRIVERINPUT_H
 #define CVC_CFG_H
 #define RTE_H
 #define BSWM_H

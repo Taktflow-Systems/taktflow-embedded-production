@@ -724,6 +724,78 @@ The system shall not resume normal operation until a manual restart sequence is 
 
 ---
 
+### FSR-027: Driver Steering Input from Two Channels
+
+- **ASIL**: D
+- **Traces up**: SG-003
+- **Traces down**: TSR-053, TSR-054, TSR-056, TSR-057
+- **Safety mechanism**: SM-025
+- **Allocation**: CVC
+- **Verification method**: Test (unit test + SIL)
+- **Status**: draft
+
+The system shall derive the steering command from the driver's steering input measured by two independent channels.
+
+**Changed 2026-12-26 (XP-51)**: new requirement for the driver input (SD-29). Review of the new text by the safety owner is open.
+
+**Rationale**: A wrong or frozen single sensor would steer the vehicle without the driver asking. The limit of independence of the two channels is in DFA CCF-007.
+
+---
+
+### FSR-028: Driver Service Brake Input from Two Channels
+
+- **ASIL**: D
+- **Traces up**: SG-004, SG-005
+- **Traces down**: TSR-053, TSR-055, TSR-058
+- **Safety mechanism**: SM-025
+- **Allocation**: CVC
+- **Verification method**: Test (unit test + SIL)
+- **Status**: draft
+
+The system shall derive the service brake command from the driver's brake input measured by two independent channels.
+
+**Changed 2026-12-26 (XP-51)**: new requirement for the driver input (SD-29). Review of the new text by the safety owner is open.
+
+**Rationale**: Losing the brake request is the highest hazard of this input (SG-004).
+
+---
+
+### FSR-029: Safe-State Demand Has Priority over the Driver
+
+- **ASIL**: D
+- **Traces up**: SG-003, SG-004
+- **Traces down**: TSR-058
+- **Safety mechanism**: SM-026
+- **Allocation**: CVC
+- **Verification method**: Test (unit test + SIL)
+- **Status**: draft
+
+A safe-state brake demand shall have priority over the driver: the applied demand is never lower than the safe-state demand. In SAFE_STOP and SHUTDOWN the driver's steering input shall be ignored: the steering command holds while the vehicle moves and goes to the centre at standstill.
+
+**Changed 2026-12-26 (XP-51, SD-29 D3)**: new requirement. Review of the new text by the safety owner is open.
+
+**Rationale**: A driver who releases the brake or turns the wheel must not undo a safe state.
+
+---
+
+### FSR-030: No Drive Torque While the Driver Brakes
+
+- **ASIL**: B
+- **Traces up**: SG-004 (HE-021)
+- **Traces down**: TSR-059
+- **Safety mechanism**: SM-027
+- **Allocation**: CVC
+- **Verification method**: Test (unit test + SIL)
+- **Status**: draft
+
+While the driver brakes, the system shall request no drive torque.
+
+**Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
+
+**Rationale**: Drive torque against the brake lengthens the stopping distance.
+
+---
+
 ## 5. Requirements Traceability Summary
 
 ### 5.1 Safety Goal to FSR Mapping
@@ -732,9 +804,9 @@ The system shall not resume normal operation until a manual restart sequence is 
 |-------------|------|------|
 | SG-001 (Unintended acceleration/motion) | D | FSR-001, FSR-002, FSR-003, FSR-013, FSR-016, FSR-018, FSR-019, FSR-021, FSR-022, FSR-024, FSR-026 |
 | SG-002 (Loss of drive torque) | B | FSR-013, FSR-019, FSR-023, FSR-024 |
-| SG-003 (Unintended steering) | D | FSR-006, FSR-007, FSR-008, FSR-013, FSR-016, FSR-019, FSR-024 |
-| SG-004 (Loss of braking) | D | FSR-009, FSR-010, FSR-013, FSR-016, FSR-019, FSR-024, FSR-025 |
-| SG-005 (Unintended braking) | A | FSR-009, FSR-013, FSR-019, FSR-024 |
+| SG-003 (Unintended steering) | D | FSR-006, FSR-007, FSR-008, FSR-013, FSR-016, FSR-019, FSR-024, FSR-027, FSR-029 |
+| SG-004 (Loss of braking) | D | FSR-009, FSR-010, FSR-013, FSR-016, FSR-019, FSR-024, FSR-025, FSR-028, FSR-029, FSR-030 |
+| SG-005 (Unintended braking) | A | FSR-009, FSR-013, FSR-019, FSR-024, FSR-028 |
 | SG-006 (Motor protection) | A | FSR-004, FSR-005, FSR-013, FSR-019, FSR-024 |
 | SG-007 (Obstacle detection) | C | FSR-011, FSR-012, FSR-013, FSR-019, FSR-024 |
 | SG-008 (Independent monitoring) | C | FSR-013, FSR-014, FSR-015, FSR-016, FSR-017, FSR-018, FSR-019, FSR-020, FSR-024 |
@@ -743,7 +815,7 @@ The system shall not resume normal operation until a manual restart sequence is 
 
 | ECU | Allocated FSRs |
 |-----|---------------|
-| CVC (STM32G474RE) | FSR-001, FSR-002, FSR-003, FSR-013, FSR-014, FSR-017, FSR-018, FSR-019, FSR-020, FSR-023, FSR-024, FSR-025 |
+| CVC (STM32G474RE) | FSR-001, FSR-002, FSR-003, FSR-013, FSR-014, FSR-017, FSR-018, FSR-019, FSR-020, FSR-023, FSR-024, FSR-025, FSR-027, FSR-028, FSR-029, FSR-030 |
 | FZC (STM32G474RE) | FSR-006, FSR-007, FSR-008, FSR-009, FSR-010, FSR-011, FSR-012, FSR-013, FSR-014, FSR-017, FSR-020, FSR-023, FSR-024, FSR-025 |
 | RZC (STM32G474RE) | FSR-003, FSR-004, FSR-005, FSR-013, FSR-014, FSR-017, FSR-020, FSR-021, FSR-024, FSR-025 |
 | SC (TMS570LC43x) | FSR-013, FSR-015, FSR-016, FSR-017, FSR-020, FSR-022, FSR-023, FSR-024, FSR-026 |
@@ -752,11 +824,11 @@ The system shall not resume normal operation until a manual restart sequence is 
 
 | ASIL | Count | FSRs |
 |------|-------|------|
-| D | 14 | FSR-001, FSR-002, FSR-003, FSR-006, FSR-007, FSR-009, FSR-010, FSR-013, FSR-016, FSR-017, FSR-019, FSR-024, FSR-025, FSR-026 |
+| D | 17 | FSR-001, FSR-002, FSR-003, FSR-006, FSR-007, FSR-009, FSR-010, FSR-013, FSR-016, FSR-017, FSR-019, FSR-024, FSR-025, FSR-026, FSR-027, FSR-028, FSR-029 |
 | C | 7 | FSR-008, FSR-011, FSR-012, FSR-014, FSR-015, FSR-020, FSR-021, FSR-022 |
-| B | 2 | FSR-018, FSR-023 |
+| B | 3 | FSR-018, FSR-023, FSR-030 |
 | A | 2 | FSR-004, FSR-005 |
-| **Total** | **26** | |
+| **Total** | **30** | |
 
 ## 6. Open Items and Assumptions
 

@@ -337,12 +337,15 @@ void tearDown(void) { }
  * Helper: run N main cycles with given commanded angle and feedback
  * ================================================================== */
 
+/** Degrees as the bus carries them, 0.01 deg */
+#define STEER_CMD(deg)  ((uint32)(uint16)(sint16)((deg) * 100))
+
 static void run_cycles(sint16 cmd_angle, sint16 fb_angle, uint16 count)
 {
     uint16 i;
     for (i = 0u; i < count; i++) {
         /* Write commanded angle to RTE signal for Swc_Steering to read */
-        mock_rte_signals[FZC_SIG_STEER_CMD] = (uint32)((uint16)cmd_angle);
+        mock_rte_signals[FZC_SIG_STEER_CMD] = STEER_CMD(cmd_angle);
         /* Feedback angle arrives as 14-bit SPI raw from IoHwAb */
         mock_iohwab_angle = DEG_TO_RAW(fb_angle);
         Swc_Steering_MainFunction();
@@ -360,7 +363,7 @@ static void run_cycles_tracking(sint16 cmd_angle, uint16 count)
     for (i = 0u; i < count; i++) {
         sint16 cur_deg = 0;
         (void)Swc_Steering_GetAngle(&cur_deg);
-        mock_rte_signals[FZC_SIG_STEER_CMD] = (uint32)((uint16)cmd_angle);
+        mock_rte_signals[FZC_SIG_STEER_CMD] = STEER_CMD(cmd_angle);
         mock_iohwab_angle = DEG_TO_RAW(cur_deg);
         Swc_Steering_MainFunction();
     }
@@ -595,7 +598,7 @@ void test_Rate_limit_caps_increase(void)
     run_cycles(0, 0, 5u);
 
     /* Command jumps to +30 degrees — should be rate-limited */
-    mock_rte_signals[FZC_SIG_STEER_CMD] = (uint32)((uint16)((sint16)30));
+    mock_rte_signals[FZC_SIG_STEER_CMD] = STEER_CMD(30);
     mock_iohwab_angle = DEG_TO_RAW(0);
     Swc_Steering_MainFunction();
 
@@ -1263,6 +1266,51 @@ void test_SD10_out_of_range_counts(void)
     TEST_ASSERT_EQUAL_UINT32(FZC_STEER_OUT_OF_RANGE, mock_rte_signals[FZC_SIG_STEER_FAULT]);
 }
 
+/** Command in 0.01 deg, held until the output is there; the feedback follows */
+static uint16 duty_for(sint16 hundredths)
+{
+    uint16 i;
+    for (i = 0u; i < 200u; i++) {
+        sint16 deg = 0;
+        (void)Swc_Steering_GetAngle(&deg);
+        mock_rte_signals[FZC_SIG_STEER_CMD] = (uint32)(uint16)hundredths;
+        mock_iohwab_angle = DEG_TO_RAW(deg);
+        Swc_Steering_MainFunction();
+    }
+    return mock_pwm_last_duty;
+}
+
+/** @verifies SWR-FZC-007 -- the command is in 0.01 deg, signed, and tenths of a degree reach the servo */
+void test_XP51_command_scale(void)
+{
+    sint16 deg;
+    uint16 before = duty_for(-4500);
+
+    for (deg = -44; deg <= 45; deg++) {
+        uint16 half = duty_for((sint16)((deg * 100) - 50));
+        uint16 full = duty_for((sint16)(deg * 100));
+        TEST_ASSERT_TRUE(half > before);
+        TEST_ASSERT_TRUE(full > half);
+        TEST_ASSERT_EQUAL_UINT32(FZC_STEER_NO_FAULT, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+        before = full;
+    }
+    TEST_ASSERT_EQUAL_UINT16(FZC_STEER_PWM_CENTER_US, duty_for(0));
+}
+
+/** @verifies SWR-FZC-007 -- 45.00 deg is inside the range, 45.01 is not, on both sides */
+void test_XP51_command_range(void)
+{
+    static const sint16 edge[] = { 4500, -4500 };
+    uint8 i;
+    for (i = 0u; i < 2u; i++) {
+        setUp();
+        (void)duty_for(edge[i]);
+        TEST_ASSERT_EQUAL_UINT32(FZC_STEER_NO_FAULT, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+        (void)duty_for((sint16)((edge[i] > 0) ? (edge[i] + 1) : (edge[i] - 1)));
+        TEST_ASSERT_EQUAL_UINT32(FZC_STEER_OUT_OF_RANGE, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+    }
+}
+
 /** @verifies SWR-FZC-008 -- SD-10: a failed reading and a command out of range count together */
 void test_SD10_mixed_bad_cycles(void)
 {
@@ -1452,6 +1500,8 @@ int main(void)
     RUN_TEST(test_SD10_two_bad_readings_change_nothing);
     RUN_TEST(test_SD10_third_bad_reading_disables);
     RUN_TEST(test_SD10_out_of_range_counts);
+    RUN_TEST(test_XP51_command_scale);
+    RUN_TEST(test_XP51_command_range);
     RUN_TEST(test_SD10_mixed_bad_cycles);
     RUN_TEST(test_SD10_two_of_three_found_within_60ms);
     RUN_TEST(test_SD10_every_second_found_within_110ms);

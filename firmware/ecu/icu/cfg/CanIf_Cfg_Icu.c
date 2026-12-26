@@ -42,6 +42,7 @@ static const CanIf_RxPduConfigType icu_rx_pdu_config[] = {
     { 0x101u,  ICU_COM_RX_TORQUE_REQUEST,  8u, FALSE },
     { 0x102u,  ICU_COM_RX_STEER_COMMAND,  8u, FALSE },
     { 0x103u,  ICU_COM_RX_BRAKE_COMMAND,  8u, FALSE },
+    { 0x104u,  ICU_COM_RX_DRIVER_INPUT,  8u, FALSE },
     { 0x200u,  ICU_COM_RX_STEERING_STATUS,  8u, FALSE },
     { 0x201u,  ICU_COM_RX_BRAKE_STATUS,  8u, FALSE },
     { 0x210u,  ICU_COM_RX_BRAKE_FAULT,  4u, FALSE },

@@ -471,6 +471,76 @@ Safety runnables (priority 2) shall preempt QM runnables (priority 4). WCET anal
 
 ---
 
+### SSR-CVC-036: Driver Input Acquisition
+
+- **ASIL**: D
+- **Traces up**: TSR-053
+- **Traces down**: firmware/ecu/cvc/src/Swc_DriverInput.c:Swc_DriverInput_MainFunction(), firmware/bsw/ecual/IoHwAb/src/IoHwAb.c:IoHwAb_ReadDriverSteer(), IoHwAb_ReadDriverBrake()
+- **Verified by**: test_Steer_request_scale, test_Brake_request_scale, test_Not_fitted_reads_nothing (firmware/ecu/cvc/test/test_Swc_DriverInput_asild.c)
+- **Status**: draft
+
+The CVC software shall read the four driver input sensors every 10 ms, each through its own chip select on SPI1. The steering request is signed 0.01 deg, the brake request 0 to 100 percent. With `CVC_DRIVER_INPUT_FITTED` FALSE nothing is read: wheel centred, brake released, no fault.
+
+**Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
+
+---
+
+### SSR-CVC-037: Driver Input Plausibility and Validity
+
+- **ASIL**: D
+- **Traces up**: TSR-053, TSR-054, TSR-055
+- **Traces down**: firmware/ecu/cvc/src/Swc_DriverInput.c:Steer_Read(), Brake_Read(); firmware/ecu/cvc/src/Swc_VehicleState.c (events 22 and 23)
+- **Verified by**: test_Start_values_are_no_fault, test_No_configuration_is_a_fault, test_Steer_faults, test_Steer_limits_of_the_checks, test_Steer_single_samples_do_not_add_up, test_Steer_alternating_fault, test_Steer_stuck_sensor, test_Steer_small_drift_is_no_fault, test_Steer_held_wheel_is_not_stuck, test_Brake_one_sensor_lost, test_Brake_disagreement_takes_the_higher, test_Brake_one_wrong_sample, test_Brake_both_sensors_lost, test_Brake_steady_pedal_keeps_the_healthy_sensor, test_Brake_stuck_sensor, test_Brake_alternating_fault (test_Swc_DriverInput_asild.c); test_Driver_input_fault_is_SAFE_STOP, test_One_brake_sensor_lost_is_DEGRADED, test_INIT_waits_for_the_driver_input, test_SAFE_STOP_no_recovery_with_a_faulty_driver_input (test_Swc_VehicleState_asild.c)
+- **Status**: draft
+
+The CVC software shall check read status, range and channel difference of both inputs. A score per input rises by 2 for a faulty sample and falls by 1 for a good one, not below 0; 4 confirms the fault (two faulty samples in a row, or every second one for 50 ms). The brake has one score for the difference and one for no usable sensor. It shall publish a status per input (0 ok, 1 not confirmed, 2 one brake sensor lost or the two disagree, 3 fault). A steering fault holds the steering command and reports 0x00D006. A brake channel fault uses the highest value of all sensors that answer and are in range, and reports 0x00E206. Status 3 raises the event INPUT_FAULT (23, SAFE_STOP), status 2 the event INPUT_DEGRADED (22, DEGRADED). A confirmed fault stays until a restart. A status other than 0 blocks the start from INIT.
+
+**Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
+
+---
+
+### SSR-CVC-038: Steering Shaping
+
+- **ASIL**: C
+- **Traces up**: TSR-056, TSR-057
+- **Traces down**: firmware/ecu/cvc/src/Swc_DriverInput.c:Steer_Shape()
+- **Verified by**: test_Steer_limit_follows_the_speed, test_Steer_limit_without_speed, test_Steer_rate_in_every_state, test_Steer_tighter_limit_is_no_jump (test_Swc_DriverInput_asild.c); test_TX_steer_is_the_shaped_angle (test_Swc_CvcCom_asild.c)
+- **Status**: draft
+
+The CVC software shall apply, in this order: the angle limit from speed and state, the rate limit of the state, in both directions. The command is signed 0.01 deg. A speed that is not fresh counts as 3.35 m/s.
+
+**Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
+
+---
+
+### SSR-CVC-039: Arbitration of Driver and Safe State
+
+- **ASIL**: D
+- **Traces up**: TSR-058, FSR-029
+- **Traces down**: firmware/ecu/cvc/src/Swc_CvcCom.c:CvcCom_ArbitrateBrake(); firmware/ecu/cvc/src/Swc_DriverInput.c:Steer_Shape()
+- **Verified by**: test_Brake_release_rate, test_Brake_rising_request_is_not_limited, test_Brake_request_is_clamped, test_Arbitration_in_every_state, test_Safe_state_wins_over_the_driver (test_Swc_CvcCom_asild.c); test_Steer_holds_in_the_safe_state, test_Steer_ignored_in_init (test_Swc_DriverInput_asild.c)
+- **Status**: draft
+
+The CVC software shall send as brake command the maximum of the driver request and the safe-state demand (100 percent in INIT, SAFE_STOP and SHUTDOWN), with brake mode 2 for a safe-state demand, 1 for the driver and 0 for none. A rise is sent at once; a release is at most 2 percent per 10 ms. The command starts at 100 percent. In SAFE_STOP and SHUTDOWN the steering ignores the driver.
+
+**Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
+
+---
+
+### SSR-CVC-040: Torque Inhibit While Braking
+
+- **ASIL**: B
+- **Traces up**: TSR-059
+- **Traces down**: firmware/ecu/cvc/src/Swc_Pedal.c (PEDAL_BRAKE_INHIBIT_PCT)
+- **Verified by**: test_Driver_brake_cuts_the_torque, test_Torque_needs_release_after_driver_brake (test_Swc_Pedal_asild.c)
+- **Status**: draft
+
+The CVC software shall send torque request 0 in the same cycle in which the driver brake request is above 10 percent, and keep it 0 until the accelerator was in its dead zone once.
+
+**Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
+
+---
+
 ## 5. FZC — Front Zone Controller Software Safety Requirements
 
 ### SSR-FZC-001: Steering Angle Sensor SPI Read
@@ -581,6 +651,8 @@ If return-to-center fails (200 ms timeout without reaching center), the FZC soft
 
 The FZC software shall apply rate limiting to the steering angle command before converting to PWM. Each 10 ms cycle, the maximum permitted change shall be 0.3 degrees (30 degrees/second * 0.01 s). If the delta between the new command and the current position exceeds 0.3 degrees, the software shall clamp the output to current_position +/- 0.3 degrees. The software shall also clamp the absolute angle to -43 to +43 degrees (2-degree margin from mechanical stops at +/-45 degrees).
 
+**Changed 2026-12-26 (XP-51)**: the received command (CAN 0x102) is in 0.01 deg. The rate limit of the FZC is unchanged; the CVC limits both directions (TSR-057). Review of the new text by the safety owner is open.
+
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-FZC-007 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies rate limiting (0.3 deg/cycle) and absolute clamping (-43 to +43 deg). ASIL C is correct per TSR-014. Matches TSR-014 exactly. The rate clamp formula (current +/- 0.3) correctly implements the rate limit. The 2-degree margin from mechanical stops prevents servo stalling. Traces to Swc_Steering_RateLimit() are consistent. No gaps identified.
 <!-- HITL-LOCK END:COMMENT-BLOCK-SSR-FZC-007 -->
@@ -629,9 +701,11 @@ Upon brake system fault detection (PWM mismatch or servo non-response), the FZC 
 - **Verified by**: TC-FZC-019, TC-FZC-020, TC-FZC-021
 - **Status**: draft
 
-The FZC software shall maintain a timestamp of the last valid brake command CAN message reception (CAN ID 0x200, passing E2E check). If the elapsed time since the last valid message exceeds 100 ms, the software shall command maximum braking (100%, 2.0 ms pulse on TIM2). The auto-brake state shall be latching: release requires 5 consecutive valid CAN brake commands from the CVC with sequential E2E alive counters, confirming stable communication recovery. From initialization, and after the latch was released, until the next valid brake command the software shall command maximum braking without reporting a fault.
+The FZC software shall maintain a timestamp of the last valid brake command CAN message reception (CAN ID 0x103, passing E2E check; loss judged by the `Com` reception status; an invalid frame does not change the applied value). If the elapsed time since the last valid message exceeds 100 ms, the software shall command maximum braking (100%, 2.0 ms pulse on TIM2). The auto-brake state shall be latching: release requires 5 consecutive valid CAN brake commands from the CVC with sequential E2E alive counters, confirming stable communication recovery. From initialization, and after the latch was released, until the next valid brake command the software shall command maximum braking without reporting a fault.
 
 **Changed 2026-12-26 (SD-42)**: the timeout began only with the first command. Review of the new text by the safety owner is open.
+
+**Changed 2026-12-26 (XP-51)**: command ID 0x103 (was 0x200); reception status and invalid frames. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-FZC-010 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies auto-brake on 100 ms CAN timeout with latching 5-message recovery. ASIL D is correct per TSR-017. The 100 ms timeout and 5-message recovery match TSR-017. The E2E-validated timestamp ensures only valid messages reset the timeout. The TIM2 2.0 ms pulse for maximum braking is consistent with SSR-FZC-008. Traces to Swc_Brake_AutoBrake() are consistent. No gaps identified.
@@ -1562,26 +1636,33 @@ The SC software shall implement a standstill torque cross-plausibility check in 
 | TSR-050 | SSR-SC-016 |
 | TSR-051 | SSR-SC-017 |
 | TSR-052 | SSR-SC-018 |
+| TSR-053 | SSR-CVC-036, SSR-CVC-037 |
+| TSR-054 | SSR-CVC-037 |
+| TSR-055 | SSR-CVC-037 |
+| TSR-056 | SSR-CVC-038 |
+| TSR-057 | SSR-CVC-038 |
+| TSR-058 | SSR-CVC-039 |
+| TSR-059 | SSR-CVC-040 |
 
 ### 8.2 SSR Count per ECU
 
 | ECU | SSR Count | ASIL D Count | ASIL C Count | ASIL B Count | ASIL A Count |
 |-----|-----------|-------------|-------------|-------------|-------------|
-| CVC | 23 | 15 | 4 | 3 | 0 |
+| CVC | 28 | 18 | 5 | 4 | 0 |
 | FZC | 24 | 14 | 7 | 2 | 0 |
 | RZC | 17 | 7 | 4 | 0 | 5 |
 | SC | 18 | 8 | 8 | 1 | 0 |
-| **Total** | **82** | **44** | **23** | **6** | **5** |
+| **Total** | **87** | **47** | **24** | **7** | **5** |
 
 ### 8.3 ASIL Distribution
 
 | ASIL | Count | Percentage |
 |------|-------|-----------|
-| D | 44 | 54% |
-| C | 23 | 28% |
-| B | 6 | 7% |
+| D | 47 | 54% |
+| C | 24 | 28% |
+| B | 7 | 8% |
 | A | 5 | 6% |
-| **Total** | **82** | |
+| **Total** | **87** | |
 
 Note: Some SSRs may have slightly different ASIL counts due to multiple trace-up paths. The total reflects unique SSR IDs.
 

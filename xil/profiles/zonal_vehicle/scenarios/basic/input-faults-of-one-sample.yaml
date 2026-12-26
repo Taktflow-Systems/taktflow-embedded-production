@@ -1,0 +1,17 @@
+schema: xil.scenario/1
+name: input-faults-of-one-sample
+notes: >-
+  XP-51, review finding V1: each input has a sensor that is silent for one cycle. One bad sample is no fault (TSR-053):
+  the vehicle drives on, and the rules for healthy inputs go on judging.
+verifies: [TSR-053]
+duration_ms: 14000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 40}}
+  - {at_ms: 8000, do: driver.steer, with: {deg: 10}}
+  - {at_ms: 9500, do: driver.input_silent, with: {input: steer, sensor: 0}, for_ms: 10}
+  - {at_ms: 9800, do: driver.input_silent, with: {input: brake, sensor: 1}, for_ms: 10}
+expect:
+  - {check: state_kept, state: RUN, from_ms: 7000}
+  - {check: signal_range, signal: Steer_Command.SteerAngleCmd, min: 9.9, max: 10.1, from_ms: 8500}
+  - {check: signal_seen, signal: Driver_Input.SteerInputStatus, min: 1, after_ms: 9490, within_ms: 40}
+  - {check: no_dtc}

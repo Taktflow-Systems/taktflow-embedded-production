@@ -98,7 +98,7 @@ CAN IDs are assigned by safety priority. Lower CAN ID wins arbitration (higher p
 |----------|-------------|-------|
 | 0x002-0x00F | Future emergency messages | E.g., battery disconnect, thermal runaway |
 | 0x013-0x01F | Future ECU heartbeats | Up to 13 additional ECUs |
-| 0x104-0x10F | Future control commands | E.g., lighting commands, HVAC |
+| 0x105-0x10F | Future control commands (0x104 used by Driver_Input since XP-51) | E.g., lighting commands, HVAC |
 | 0x230-0x2FF | Future status messages | Sensor expansion |
 | 0x310-0x34F | Future sensor channels | E.g., IMU, GPS |
 | 0x410-0x4FF | Future body functions | Window, mirror, seat |
@@ -117,6 +117,7 @@ CAN IDs are assigned by safety priority. Lower CAN ID wins arbitration (higher p
 | 0x101 | Torque_Request | CVC | RZC | 8 | 10 | Yes | D | 0x06 |
 | 0x102 | Steer_Command | CVC | FZC | 8 | 10 | Yes | D | 0x07 |
 | 0x103 | Brake_Command | CVC | FZC | 8 | 10 | Yes | D | 0x08 |
+| 0x104 | Driver_Input | CVC | ICU | 8 | 10 | No | QM | -- |
 | 0x200 | Steering_Status | FZC | CVC, SC, ICU | 8 | 20 | Yes | D | 0x09 |
 | 0x201 | Brake_Status | FZC | CVC, SC, ICU | 8 | 20 | Yes | D | 0x0A |
 | 0x210 | Brake_Fault | FZC | CVC, SC | 4 | Event | Yes | D | 0x0B |
@@ -274,6 +275,20 @@ All signals use **little-endian** (Intel) byte order. Bit numbering follows the 
 <!-- HITL-LOCK START:COMMENT-BLOCK-CAN-006 -->
 **HITL Review (An Dao) -- Reviewed: 2026-02-26:** The four control messages (Vehicle_State 0x100, Torque_Request 0x101, Steer_Command 0x102, Brake_Command 0x103) form a coherent control group all transmitted by CVC at 10 ms. Torque_Request carries both 14-bit pedal sensor values (PedalPosition1/2), enabling the RZC to independently verify pedal plausibility -- this is a strong defensive design per SYS-001. Steer_Command includes both the angle command and rate limit, allowing the FZC to enforce rate limiting locally. Brake_Command includes a BrakeMode enum (release/normal/emergency/auto) for differentiated braking. All four messages are ASIL D with E2E protection. Vehicle_State carries a 12-bit FaultMask plus TorqueLimit and SpeedLimit, providing a centralized derating broadcast. The 30 ms E2E timeout on control messages means 3 missed cycles trigger safe default -- tight but appropriate for 10 ms period. **Why:** Separating control commands by actuator subsystem (torque, steering, brake) follows the automotive pattern of one command message per actuator and enables independent timeout handling per subsystem. **Tradeoff:** Sending all 4 control messages every 10 ms generates the highest bus load contribution (~52 kbps combined), but this is acceptable at 24% total utilization. **Alternative:** Combining all control commands into a single 8-byte message would halve the control-path bus load but would force all actuators to share a single E2E timeout and would not fit all signals in 6 bytes of payload.
 <!-- HITL-LOCK END:COMMENT-BLOCK-CAN-006 -->
+
+### 6.8a Driver_Input (0x104) -- DLC 8 (No E2E)
+
+| Signal | Start Bit | Length | Factor | Offset | Unit | Min | Max | Init | Description |
+|--------|-----------|--------|--------|--------|------|-----|-----|------|-------------|
+| SteerRequest | 0 | 16 | 0.01 | 0 | deg | -45.00 | 45.00 | 0 | Driver steering request before shaping, signed |
+| BrakeRequest | 16 | 8 | 1 | 0 | % | 0 | 100 | 0 | Driver brake request |
+| SteerInputStatus | 24 | 4 | 1 | 0 | enum | 0 | 3 | 0 | 0=ok, 1=not confirmed, 3=fault |
+| BrakeInputStatus | 28 | 4 | 1 | 0 | enum | 0 | 3 | 0 | 0=ok, 1=not confirmed, 2=one channel lost or the two disagree, 3=fault |
+| Reserved | 32 | 32 | -- | -- | -- | -- | -- | 0 | Reserved |
+
+Sent by the CVC every 10 ms for display and test only. No ECU controls with it, so it carries no E2E protection.
+
+**Changed 2026-12-26 (XP-51)**: new message. Review of the new text by the safety owner is open.
 
 ### 6.9 Steering_Status (0x200) -- DLC 8
 
@@ -618,6 +633,7 @@ Total bits per frame = 47 + (8 * DLC). Including worst-case bit stuffing (1 stuf
 | 0x101 | Torque Request | 8 | 10 | 135 | 100 | 13,500 |
 | 0x102 | Steer Command | 8 | 10 | 135 | 100 | 13,500 |
 | 0x103 | Brake Command | 8 | 10 | 135 | 100 | 13,500 |
+| 0x104 | Driver Input | 8 | 10 | 135 | 100 | 13,500 |
 | 0x200 | Steering Status | 8 | 20 | 135 | 50 | 6,750 |
 | 0x201 | Brake Status | 8 | 20 | 135 | 50 | 6,750 |
 | 0x210 | Brake Fault (event, assume 1/s) | 4 | 1000 | 95 | 1 | 95 |
@@ -634,7 +650,9 @@ Total bits per frame = 47 + (8 * DLC). Including worst-case bit stuffing (1 stuf
 | 0x402 | Door Lock (event, 1/s) | 2 | 1000 | 75 | 1 | 75 |
 | 0x500 | DTC Broadcast (event, 1/s) | 8 | 1000 | 135 | 1 | 135 |
 | | | | | | | |
-| | **Total (worst-case)** | | | | | **128,445** |
+| | **Total (worst-case)** | | | | | **141,945** |
+
+**Changed 2026-12-26 (XP-51)**: Driver_Input added, total 128,445 to 141,945 bits/s. Review of the new text by the safety owner is open.
 
 **Changed 2026-12-25 (SD-02)**: heartbeats 50 ms to 20 ms, total 119,895 to 128,445 bits/s. Review of the new text by
 the safety owner is open.
@@ -644,10 +662,10 @@ the safety owner is open.
 | Metric | Value |
 |--------|-------|
 | Total bus bandwidth | 500,000 bits/s |
-| Worst-case bus load (all messages, E-stop active) | 128,445 bits/s |
-| **Worst-case utilization** | **25.7%** |
-| Typical bus load (E-stop inactive, events rare) | ~118,500 bits/s |
-| **Typical utilization** | **23.7%** |
+| Worst-case bus load (all messages, E-stop active) | 141,945 bits/s |
+| **Worst-case utilization** | **28.4%** |
+| Typical bus load (E-stop inactive, events rare) | ~132,000 bits/s |
+| **Typical utilization** | **26.4%** |
 | Design target | < 50% |
 | ASIL D budget (safety messages only) | < 30% |
 | Safety message load only (0x001-0x302) | ~125,950 bits/s = 25.2% |
@@ -768,6 +786,7 @@ All worst-case latencies are well within their respective budgets.
 | 0x101 | Torque_Request | 8 | 10 ms | Yes | 0x06 |
 | 0x102 | Steer_Command | 8 | 10 ms | Yes | 0x07 |
 | 0x103 | Brake_Command | 8 | 10 ms | Yes | 0x08 |
+| 0x104 | Driver_Input | 8 | 10 ms | No | -- |
 | 0x350 | Body_Control_Cmd | 4 | 100 ms | No | -- |
 | 0x7E8 | UDS_Resp_CVC | 8 | On-demand | No | -- |
 
@@ -842,6 +861,8 @@ The ICU listens to all messages on the bus for dashboard display purposes. No CA
 | SYS-014 (Brake command) | 0x103 (BrakeCommand) |
 | SYS-015 (Brake monitoring) | 0x201 (BrakeStatus), 0x210 (BrakeFault) |
 | SYS-018 (Lidar sensing) | 0x220 (LidarDistance) |
+| SYS-057 (Driver steering input) | 0x102 (SteerCommand), 0x104 (DriverInput) |
+| SYS-058 (Driver brake input) | 0x103 (BrakeCommand), 0x104 (DriverInput) |
 | SYS-021 (Heartbeat TX) | 0x010, 0x011, 0x012 |
 | SYS-022 (Heartbeat timeout) | SC monitors 0x010, 0x011, 0x012 |
 | SYS-023 (Cross-plausibility) | SC monitors 0x100, 0x301 |
