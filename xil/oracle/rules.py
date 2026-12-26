@@ -174,6 +174,7 @@ class Excuser:
         self.messages, self.actions, self.protected = ctx.messages, actions, protected
         self.boot_us, self.settle_us = ctx.boot_ms * 1000, ctx.settle_ms * 1000
         self.until: dict[str, int] = {}
+        self.booted: dict[str, int] = {}  # message -> when its sender has started again
         self.delays: list[tuple[int, int, list[str]]] = []  # end, ms, messages
 
     def feed(self, item: Frame | Event) -> list[str]:
@@ -188,13 +189,18 @@ class Excuser:
         for name in names:
             recover = 2 * self.messages[name].period_ms * 1000
             if action == "node.restart":
-                end = item.t_us + int(args.get("off_ms") or 0) * 1000 + self.boot_us + recover
+                self.booted[name] = item.t_us + int(args.get("off_ms") or 0) * 1000 + self.boot_us
+                end = self.booted[name] + recover
             elif not for_us:
                 end = _FOREVER
             else:
                 end = item.t_us + for_us + recover
                 if action == "node.kill":
                     end += self.boot_us
+                    self.booted[name] = end - recover
+                elif action == "node.freeze":  # a freeze during the start leaves the rest of the start for later
+                    end += max(self.booted.get(name, 0) - item.t_us, 0)
+                    self.booted[name] = end - recover
                 elif action == "bus.flood":
                     end += self.settle_us
                 elif action == "bus.delay":
