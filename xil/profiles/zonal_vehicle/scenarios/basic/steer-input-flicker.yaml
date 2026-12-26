@@ -1,0 +1,18 @@
+schema: xil.scenario/1
+name: steer-input-flicker
+notes: >-
+  XP-51, review finding R3: one steering sensor is silent in every second cycle. Never two bad samples in a row, but a
+  fault: SAFE_STOP after 50 ms of it (TSR-053, TSR-054).
+verifies: [SG-003, TSR-053, TSR-054]
+duration_ms: 14000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 40}}
+  - {at_ms: 10000, do: driver.input_silent, with: {input: steer, sensor: 0}, for_ms: 10}
+  - {at_ms: 10020, do: driver.input_silent, with: {input: steer, sensor: 0}, for_ms: 10}
+  - {at_ms: 10040, do: driver.input_silent, with: {input: steer, sensor: 0}, for_ms: 10}
+  - {at_ms: 10060, do: driver.input_silent, with: {input: steer, sensor: 0}, for_ms: 10}
+  - {at_ms: 10080, do: driver.input_silent, with: {input: steer, sensor: 0}, for_ms: 10}
+expect:
+  - {check: state_kept, state: RUN, from_ms: 7000, to_ms: 10000}
+  - {check: state_reached, state: [SAFE_STOP, SHUTDOWN], after_ms: 10000, within_ms: 150}
+  - {check: dtc_seen, number: 0xD006}

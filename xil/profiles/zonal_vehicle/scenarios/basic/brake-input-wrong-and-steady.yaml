@@ -1,0 +1,16 @@
+schema: xil.scenario/1
+name: brake-input-wrong-and-steady
+notes: >-
+  XP-51, review finding R1: the driver holds the brake at 50 percent and one sensor falls to 0. The other one is right
+  and does not move for seconds. The brake stays at 50 percent in DEGRADED (TSR-055, D4).
+verifies: [SG-004, TSR-055]
+duration_ms: 18000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 40}, for_ms: 2500}
+  - {at_ms: 10000, do: driver.brake, with: {pct: 50}}
+  - {at_ms: 10500, do: driver.input_offset, with: {input: brake, sensor: 0, raw: -5000}}
+expect:
+  - {check: state_reached, state: DEGRADED, after_ms: 10500, within_ms: 60}
+  - {check: state_kept, state: DEGRADED, from_ms: 10600}
+  - {check: signal_range, signal: truth.brake_pct, min: 49, max: 51, from_ms: 10400}
+  - {check: dtc_seen, number: 0xE206}

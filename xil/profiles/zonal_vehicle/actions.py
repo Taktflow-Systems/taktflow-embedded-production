@@ -6,7 +6,8 @@ gateway/fault_inject/pedal_udp.py): a 14 bit pedal angle, 0xE500 to press the em
 release it. A for_ms ends a pedal value with pedal 0 and a pressed stop with its release.
 env.obstacle reaches the FZC lidar through FZC_Virtual_Sensors.
 Steering wheel and brake pedal have two sensors each, port 9101: one byte sensor (0, 1 steering, 2, 3 brake), then
-its raw value, low byte first; above 14 bits the sensor does not answer. Calibration as in Swc_DriverInput.c.
+its raw value, low byte first; above 14 bits the sensor does not answer. Calibration and the 5 degrees or 5 percent
+that two sensors may differ are written out here from SSR-CVC-037, not taken from Swc_DriverInput.c.
 """
 
 from __future__ import annotations
@@ -25,6 +26,7 @@ INPUT_PORT = 9101
 DRIVER_ACTIONS = frozenset({"driver.pedal", "driver.estop", "driver.steer", "driver.brake", "driver.input_offset",
                             "driver.input_silent", "driver.input_stuck"})
 INPUTS = ("steer", "brake")
+_VALID = {"steer": (1342, 15042, 750), "brake": (900, 11100, 500)}  # lowest, highest, largest difference
 _FULL_SCALE, _SILENT = 0x3FFF, 0xFFFF
 _REPEAT_US = 100_000  # a CVC that restarts finds the sensors where they are
 
@@ -88,6 +90,7 @@ class Inputs:
         self._faults: dict[tuple[str, int], tuple[str, float, int | None]] = {}  # sensor -> kind, value, end
         self._sent: dict[int, int] = {}
         self._repeated_us = 0
+        self._was_bad = dict.fromkeys(INPUTS, False)
 
     def apply(self, stimulus: Stimulus, now_us: int) -> None:
         action, args = stimulus.action, dict(stimulus.args)
@@ -110,6 +113,32 @@ class Inputs:
         name, sensor = args["input"], int(args["sensor"])
         self._faults[name, sensor] = (kind, args["raw"] if kind == "offset" else input_raw(name, self.wish[name]), end)
 
+    def raw(self, name: str, sensor: int) -> int:
+        """What this sensor says now."""
+        raw = input_raw(name, self.wish[name])
+        kind, value, _ = self._faults.get((name, sensor), ("", 0, None))
+        if kind == "silent":
+            return _SILENT
+        return min(_FULL_SCALE, max(0, round(raw + value if kind == "offset" else value))) if kind else raw
+
+    def usable(self, name: str) -> list[int]:
+        low, high, _ = _VALID[name]
+        return [raw for raw in (self.raw(name, sensor) for sensor in (0, 1)) if low <= raw <= high]
+
+    def bad(self, name: str) -> bool:
+        """A fault the CVC has to find: a sensor without a valid value, or two that differ too much."""
+        usable = self.usable(name)
+        return len(usable) < 2 or abs(usable[0] - usable[1]) > _VALID[name][2]
+
+    def truth(self) -> dict[str, float]:
+        steer, brake = self.usable("steer"), self.usable("brake")
+        return {"driver_steer_deg": self.wish["steer"], "driver_brake_pct": self.wish["brake"],
+                "steer_input_deg": (sum(steer) / len(steer) - 8192) / 150 if steer else 0.0,
+                "steer_input_bad": float(self.bad("steer")), "steer_input_was_bad": float(self._was_bad["steer"]),
+                "brake_input_pct": min(100.0, max(0.0, (max(brake) - 1000) / 100)) if brake else 0.0,
+                "brake_inputs_usable": float(len(brake)),
+                "brake_input_bad": float(self.bad("brake")), "brake_input_was_bad": float(self._was_bad["brake"])}
+
     def frames(self, t_us: int) -> list[bytes]:
         """The datagrams of this instant: what changed, and every 100 ms all that is not at rest."""
         for name, end in list(self._wish_ends.items()):
@@ -117,18 +146,14 @@ class Inputs:
                 del self._wish_ends[name]
                 self.wish[name] = 0.0
         self._faults = {key: fault for key, fault in self._faults.items() if fault[2] is None or t_us < fault[2]}
+        self._was_bad = {name: was or self.bad(name) for name, was in self._was_bad.items()}
         repeat = t_us - self._repeated_us >= _REPEAT_US
         if repeat:
             self._repeated_us = t_us
         out = []
         for channel in range(4):
             name, sensor = INPUTS[channel // 2], channel % 2
-            raw, rest = input_raw(name, self.wish[name]), input_raw(name, 0)
-            kind, value, _ = self._faults.get((name, sensor), ("", 0, None))
-            if kind == "silent":
-                raw = _SILENT
-            elif kind:
-                raw = min(_FULL_SCALE, max(0, round(raw + value if kind == "offset" else value)))
+            raw, rest = self.raw(name, sensor), input_raw(name, 0)
             if raw != self._sent.get(channel, rest) or (repeat and raw != rest):
                 self._sent[channel] = raw
                 out.append(struct.pack("<BH", channel, raw))
@@ -147,8 +172,8 @@ class Driver:
         self._inputs = Inputs()
 
     def truth(self) -> dict[str, float]:
-        """What the driver really does, whatever the sensors say."""
-        return {"driver_steer_deg": self._inputs.wish["steer"], "driver_brake_pct": self._inputs.wish["brake"]}
+        """What the driver really does, and what the sensors say about it, before the CVC judges them."""
+        return self._inputs.truth()
 
     def apply(self, engine: Engine, stimulus: Stimulus) -> None:
         action, args = stimulus.action, dict(stimulus.args)

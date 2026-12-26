@@ -1628,7 +1628,8 @@ class RateLimit(Rule):
     """While a condition holds, a signal moves by at most per_s for each second since a reference value, plus margin.
 
     The reference is taken anew every window_ms; without window_ms it is the value at the start of the condition, so
-    per_s 0 says that the signal stands still."""
+    per_s 0 says that the signal stands still. Two samples in a row are held to the same formula: a window alone lets
+    a jump of per_s * window_ms pass."""
 
     REQUIRED = {"while", "signal", "per_s", "margin"}
     OPTIONAL = {"window_ms", "excused_by"}
@@ -1640,6 +1641,7 @@ class RateLimit(Rule):
         self.excuses = Excuses(spec.get("excused_by", []), ctx, where, 0)
         self.values: dict[str, float] = {}
         self.reference: tuple[int, float] | None = None
+        self.previous: tuple[int, float] | None = None
         self.entered, self.checked, self.bad = False, 0, None
 
     def feed(self, item, signals):
@@ -1657,14 +1659,16 @@ class RateLimit(Rule):
             return
         value = self.values[self.key]
         if self.reference is None:
-            self.reference = (t, value)
+            self.reference = self.previous = (t, value)
             return
-        since, start = self.reference
         self.checked += 1
-        if abs(value - start) > self.per_s * (t - since) / 1e6 + self.margin and self.bad is None:
-            self.bad = self.verdict(Status.FAIL, t, f"{self.key} went from {start} to {value} in {(t - since) / 1000} ms",
-                                    evidence=dict(self.values, since_us=since))
-        if t - since >= self.window_us:
+        for since, start in (self.reference, self.previous):
+            if abs(value - start) > self.per_s * (t - since) / 1e6 + self.margin and self.bad is None:
+                self.bad = self.verdict(Status.FAIL, t,
+                                        f"{self.key} went from {start} to {value} in {(t - since) / 1000} ms",
+                                        evidence=dict(self.values, since_us=since))
+        self.previous = (t, value)
+        if t - self.reference[0] >= self.window_us:
             self.reference = (t, value)
 
     def finish(self, t_us):

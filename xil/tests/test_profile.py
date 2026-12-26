@@ -250,7 +250,9 @@ def test_wheel_and_brake_reach_their_two_sensors_each_and_go_back_after_their_ti
     out, wish = inputs_at((0, 10, 20, 30, 40), (10, Stimulus("driver.steer", {"deg": -10}, for_ms=20)),
                           (20, Stimulus("driver.brake", {"pct": 30})))
     assert out == [{}, {0: 6692, 1: 6692}, {2: 4000, 3: 4000}, {0: 8192, 1: 8192}, {}]
-    assert wish == {"driver_steer_deg": 0.0, "driver_brake_pct": 30.0}
+    assert wish == {"driver_steer_deg": 0.0, "driver_brake_pct": 30.0, "steer_input_deg": 0.0, "steer_input_bad": 0.0,
+                    "steer_input_was_bad": 0.0, "brake_input_pct": 30.0, "brake_inputs_usable": 2.0,
+                    "brake_input_bad": 0.0, "brake_input_was_bad": 0.0}
 
 
 def test_what_is_not_at_rest_is_said_again_for_a_cvc_that_restarted():
@@ -265,6 +267,28 @@ def test_a_faulty_input_sensor_leaves_the_other_one_and_the_truth_alone():
                           (40, Stimulus("driver.input_offset", {"input": "steer", "sensor": 0, "raw": -12000})))
     assert out == [{}, {1: 0xFFFF}, {1: 8192}, {3: 3000}, {0: 0}]
     assert wish["driver_brake_pct"] == 20.0
+
+
+@pytest.mark.parametrize("stimuli, wanted", [
+    ([("driver.steer", {"deg": 10}), ("driver.input_offset", {"input": "steer", "sensor": 0, "raw": 750})],
+     {"steer_input_deg": 12.5, "steer_input_bad": 0, "steer_input_was_bad": 0}),
+    ([("driver.input_offset", {"input": "steer", "sensor": 0, "raw": 751})], {"steer_input_bad": 1, "steer_input_was_bad": 1}),
+    ([("driver.input_silent", {"input": "steer", "sensor": 1}), ("driver.steer", {"deg": -20})],
+     {"steer_input_deg": -20, "steer_input_bad": 1}),
+    ([("driver.input_stuck", {"input": "brake", "sensor": 1}), ("driver.brake", {"pct": 50})],
+     {"brake_input_pct": 50, "brake_inputs_usable": 2, "brake_input_bad": 1}),
+    ([("driver.brake", {"pct": 50}), ("driver.input_offset", {"input": "brake", "sensor": 0, "raw": 12000})],
+     {"brake_input_pct": 50, "brake_inputs_usable": 1, "brake_input_bad": 1}),
+    ([("driver.input_silent", {"input": "brake", "sensor": n}) for n in (0, 1)],
+     {"brake_input_pct": 0, "brake_inputs_usable": 0, "brake_input_bad": 1})])
+def test_the_truth_says_what_the_input_sensors_say(stimuli, wanted):
+    _, got = inputs_at((0, 10, 20), *((10, Stimulus(action, args)) for action, args in stimuli))
+    assert {key: got[key] for key in wanted} == wanted
+
+
+def test_an_input_fault_that_is_over_was_there():
+    _, got = inputs_at((0, 10, 20, 30, 40), (10, Stimulus("driver.input_silent", {"input": "brake", "sensor": 0}, for_ms=10)))
+    assert (got["brake_input_bad"], got["brake_input_was_bad"], got["steer_input_was_bad"]) == (0, 1, 0)
 
 
 @pytest.mark.parametrize("action, args", [

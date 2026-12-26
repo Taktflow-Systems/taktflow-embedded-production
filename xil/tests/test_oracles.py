@@ -344,17 +344,32 @@ def motion_streams(name):
                 OPEN: (order, 4500), NA: (run + steer(20, 4500, lambda t: 20), 4500)}
     if name == "steering_follows_driver":
         def turned(angle, wish=-10.0):
-            return [*run, *held(20, 5000, driver_steer_deg=wish), *steer(20, 5000, lambda t: angle)]
+            return [*run, *held(20, 5000, steer_input_deg=wish, steer_input_was_bad=0.0), *steer(20, 5000, lambda t: angle)]
         return {PASS: (turned(-10), 5000), FAIL: (turned(0), 5000), OPEN: (turned(0)[:3], 200),
                 NA: (turned(0, wish=30.0), 5000)}
-    if name == "brake_input_fault_reaction":
-        silent = [mode(900, RUN), stimulus(1000, "driver.input_silent", input="brake", sensor=0)]
-        return {PASS: (silent + [mode(1040, DEGRADED)], 1500), FAIL: (silent + [mode(1100, RUN)], 1500),
-                OPEN: (silent, 1050), NA: ([mode(900, RUN)], 1500)}
+    if name == "steering_follows_driver_to_the_limit":
+        def bent(angle, wish=-35.0, speed=1.0):
+            return [*run, *held(20, 7000, steer_input_deg=wish, steer_input_was_bad=0.0, speed_mps=speed),
+                    *steer(20, 7000, lambda t: angle)]
+        return {PASS: (bent(-35), 7000), FAIL: (bent(-25), 7000), OPEN: (bent(-25)[:3], 200), NA: (bent(-15, speed=3.35), 7000)}
+    if name in ("steering_input_healthy", "brake_input_healthy"):
+        which = name.partition("_")[0].removesuffix("ing")
+        def said(status, was_bad=0.0):
+            return [*held(20, 500, **{f"{which}_input_was_bad": was_bad}),
+                    frame(400, "Driver_Input", **{f"{which.capitalize()}InputStatus": status})]
+        return {PASS: (said(1), 500), FAIL: (said(2), 500), OPEN: (said(2)[:3], 500), NA: (said(2, 1.0), 500)}
+    if name in ("steering_input_fault_reaction", "brake_inputs_lost_reaction", "brake_input_fault_reaction"):
+        key, good, bad = (("brake_inputs_usable", 2.0, 0.0) if name == "brake_inputs_lost_reaction" else
+                          (f"{name.partition('_')[0].removesuffix('ing')}_input_bad", 0.0, 1.0))
+        base = [mode(900, RUN), truth(900, **{key: good})]
+        found = base + held(1000, 1500, **{key: bad})
+        return {PASS: (found + [mode(1040, DEGRADED if name == "brake_input_fault_reaction" else SAFE_STOP)], 1500),
+                FAIL: (found + [mode(1200, RUN)], 1500), OPEN: (base + held(1000, 1040, **{key: bad}), 1045),
+                NA: (base + held(1000, 1010, **{key: bad}) + held(1020, 1500, **{key: good}), 1500)}
     if name in ("driver_brake_commanded", "no_unrequested_brake_command"):
         wish, bad = (40.0, 10) if name == "driver_brake_commanded" else (0.0, 40)
         def pressed(command, pct=wish):
-            return run + [*held(20, 1500, driver_brake_pct=pct), *commands(100, 1500, command)]
+            return run + [*held(20, 1500, brake_input_pct=pct, brake_inputs_usable=1.0), *commands(100, 1500, command)]
         return {PASS: (pressed(wish), 1500), FAIL: (pressed(bad), 1500), OPEN: (pressed(bad)[:3], 60),
                 NA: (pressed(bad, 0.0 if wish else 40.0), 1500)}
     if name == "safe_state_brake_wins":
@@ -362,8 +377,8 @@ def motion_streams(name):
                 NA: (run + commands(50, 300, 40), 300)}
     if name == "brake_cuts_torque":
         def braked(asked_after, release=(), pct=50.0):
-            return [stimulus(500, "driver.pedal", pct=40), *held(1000, 1500, driver_brake_pct=pct), *release,
-                    truth(1510, driver_brake_pct=0.0), *(frame(t, "Torque_Request", Command_pct=0) for t in (1100, 1400)),
+            return [stimulus(500, "driver.pedal", pct=40), *held(1000, 1500, driver_brake_pct=pct, brake_input_pct=pct), *release,
+                    truth(1510, driver_brake_pct=0.0, brake_input_pct=0.0), *(frame(t, "Torque_Request", Command_pct=0) for t in (1100, 1400)),
                     frame(2000, "Torque_Request", Command_pct=asked_after)]
         return {PASS: (braked(30, [stimulus(1505, "driver.pedal", pct=0)]), 2100), FAIL: (braked(30), 2100),
                 OPEN: (braked(30)[:3], 1030), NA: (braked(30, pct=5.0), 2100)}
@@ -371,6 +386,11 @@ def motion_streams(name):
         base = [mode(40, RUN), truth(40, brake_pct=0.0), *commands(50, 1000, 0)]
         return {PASS: (base + held(1010, 1160, brake_pct=0.0) + held(1165, 1400, brake_pct=20.0), 1400),
                 FAIL: (base + held(1010, 1400, brake_pct=0.0), 1400), OPEN: (base + held(1010, 1140, brake_pct=0.0), 1140),
+                NA: (base, 1010)}
+    if name == "lost_brake_command_full":
+        base = [mode(40, RUN), truth(40, brake_pct=30.0), *commands(50, 1000, 30)]
+        return {PASS: (base + held(1010, 1590, brake_pct=30.0) + held(1600, 1900, brake_pct=100.0), 1900),
+                FAIL: (base + held(1010, 1900, brake_pct=30.0), 1900), OPEN: (base + held(1010, 1400, brake_pct=30.0), 1400),
                 NA: (base, 1010)}
     if name == "relay_stays_open":
         def relay(*values):
@@ -398,7 +418,7 @@ DERIVED = ("cvc_heartbeat_loss", "fzc_heartbeat_loss", "rzc_heartbeat_loss", "em
            "emergency_stop_broadcast", "overcurrent_cutoff", "overtemperature_cutoff", "steering_fault_reaction",
            "brake_fault_reaction", "brake_fault_event_reaction", "no_torque_in_safe_state", "no_torque_with_open_relay")
 SECOND_LINE = ("sc_hang_relay_open", "brake_fault_backup",  # their limits come from the remaining path
-               "steering_input_fault_reaction")  # and this one from TSR-054
+               "steering_input_fault_reaction", "brake_inputs_lost_reaction")  # and these from TSR-054 and TSR-055
 
 
 def obstacle(distance, brake, end_ms=2000, relay=1, speed=0.0):
@@ -409,7 +429,8 @@ def obstacle(distance, brake, end_ms=2000, relay=1, speed=0.0):
 
 def streams(name):
     spec = SPECS[name]
-    if name not in OLD_STREAMS + DERIVED + SECOND_LINE:
+    if name not in OLD_STREAMS + DERIVED + SECOND_LINE or name in (
+            "steering_input_fault_reaction", "brake_inputs_lost_reaction"):
         return motion_streams(name)
     if spec["kind"] == "reaction":
         return reaction_streams(spec)
@@ -428,6 +449,33 @@ def test_every_vehicle_rule_judges_its_streams(name, status):
 def test_every_rule_can_pass_fail_and_stay_unjudged():
     for name in SPECS:
         assert {PASS, FAIL, OPEN} <= set(streams(name)), name
+
+
+def test_a_jump_inside_the_window_of_a_rate_limit_is_found():
+    """XP-51 R4: 200 ms at 30 degrees a second allow 6 degrees, but not in one cycle."""
+    for at in (30, 200, 420):
+        items = [mode(10, RUN), *steer(20, 1000, lambda t, at=at: 0 if t < at else 6)]
+        assert rule("steering_rate_in_run", items, 1000) is FAIL, at
+
+
+def test_a_missing_frame_gives_the_rate_limit_its_time():
+    items = [mode(10, RUN), *steer(20, 1000, slope(0, 30))]
+    assert rule("steering_rate_in_run", items[:20] + items[35:], 1000) is PASS
+
+
+def test_a_wrong_brake_sensor_excuses_no_missing_brake():
+    """XP-51 R1: the driver brakes with 50 percent, one sensor reads 0, and after a second the command goes away."""
+    both = held(20, 1000, brake_input_pct=50.0) + held(1010, 3000, brake_input_pct=50.0)
+    items = [mode(10, DEGRADED), stimulus(500, "driver.input_offset", input="brake", sensor=0, raw=-5000), *both,
+             *commands(20, 1500, 50), *commands(1510, 3000, 0)]
+    assert rule("driver_brake_commanded", items, 3000) is FAIL
+
+
+def test_two_brake_sensors_that_stand_still_cut_no_torque():
+    """XP-51 R7: nothing in the vehicle shows this fault."""
+    items = [stimulus(500, "driver.pedal", pct=40), *held(1000, 1500, driver_brake_pct=50.0, brake_input_pct=0.0),
+             *(frame(t, "Torque_Request", Command_pct=30) for t in range(1000, 1500, 10))]
+    assert rule("brake_cuts_torque", items, 1500) is NA
 
 
 def test_a_failure_names_the_rule_and_carries_no_time():
