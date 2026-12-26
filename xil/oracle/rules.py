@@ -1107,7 +1107,8 @@ class CycleTime(PerMessage):
 
     late_intervals in that event is what a world on wall-clock time allows its host per message: count or share
     of the intervals, whichever is more, none longer than max_ms. Simulated time allows none.
-    early_on_change names signals whose change is told at once: that frame may come early, never late."""
+    early_on_change names signals whose change is told at once: that frame may come early, never late. So may the one
+    after it, a relay that closes onto a fault opens again; a third in a row is a signal that chatters."""
 
     REQUIRED = {"tolerance_pct", "slack_ms", "startup_ms"}
     OPTIONAL = {"ignore", "only", "early_on_change"}
@@ -1118,7 +1119,7 @@ class CycleTime(PerMessage):
         self.at_once = {key.split(".")[0]: key for key in keys}
         self.told: dict[str, Any] = {}
         self.changed: set[str] = set()  # messages whose last frame told a change
-        self.early: set[str] = set()  # messages whose last frame came early for that reason
+        self.early: dict[str, int] = {}  # message -> frames in a row that came early for that reason
         super().setup(spec, ctx, where)
         self.share, self.slack_us = spec["tolerance_pct"] / 100, spec["slack_ms"] * 1000
         self.startup_us = spec["startup_ms"] * 1000
@@ -1164,9 +1165,9 @@ class CycleTime(PerMessage):
         since, seen = self._counted_from(name, last), last
         if since != last:
             low, last = 0, since  # after a disturbance only the wait for the next frame counts
-        if name in self.changed and name not in self.early:
-            low = 0  # twice in a row is no single change any more
-        (self.early.add if low == 0 and t - last < self._bounds(info)[0] else self.early.discard)(name)
+        if name in self.changed and self.early.get(name, 0) < 2:
+            low = 0
+        self.early[name] = self.early.get(name, 0) + 1 if low == 0 and t - last < self._bounds(info)[0] else 0
         previous, self.before[name] = self.before.get(name), seen
         # On a late host the frame after a late one comes early: both together still cover two periods.
         if self.allowed and t - last < low and previous is not None and t - previous >= 2 * low:

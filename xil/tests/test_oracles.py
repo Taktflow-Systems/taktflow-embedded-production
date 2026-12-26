@@ -599,7 +599,9 @@ def test_a_world_on_wall_clock_time_may_forgive_its_host_a_few_late_intervals(co
     ((2000, 2100, 2300, 2400, 2500), 2300, FAIL),
     ((2000, 2100, 2130, 2330, 2430), 2130, FAIL),
     ((2000, 2100, 2130, 2160, 2190), "toggles", FAIL),
-], ids=["relay-opens", "no-change", "early-again", "change-told-late", "gap-after-the-change", "toggles"])
+    ((2000, 2100, 2130, 2170, 2270), "toggles", PASS),
+], ids=["relay-opens", "no-change", "early-again", "change-told-late", "gap-after-the-change", "toggles",
+        "closes-and-opens"])
 def test_sc_status_may_come_early_only_with_a_relay_change(times, opens_at, status):
     after = [(t, n % 2 if opens_at == "toggles" else int(opens_at is None or t < opens_at)) for n, t in enumerate(times)]
     relay = [(t, 1) for t in range(0, 2000, 100)] + after
