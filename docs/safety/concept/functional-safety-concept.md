@@ -212,7 +212,7 @@ Loss of braking is a critical hazard (ASIL D) as the platform cannot decelerate 
 
 #### SM-012: Auto-Brake on CAN Timeout
 
-- **Mechanism**: The FZC maintains an internal CAN message timeout counter for the brake command message from CVC. If no valid brake command (passing E2E check) is received within the timeout period (calibratable, default: 100 ms), the FZC autonomously applies maximum braking force. This ensures that even if the CVC fails or CAN communication is lost, the braking function defaults to a safe state.
+- **Mechanism**: The FZC maintains an internal CAN message timeout counter for the brake command message from CVC. If no valid brake command (passing E2E check) is received within the timeout period (calibratable, default: 100 ms), the FZC autonomously applies maximum braking force. This ensures that even if the CVC fails or CAN communication is lost, the braking function defaults to a safe state. The same force is applied from the start of the FZC until its first valid command (SD-42, 2026-12-26, review by the safety owner is open).
 - **Detection**: CAN bus failure, CVC processor hang, CAN transceiver failure, wiring fault.
 - **Fault reaction**: Full brake applied autonomously by FZC. FZC broadcasts an "auto-brake active" CAN message (if bus is still available). System enters SAFE_STOP state. Motor torque is also cut via the CAN timeout mechanism on RZC (if RZC CAN is also affected, SC kill relay provides backup).
 - **ECU**: FZC (STM32G474RE) — autonomous action, no dependency on CVC

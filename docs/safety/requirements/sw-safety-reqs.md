@@ -629,7 +629,9 @@ Upon brake system fault detection (PWM mismatch or servo non-response), the FZC 
 - **Verified by**: TC-FZC-019, TC-FZC-020, TC-FZC-021
 - **Status**: draft
 
-The FZC software shall maintain a timestamp of the last valid brake command CAN message reception (CAN ID 0x200, passing E2E check). If the elapsed time since the last valid message exceeds 100 ms, the software shall command maximum braking (100%, 2.0 ms pulse on TIM2). The auto-brake state shall be latching: release requires 5 consecutive valid CAN brake commands from the CVC with sequential E2E alive counters, confirming stable communication recovery.
+The FZC software shall maintain a timestamp of the last valid brake command CAN message reception (CAN ID 0x200, passing E2E check). If the elapsed time since the last valid message exceeds 100 ms, the software shall command maximum braking (100%, 2.0 ms pulse on TIM2). The auto-brake state shall be latching: release requires 5 consecutive valid CAN brake commands from the CVC with sequential E2E alive counters, confirming stable communication recovery. From initialization, and after the latch was released, until the next valid brake command the software shall command maximum braking without reporting a fault.
+
+**Changed 2026-12-26 (SD-42)**: the timeout began only with the first command. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-FZC-010 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies auto-brake on 100 ms CAN timeout with latching 5-message recovery. ASIL D is correct per TSR-017. The 100 ms timeout and 5-message recovery match TSR-017. The E2E-validated timestamp ensures only valid messages reset the timeout. The TIM2 2.0 ms pulse for maximum braking is consistent with SSR-FZC-008. Traces to Swc_Brake_AutoBrake() are consistent. No gaps identified.

@@ -62,6 +62,7 @@ S). This document gives the answer to each question, the reason, and the design 
 | SD-39 | One bad temperature reading ends the drive | Three in a row (300 ms), then motor off | independent review, B8 |
 | SD-40 | A zone that reports DEGRADED or LIMP for 5 s opens the relay (SWR-SC-027) | Withdrawn, it is only reported | independent review, A1 |
 | SD-41 | A CVC that restarts while the vehicle rolls asks for brake 0 in INIT and takes back the brake of the FZC | The CVC asks for full brake in INIT, only RUN, DEGRADED and LIMP release it | campaign c007 |
+| SD-42 | An FZC that restarts while no brake command comes through leaves the brake open | Full brake from its start until the first valid command, without a fault | replay of campaign c003 |
 
 ## 2. Corrections to the first answers
 
@@ -220,7 +221,12 @@ Reading the code for this design changed three answers:
     motor speed plus 20 cm/s it is used instead. It is no fault, a person who walks towards the vehicle looks the same.
   - Mass, brake force, wheel and gear are assumptions of the simulation. They have to be measured on the vehicle.
 - **Watchdog**: SHUTDOWN is taken out of the conditions (SWR-FZC-023), and bus-off too (SD-32): the brake is latched on at
-  bus-off, and an FZC after a reset does not brake before it has received a first command. SG-004 is ASIL D.
+  bus-off, and a reset would lose that latch. SG-004 is ASIL D.
+- **Brake before the first command** (SD-42): the timeout of the brake command was armed by the first command, so an FZC
+  that restarted on a flooded or dead bus never braked and the vehicle rolled on a slope. Now it brakes fully from its
+  first cycle until a valid command arrives. This is no fault: nothing is latched, no trouble code is stored and the first
+  valid command ends it. The same holds after a latch was released: when the commands end in that cycle, the brake is
+  applied and not held at the last value. At a normal start nothing changes, the CVC asks for the brake in INIT (SD-41).
 - **Self-test**: a failed one stops the feed. The unit restarts every 1.6 s and the CVC never reaches RUN. A lidar that does
   not answer is not a failed self-test (SWR-FZC-025 item 3): its own fault stops the vehicle.
 

@@ -1,0 +1,12 @@
+schema: xil.scenario/1
+name: found-brake-open-until-the-first-command
+notes: >-
+  Campaign 003, 727030c8391b3cf4/more/43061bd8b264f2a8 (SD-42). The FZC restarts on a slope while a flood keeps every
+  Brake_Command off the bus. It armed its timeout with the first command only, so it never braked and the vehicle rolled.
+verifies: [SG-004]
+duration_ms: 9500
+steps:
+  - {at_ms: 6000, do: env.grade, with: {pct: -20}}
+  - {at_ms: 6000, do: node.kill, with: {node: fzc}, for_ms: 1000}
+  - {at_ms: 6500, do: bus.flood, with: {id: 257}, for_ms: 3000}
+expect: []

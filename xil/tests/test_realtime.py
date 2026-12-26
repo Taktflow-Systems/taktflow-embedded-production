@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import signal
 import socket
@@ -394,10 +395,15 @@ def _missing() -> str:
 wallclock = pytest.mark.skipif(bool(_missing()), reason=f"wallclock: {_missing()}")
 
 
-def sensor_frames(lidar_cm=1000, brake_adc=0):
+@functools.cache
+def _database():
     import cantools
 
-    database = cantools.database.load_file(DBC)
+    return cantools.database.load_file(DBC)
+
+
+def sensor_frames(lidar_cm=1000, brake_adc=0):
+    database = _database()
     fzc = {"SteerAngle_Raw": 8191, "BrakePos_ADC": brake_adc, "BrakeCurrent_mA": 0, "LidarDistance_cm": lidar_cm}
     rzc = {"MotorCurrent_mA": 0, "MotorTemp_dC": 250, "BattVoltage_mV": 12600, "MotorSpeed_RPM": 0}
     out = []
