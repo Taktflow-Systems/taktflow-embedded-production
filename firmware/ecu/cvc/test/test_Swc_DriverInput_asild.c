@@ -60,6 +60,21 @@ void Dem_ReportErrorStatus(Dem_EventIdType EventId, Dem_EventStatusType EventSta
 
 /* ---- Helpers ---- */
 
+/* The limits as SSR-CVC-037 has them, written out here: a limit taken from the source would follow a wrong one */
+#define WHEEL_MID        8192
+#define WHEEL_PER_DEG    150
+#define WHEEL_MIN        1342u    /* -45 deg and 100 counts */
+#define WHEEL_MAX        15042u
+#define WHEEL_DIFF       750u     /* 5 deg */
+#define PEDAL_ZERO       1000u
+#define PEDAL_PER_PCT    100u
+#define PEDAL_MIN        900u     /* 0 percent and 100 counts */
+#define PEDAL_MAX        11100u
+#define PEDAL_DIFF       500u     /* 5 percent */
+#define STUCK_MOVE       50u
+#define STUCK_CYCLES     100u     /* 1 s */
+#define STANDSTILL_RPM   30u
+
 #define STEER_STATUS  rte[CVC_SIG_DRIVER_INPUT_STEER_INPUT_STATUS]
 #define BRAKE_STATUS  rte[CVC_SIG_DRIVER_INPUT_BRAKE_INPUT_STATUS]
 #define BRAKE_REQUEST rte[CVC_SIG_DRIVER_INPUT_BRAKE_REQUEST]
@@ -69,13 +84,13 @@ static const Swc_DriverInput_ConfigType not_fitted = { .fitted = FALSE };
 
 static void wheel(sint32 deg)
 {
-    raw_steer[0] = (uint16)(STEER_RAW_MID + (deg * STEER_RAW_PER_DEG));
+    raw_steer[0] = (uint16)(WHEEL_MID + (deg * WHEEL_PER_DEG));
     raw_steer[1] = raw_steer[0];
 }
 
 static void brake(uint16 pct)
 {
-    raw_brake[0] = (uint16)(BRAKE_RAW_ZERO + (pct * BRAKE_RAW_PER_PCT));
+    raw_brake[0] = (uint16)(PEDAL_ZERO + (pct * PEDAL_PER_PCT));
     raw_brake[1] = raw_brake[0];
 }
 
@@ -188,12 +203,12 @@ void test_Brake_request_scale(void)
         run(1u);
         TEST_ASSERT_EQUAL_UINT32(pct, BRAKE_REQUEST);
     }
-    raw_brake[0] = BRAKE_RAW_MAX;
-    raw_brake[1] = BRAKE_RAW_MAX;
+    raw_brake[0] = PEDAL_MAX;
+    raw_brake[1] = PEDAL_MAX;
     run(1u);
     TEST_ASSERT_EQUAL_UINT32(100u, BRAKE_REQUEST);
-    raw_brake[0] = BRAKE_RAW_MIN;
-    raw_brake[1] = BRAKE_RAW_MIN;
+    raw_brake[0] = PEDAL_MIN;
+    raw_brake[1] = PEDAL_MIN;
     run(1u);
     TEST_ASSERT_EQUAL_UINT32(0u, BRAKE_REQUEST);
     TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_OK, BRAKE_STATUS);
@@ -214,9 +229,9 @@ static void steer_fault_case(uint8 kind, uint8 sensor)
     TEST_ASSERT_EQUAL_INT32(1000, shaped());
     switch (kind) {
     case 0u:  steer_dead[sensor] = 1u;                                                break;
-    case 1u:  raw_steer[sensor]  = (uint16)(STEER_RAW_MIN - 1u);                      break;
-    case 2u:  raw_steer[sensor]  = (uint16)(STEER_RAW_MAX + 1u);                      break;
-    default:  raw_steer[sensor]  = (uint16)(raw_steer[sensor] + STEER_DIFF_MAX + 1u); break;
+    case 1u:  raw_steer[sensor]  = (uint16)(WHEEL_MIN - 1u);                      break;
+    case 2u:  raw_steer[sensor]  = (uint16)(WHEEL_MAX + 1u);                      break;
+    default:  raw_steer[sensor]  = (uint16)(raw_steer[sensor] + WHEEL_DIFF + 1u); break;
     }
     run(1u);
     TEST_ASSERT_EQUAL_UINT32_MESSAGE(DRIVERINPUT_UNCONFIRMED, STEER_STATUS, msg);
@@ -250,12 +265,12 @@ void test_Steer_faults(void)
 /** @verifies SWR-CVC-037 -- the limits themselves are valid */
 void test_Steer_limits_of_the_checks(void)
 {
-    raw_steer[0] = STEER_RAW_MIN;
-    raw_steer[1] = (uint16)(STEER_RAW_MIN + STEER_DIFF_MAX);
+    raw_steer[0] = WHEEL_MIN;
+    raw_steer[1] = (uint16)(WHEEL_MIN + WHEEL_DIFF);
     run(5u);
     TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_OK, STEER_STATUS);
-    raw_steer[0] = STEER_RAW_MAX;
-    raw_steer[1] = (uint16)(STEER_RAW_MAX - STEER_DIFF_MAX);
+    raw_steer[0] = WHEEL_MAX;
+    raw_steer[1] = (uint16)(WHEEL_MAX - WHEEL_DIFF);
     run(5u);
     TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_OK, STEER_STATUS);
 }
@@ -281,8 +296,8 @@ void test_Steer_stuck_sensor(void)
         uint8 other = (uint8)(1u - sensor);
         setUp();
         run(1u);
-        raw_steer[other] = (uint16)(raw_steer[other] + INPUT_STUCK_MOVE + 1u);
-        run(INPUT_STUCK_CYCLES - 1u);
+        raw_steer[other] = (uint16)(raw_steer[other] + STUCK_MOVE + 1u);
+        run(STUCK_CYCLES - 1u);
         TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_OK, STEER_STATUS);
         run(2u);
         TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_FAULT, STEER_STATUS);
@@ -316,7 +331,7 @@ void test_Brake_one_sensor_lost(void)
             if (kind == 0u) {
                 brake_dead[sensor] = 1u;
             } else {
-                raw_brake[sensor] = (kind == 1u) ? (uint16)(BRAKE_RAW_MIN - 1u) : (uint16)(BRAKE_RAW_MAX + 1u);
+                raw_brake[sensor] = (kind == 1u) ? (uint16)(PEDAL_MIN - 1u) : (uint16)(PEDAL_MAX + 1u);
             }
             run(1u);
             TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_UNCONFIRMED, BRAKE_STATUS);
@@ -372,7 +387,7 @@ void test_Brake_one_wrong_sample(void)
     brake(0u);
     run(1u);
     TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_OK, BRAKE_STATUS);
-    raw_brake[1] = (uint16)(raw_brake[0] + BRAKE_DIFF_MAX);
+    raw_brake[1] = (uint16)(raw_brake[0] + PEDAL_DIFF);
     run(5u);
     TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_OK, BRAKE_STATUS);
     TEST_ASSERT_EQUAL_UINT32(5u, BRAKE_REQUEST);
@@ -398,12 +413,45 @@ void test_Brake_both_sensors_lost(void)
     TEST_ASSERT_TRUE(dem_failed[CVC_DTC_BRAKE_INPUT] >= 3u);
 }
 
+/** @verifies SWR-CVC-037 -- single cycles without any brake sensor never add up to the fault */
+void test_Brake_single_dropouts_do_not_add_up(void)
+{
+    uint8 i;
+    brake(30u);
+    for (i = 0u; i < 20u; i++) {
+        brake_dead[0] = 1u;
+        brake_dead[1] = 1u;
+        run(1u);
+        brake_dead[0] = 0u;
+        brake_dead[1] = 0u;
+        run(3u);
+    }
+    TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_OK, BRAKE_STATUS);
+    TEST_ASSERT_EQUAL_UINT32(30u, BRAKE_REQUEST);
+}
+
+/** @verifies SWR-CVC-037 -- the limits of the brake check themselves are valid */
+void test_Brake_limits_of_the_checks(void)
+{
+    raw_brake[0] = PEDAL_MIN;
+    raw_brake[1] = (uint16)(PEDAL_MIN + PEDAL_DIFF);
+    run(5u);
+    TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_OK, BRAKE_STATUS);
+    raw_brake[0] = PEDAL_MAX;
+    raw_brake[1] = (uint16)(PEDAL_MAX - PEDAL_DIFF);
+    run(5u);
+    TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_OK, BRAKE_STATUS);
+    raw_brake[1] = (uint16)(PEDAL_MAX - PEDAL_DIFF - 1u);
+    run(2u);
+    TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_ONE_CHANNEL, BRAKE_STATUS);
+}
+
 /** @verifies SWR-CVC-037 -- a brake sensor that stands still while the other one moves */
 void test_Brake_stuck_sensor(void)
 {
     run(1u);
     raw_brake[1] = (uint16)(raw_brake[1] + 400u);
-    run(INPUT_STUCK_CYCLES + 2u);
+    run(STUCK_CYCLES + 2u);
     TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_ONE_CHANNEL, BRAKE_STATUS);
     TEST_ASSERT_EQUAL_UINT32(4u, BRAKE_REQUEST);
 }
@@ -492,11 +540,11 @@ void test_Steer_holds_in_the_safe_state(void)
         TEST_ASSERT_EQUAL_INT32(2000, settled(CVC_STATE_RUN, 500u));
         wheel(-20);
         TEST_ASSERT_EQUAL_INT32(2000, settled(state[i], 500u));
-        TEST_ASSERT_EQUAL_INT32(2000, settled(state[i], STEER_STANDSTILL_RPM));
+        TEST_ASSERT_EQUAL_INT32(2000, settled(state[i], STANDSTILL_RPM));
         speed_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
         TEST_ASSERT_EQUAL_INT32(2000, settled(state[i], 0u));
         speed_quality = COM_SIGNAL_QUALITY_FRESH;
-        rte[CVC_SIG_MOTOR_SPEED] = STEER_STANDSTILL_RPM - 1u;
+        rte[CVC_SIG_MOTOR_SPEED] = STANDSTILL_RPM - 1u;
         run(10u);
         TEST_ASSERT_EQUAL_INT32(1700, shaped());
         run(200u);
@@ -530,6 +578,8 @@ int main(void)
     RUN_TEST(test_Brake_disagreement_takes_the_higher);
     RUN_TEST(test_Brake_one_wrong_sample);
     RUN_TEST(test_Brake_both_sensors_lost);
+    RUN_TEST(test_Brake_single_dropouts_do_not_add_up);
+    RUN_TEST(test_Brake_limits_of_the_checks);
     RUN_TEST(test_Brake_stuck_sensor);
     RUN_TEST(test_Steer_limit_follows_the_speed);
     RUN_TEST(test_Steer_limit_without_speed);

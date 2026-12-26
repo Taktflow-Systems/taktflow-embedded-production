@@ -13,6 +13,7 @@
  *        Dem_ReportErrorStatus
  */
 #include "unity.h"
+#include <stdio.h>
 
 /* ==================================================================
  * Local type definitions (avoid BSW header mock conflicts)
@@ -1750,6 +1751,49 @@ void test_SD21_stuck_under_jumping_command_no_obstacle(void)
     }
 }
 
+/** A driver who pumps: pressed for so many cycles of the period, as the CVC sends it (release 2 % a cycle, TSR-058) */
+static uint16 pump_period;
+static uint16 pump_pressed;
+static uint8  pump_out;
+
+static uint32 cmd_pumped(uint16 i)
+{
+    uint8 asked = ((i % pump_period) < pump_pressed) ? 100u : 0u;
+
+    pump_out = (asked >= pump_out) ? asked : (uint8)((pump_out > (asked + 2u)) ? (pump_out - 2u) : asked);
+    return pump_out;
+}
+
+/** @verifies SWR-FZC-010 -- R43: no rhythm of a pumped brake pedal hides a servo that does not move */
+void test_XP51_stuck_under_a_pumped_brake(void)
+{
+    char name[32];
+    for (pump_period = 2u; pump_period <= 60u; pump_period++) {
+        for (pump_pressed = 1u; pump_pressed < pump_period; pump_pressed++) {
+            pump_out = 0u;
+            (void)snprintf(name, sizeof(name), "%u of %u cycles", (unsigned)pump_pressed, (unsigned)pump_period);
+            assert_found(0u, FZC_LIDAR_ZONE_CLEAR, cmd_pumped, name);
+        }
+    }
+}
+
+/** @verifies SWR-FZC-010 -- the same pumping is no fault for a healthy servo */
+void test_XP51_pumped_brake_is_no_fault(void)
+{
+    uint16 i;
+    for (pump_period = 10u; pump_period <= 60u; pump_period += 10u) {
+        setUp();
+        servo_at_rest();
+        servo_step   = 10u;
+        pump_pressed = (uint16)(pump_period / 2u);
+        pump_out     = 0u;
+        for (i = 0u; i < 500u; i++) {
+            run_servo(cmd_pumped(i), 1u);
+            TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+        }
+    }
+}
+
 /** @verifies SWR-FZC-010 -- the same command is no fault for a healthy servo, 50 ms behind at 1 % a cycle */
 void test_SD21_jumping_command_slow_servo_is_no_fault(void)
 {
@@ -1879,5 +1923,7 @@ int main(void)
     RUN_TEST(test_SD21_stuck_under_moving_cvc_command);
     RUN_TEST(test_SD21_stuck_under_jumping_command_no_obstacle);
     RUN_TEST(test_SD21_jumping_command_slow_servo_is_no_fault);
+    RUN_TEST(test_XP51_stuck_under_a_pumped_brake);
+    RUN_TEST(test_XP51_pumped_brake_is_no_fault);
     return UNITY_END();
 }
