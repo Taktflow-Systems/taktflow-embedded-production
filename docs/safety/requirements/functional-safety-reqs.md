@@ -276,7 +276,9 @@ On detection of a brake fault (conditions 1 or 2), the system shall immediately 
 - **Allocation**: FZC
 - **Status**: draft
 
-The system shall autonomously apply maximum braking force if no valid brake command CAN message (passing E2E verification) is received from the CVC within a timeout period of 100 ms. The auto-brake shall remain applied until valid CAN communication is restored and the CVC explicitly commands brake release.
+The system shall autonomously apply maximum braking force if no valid brake command CAN message (passing E2E verification) is received from the CVC within a timeout period of 100 ms. The auto-brake shall remain applied until valid CAN communication is restored and the CVC explicitly commands brake release. After a start of the FZC maximum braking force is applied until the first valid brake command is received.
+
+**Changed 2026-12-26 (SD-42)**: an FZC that restarts without communication must brake. Review of the new text by the safety owner is open.
 
 **Rationale**: CAN communication loss (bus fault, CVC failure, wiring fault) removes the operator's ability to command braking. The FZC must autonomously apply brakes to bring the vehicle to a stop. The 100 ms timeout balances false-trigger avoidance (normal CAN jitter is under 20 ms) against timely response. The auto-brake is latching — it does not release on a single valid message, requiring explicit CVC confirmation that the fault has been resolved.
 

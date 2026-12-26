@@ -1036,20 +1036,21 @@ void test_FaultInj_double_init(void)
 }
 
 /* ==================================================================
- * SWR-FZC-011: Startup — no timeout before first valid command
+ * SWR-FZC-011, SD-42: Startup — full brake and no fault before the first valid command
  * ================================================================== */
 
 /** @verifies SWR-FZC-011
- *  Equivalence class: startup — no timeout before first valid command */
-void test_No_timeout_before_first_command(void)
+ *  Equivalence class: startup — a unit that restarts on a dead bus brakes, but reports no fault */
+void test_Full_brake_before_first_command(void)
 {
     mock_rx_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
     uint16 i;
     for (i = 0u; i < 15u; i++) {
         Swc_Brake_MainFunction();
+        TEST_ASSERT_EQUAL_UINT16(100u, mock_pwm_last_duty);
+        TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[FZC_SIG_MOTOR_CUTOFF]);
     }
-    TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
-    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[FZC_SIG_BRAKE_POS]);
 }
 
 /** @verifies SWR-FZC-011
@@ -1373,6 +1374,42 @@ static void servo_at_rest(void)
     for (k = 0u; k < 5u; k++) {
         servo_pos[k] = 0u;
     }
+}
+
+/** @verifies SWR-FZC-011 -- the first valid command ends the brake of the start, the servo travel is no fault */
+void test_First_command_ends_the_start_brake(void)
+{
+    uint16 from;
+    uint16 i;
+    for (from = 0u; from <= 1000u; from += 500u) {   /* also a unit that restarts while the brake is applied */
+        Swc_Brake_Init(&test_config);
+        for (i = 0u; i < 5u; i++) {
+            servo_pos[i] = from;
+        }
+        mock_rx_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
+        run_servo(0u, 15u);
+        mock_rx_quality = COM_SIGNAL_QUALITY_FRESH;
+        for (i = 0u; i < 80u; i++) {
+            run_servo(0u, 1u);
+            TEST_ASSERT_EQUAL_UINT16(0u, mock_pwm_last_duty);
+            TEST_ASSERT_EQUAL_UINT32(FZC_BRAKE_NO_FAULT, mock_rte_signals[FZC_SIG_BRAKE_FAULT]);
+        }
+        TEST_ASSERT_EQUAL_UINT16(0u, servo_pos[4]);
+    }
+}
+
+/** @verifies SWR-FZC-011 -- commands that end in the cycle in which the latch clears do not leave the brake open */
+void test_Loss_right_after_the_latch_cleared(void)
+{
+    uint16 i;
+    run_cycles(0u, 3u);
+    run_lost(7u);
+    for (i = 0u; (i < 200u) && (mock_rte_signals[FZC_SIG_BRAKE_FAULT] != FZC_BRAKE_NO_FAULT); i++) {
+        run_cycles(0u, 1u);
+    }
+    TEST_ASSERT_TRUE(i < 200u);
+    run_lost(20u);
+    TEST_ASSERT_EQUAL_UINT16(100u, mock_pwm_last_duty);
 }
 
 /** @verifies SSR-FZC-012 — braking zone 50 %, emergency and fault 100 %, warning none */
@@ -1809,8 +1846,10 @@ int main(void)
     RUN_TEST(test_Estop_overrides_low_command);
     RUN_TEST(test_FaultInj_double_init);
 
-    /* HARDENED: Startup — no timeout before first valid command */
-    RUN_TEST(test_No_timeout_before_first_command);
+    /* HARDENED: Startup — full brake before the first valid command (SD-42) */
+    RUN_TEST(test_Full_brake_before_first_command);
+    RUN_TEST(test_First_command_ends_the_start_brake);
+    RUN_TEST(test_Loss_right_after_the_latch_cleared);
     RUN_TEST(test_Timeout_works_after_first_command);
 
     RUN_TEST(test_Timeout_when_frames_stop_and_value_stays);

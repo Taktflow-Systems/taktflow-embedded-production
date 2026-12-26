@@ -430,7 +430,9 @@ Upon detection of a brake system fault (PWM mismatch per TSR-015, or loss of bra
 - **Verification method**: Test (SIL + fault injection)
 - **Status**: draft
 
-The FZC shall maintain a timeout counter for the brake command CAN message from the CVC (CAN ID 0x200). If no valid brake command (passing E2E verification with correct data ID, sequential alive counter, and valid CRC-8) is received within 100 ms, the FZC shall autonomously command maximum braking force (100% brake servo, 2.0 ms pulse width). The auto-brake shall remain applied until the CVC re-establishes valid CAN communication and explicitly sends a brake release command with E2E protection. The auto-brake state shall be latching: a single valid CAN message shall not release auto-brake; the CVC must send 5 consecutive valid brake commands to confirm communication recovery.
+The FZC shall maintain a timeout counter for the brake command CAN message from the CVC (CAN ID 0x200). If no valid brake command (passing E2E verification with correct data ID, sequential alive counter, and valid CRC-8) is received within 100 ms, the FZC shall autonomously command maximum braking force (100% brake servo, 2.0 ms pulse width). The auto-brake shall remain applied until the CVC re-establishes valid CAN communication and explicitly sends a brake release command with E2E protection. The auto-brake state shall be latching: a single valid CAN message shall not release auto-brake; the CVC must send 5 consecutive valid brake commands to confirm communication recovery. From its start until the first valid brake command the FZC shall command maximum braking force; this is not a fault and ends with that command.
+
+**Changed 2026-12-26 (SD-42)**: the timeout began only with the first command. Review of the new text by the safety owner is open.
 
 **Rationale**: The 100 ms timeout is a tradeoff between false trigger avoidance (normal CAN jitter is under 20 ms) and timely response to CAN loss. The 5-message recovery requirement prevents a single lucky message from releasing auto-brake during intermittent bus failure.
 

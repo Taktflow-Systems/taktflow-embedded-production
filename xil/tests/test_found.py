@@ -21,6 +21,7 @@ FIXED = {
     "battery-low-late-brake": "drive_torque_lost",
     "battery-message-flooded": "state_transitions:RUN>LIMP",
     "brake-commands-flooded": "no_brake_without_command",
+    "brake-open-until-the-first-command": "brake_with_open_relay",
     "brake-released-by-a-restarted-cvc": "brake_with_open_relay",
     "brake-fault-behind-a-late-state": "brake_fault_event_reaction",
     "brake-fault-event": "brake_fault_event_reaction",

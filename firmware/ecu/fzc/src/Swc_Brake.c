@@ -10,7 +10,8 @@
  *           1. Reads brake command from RTE (0-100 %)
  *           2. Reads E-stop flag — immediate 100 % brake if active
  *           2b. Lidar zone: 50 % or 100 % brake, the higher force wins (SSR-FZC-012)
- *           3. Monitors command timeout (100 ms default) — auto-brake + latch
+ *           3. Monitors command timeout (100 ms default) — auto-brake + latch;
+ *              full brake without a fault until the first valid command (SD-42)
  *           4. Drives brake servo PWM (channel 2, TIM2_CH2)
  *           5. Feedback verification: commanded vs actual, debounce 3 cycles
  *           6. On brake fault: force 100 % brake, start motor cutoff sequence
@@ -106,7 +107,7 @@ static uint8   Brake_CutoffCounter;
 /** Motor cutoff sending flag (TRUE while sending sequence) */
 static uint8   Brake_CutoffSending;
 
-/** First valid brake command received (timeout armed only after TRUE) */
+/** Valid brake command received since the start or the last latch: full brake without a fault until then */
 static uint8   Brake_FirstCmdReceived;
 
 /** Last valid brake command, held while no new one is received */
@@ -392,9 +393,10 @@ void Swc_Brake_MainFunction(void)
 
     /* ----------------------------------------------------------
      * Step 4: Auto-brake override (latched: cannot be cleared by
-     *         new commands alone — requires latch clear cycles)
+     *         new commands alone — requires latch clear cycles).
+     *         SD-42: a unit that restarts on a dead bus brakes too
      * ---------------------------------------------------------- */
-    if ((Brake_AutoBrakeActive == TRUE) || (Brake_FaultLatched == TRUE)) {
+    if ((Brake_AutoBrakeActive == TRUE) || (Brake_FaultLatched == TRUE) || (Brake_FirstCmdReceived == FALSE)) {
         brake_cmd = BRAKE_CMD_MAX;
     }
 
