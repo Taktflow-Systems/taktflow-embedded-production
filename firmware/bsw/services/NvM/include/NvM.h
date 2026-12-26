@@ -11,7 +11,7 @@
  *           Block ID selects the NVM dataset; data is copied to/from
  *           the caller-provided RAM mirror.
  *
- *           SIL implementation: no-op (returns E_OK, no persistent storage).
+ *           POSIX implementation: one file per block; target: no-op (returns E_OK).
  *
  * @standard AUTOSAR_SWS_NVRAMManager, ISO 26262 Part 6
  * @copyright Taktflow Systems 2026
@@ -44,6 +44,7 @@ Std_ReturnType NvM_ReadBlock(NvM_BlockIdType BlockId, void* NvM_DstPtr);
  * @param  BlockId   NVM block identifier
  * @param  NvM_SrcPtr Source RAM buffer
  * @return E_OK on success, E_NOT_OK on failure
+ * @note   Called from cyclic tasks: it must not wait for the storage medium
  */
 Std_ReturnType NvM_WriteBlock(NvM_BlockIdType BlockId, const void* NvM_SrcPtr);
 

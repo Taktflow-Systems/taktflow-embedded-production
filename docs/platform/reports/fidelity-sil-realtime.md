@@ -95,3 +95,5 @@ that range; `sil-races.yaml` shifts the starts and covers it.
   `found/`.
 - The FZC (watchdog feed, trouble codes) and some rules changed after this measurement (review answers W3 to W13). The seven programs
   were started 26 more times with the final set and reached RUN each time; the comparison was not repeated.
+- Start-up on wall-clock time failed about once in ten until 2026-12-26, because the FZC waited for the disk when it stored
+  trouble codes (R48 in `drive-chain.md`). After the fix 90 of 90 starts reach RUN.
