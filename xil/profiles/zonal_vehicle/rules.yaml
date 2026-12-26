@@ -822,8 +822,13 @@ rules:
   - id: steering_rate_in_degraded
     kind: rate_limit
     requirement: TSR-057
-    why: At most 15 degrees a second in DEGRADED; the margin is one step of RUN and one cycle.
-    while: {signal: Vehicle_State.Mode, eq: DEGRADED}
+    why: >-
+      At most 15 degrees a second in DEGRADED; the margin is one step of RUN and one cycle. Both messages have to tell
+      the mode, a corrupted Vehicle_State hides the way back to RUN.
+    while:
+      all:
+        - {signal: Vehicle_State.Mode, eq: DEGRADED}
+        - {signal: CVC_Heartbeat.OperatingMode, eq: DEGRADED}
     signal: Steer_Command.SteerAngleCmd
     per_s: 15
     margin: 0.65
@@ -1042,6 +1047,9 @@ rules:
         - {signal: truth.brake_input_pct, gt: 11}
     release: {stimulus: driver.pedal, argument: pct, below: 5}
     require: {signal: Torque_Request.Command_pct, eq: 0}
+    excused_by:
+      # An old frame says nothing about the CVC; a new one follows it within 10 ms.
+      - {stimulus: [bus.replay, bus.delay, bus.flood], affects: [Torque_Request]}
     settle_ms: 50
     reset_nodes: [cvc]
 

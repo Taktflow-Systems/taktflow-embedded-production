@@ -329,10 +329,10 @@ def motion_streams(name):
                 OPEN: (rolling, 500), NA: (run + [truth(20, speed_mps=1.0)] + steer(30, 500, slope(10, -30)), 500)}
     if name.startswith("steering_rate_in_"):
         state, per_s = {"run": (RUN, 30), "degraded": (DEGRADED, 15), "limp": (LIMP, 7.5)}[name.rpartition("_")[2]]
-        order = [mode(10, state)]
+        order = [mode(10, state), frame(10, "CVC_Heartbeat", OperatingMode=state)]
         return {PASS: (order + steer(20, 1000, slope(20, -per_s)), 1000),
                 FAIL: (order + steer(20, 1000, slope(20, -1.3 * per_s - 3)), 1000), OPEN: (order, 1000),
-                NA: (safe + steer(20, 1000, slope(20, -90)), 1000)}
+                NA: ([*safe, frame(10, "CVC_Heartbeat", OperatingMode=SAFE_STOP), *steer(20, 1000, slope(20, -90))], 1000)}
     if name == "steering_within_speed_limit":
         def fast(angle, state=run):
             return [*state, *held(20, 3000, speed_mps=3.35), *steer(20, 3000, lambda t: angle)]
@@ -491,6 +491,25 @@ def test_a_frozen_cvc_tells_no_input_fault(node, wanted):
     items = [mode(900, RUN), truth(900, brake_input_bad=0.0), *held(1000, 1500, brake_input_bad=1.0),
              stimulus(990, "node.freeze", node=node)]
     assert (rule("brake_input_fault_reaction", items, 1500) is FAIL) is wanted
+
+
+@pytest.mark.parametrize("told, wanted", [(RUN, False), (DEGRADED, True)])
+def test_the_rate_of_degraded_ends_when_the_heartbeat_tells_run(told, wanted):
+    """Campaign x001: every Vehicle_State is corrupted, so only the heartbeat tells the way back to RUN."""
+    items = [mode(10, DEGRADED), stimulus(15, "bus.corrupt", id=0x100, byte=0, xor=1),
+             *every(20, 1000, lambda t: frame(t, "CVC_Heartbeat", OperatingMode=DEGRADED if t < 500 else told)),
+             *steer(20, 1000, lambda t: 0.015 * min(t, 500) + 0.03 * max(t - 500, 0))]
+    assert (rule("steering_rate_in_degraded", items, 1000) is FAIL) is wanted
+
+
+@pytest.mark.parametrize("flooded, wanted", [(True, False), (False, True)])
+def test_a_torque_request_from_before_a_flood_is_no_torque_while_braking(flooded, wanted):
+    """Campaign x001: the queued frame of the time before the brake comes out when the flood ends."""
+    items = [stimulus(500, "driver.pedal", pct=15), frame(700, "Torque_Request", Command_pct=5),
+             *held(1000, 2000, driver_brake_pct=25.0, brake_input_pct=25.0),
+             frame(1650, "Torque_Request", Command_pct=5), frame(1700, "Torque_Request", Command_pct=0)]
+    items += [stimulus(710, "bus.flood", 930, id=0x100)] if flooded else []
+    assert (rule("brake_cuts_torque", items, 2000) is FAIL) is wanted
 
 
 def test_two_brake_sensors_that_stand_still_cut_no_torque():
