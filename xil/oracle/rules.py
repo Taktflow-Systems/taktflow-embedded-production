@@ -1680,16 +1680,18 @@ class RateLimit(Rule):
 class UntilReleased(Rule):
     """While trigger holds, and after it until the release stimulus, require holds (settle_ms to get there).
 
-    release: {stimulus, argument, below}; a for_ms of that stimulus ends its value at 0, which releases too."""
+    release: {stimulus, argument, below}; a for_ms of that stimulus ends its value at 0, which releases too.
+    excused_by: stimuli that show old or no values of the required signal, see Excuses."""
 
     REQUIRED = {"trigger", "release", "require", "settle_ms"}
-    OPTIONAL = {"reset_nodes"}
+    OPTIONAL = {"reset_nodes", "excused_by"}
 
     def setup(self, spec, ctx, where):
         self.trigger, self.require = Condition(spec["trigger"], ctx, where), Condition(spec["require"], ctx, where)
         row = check_keys(spec["release"], {"stimulus", "argument", "below"}, set(), where)
         self.action, self.argument, self.below = row["stimulus"], row["argument"], row["below"]
         self.settle_us, self.nodes = spec["settle_ms"] * 1000, frozenset(spec.get("reset_nodes", ()))
+        self.excuses = Excuses(spec.get("excused_by", []), ctx, where, ctx.settle_ms * 1000)
         self.values: dict[str, float] = {}
         self.active_since, self.latched_since, self.releases_at = None, None, None  # trigger true; not yet released
         self.entered, self.checked, self.bad, self.seen = 0, 0, None, False
@@ -1714,6 +1716,7 @@ class UntilReleased(Rule):
         t = item.t_us
         if self.releases_at is not None and t >= self.releases_at:
             self.latched_since, self.releases_at, self.pressed = None, None, False
+        self.excuses.feed(item, signals)
         discarded = self.discarded(item, signals)
         if isinstance(item, Event) and item.kind == "stimulus":
             self._stimulus(item)
@@ -1730,6 +1733,8 @@ class UntilReleased(Rule):
                 self.entered += 1
         start = self.active_since if self.active_since is not None else self.latched_since
         if not sample(item, signals, self.require.watch, self.values) or start is None or t - start <= self.settle_us:
+            return
+        if self.excuses.covers(t):
             return
         held = self.require.eval(self.values)
         if held is None:

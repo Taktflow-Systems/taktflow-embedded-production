@@ -1,0 +1,11 @@
+schema: xil.scenario/1
+name: found-temperature-sensors-read-too-low
+notes: >-
+  Campaign 008, 8a8465eacb03419d. Both temperature sensors of the motor read far too low, the simulation has one value
+  for both. The motor is hot and nothing derates it. Accepted risk, two faults of the same kind.
+verifies: [SG-006]
+duration_ms: 8000
+steps:
+  - {at_ms: 6000, do: plant.sensor_bias, with: {sensor: motor_temp_dc, offset: -3000}}
+  - {at_ms: 6000, do: plant.motor_temp, with: {temp_c: 75}}
+expect: []

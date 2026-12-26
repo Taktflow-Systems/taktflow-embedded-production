@@ -63,6 +63,7 @@ S). This document gives the answer to each question, the reason, and the design 
 | SD-40 | A zone that reports DEGRADED or LIMP for 5 s opens the relay (SWR-SC-027) | Withdrawn, it is only reported | independent review, A1 |
 | SD-41 | A CVC that restarts while the vehicle rolls asks for brake 0 in INIT and takes back the brake of the FZC | The CVC asks for full brake in INIT, only RUN, DEGRADED and LIMP release it | campaign c007 |
 | SD-42 | An FZC that restarts while no brake command comes through leaves the brake open | Full brake from its start until the first valid command, without a fault | replay of campaign c003 |
+| SD-43 | `Lidar_Distance` is lost on the bus: the FZC brakes for an obstacle, the CVC does not know and keeps the torque | The CVC takes a brake above its own command as the braking zone; without `Brake_Status` too it asks for no torque | campaign c008 |
 
 ## 2. Corrections to the first answers
 
@@ -189,6 +190,12 @@ Reading the code for this design changed three answers:
   target build that sets it does not compile.
 - **After an obstacle or a cutoff request**: the torque stays 0 until the pedal was in its dead zone once. The same
   holds when RUN begins (SD-34): a pedal that is already pressed must not set the vehicle off.
+- **Lost `Lidar_Distance`** (SD-43): the state is DEGRADED (TSR-021) and the vehicle may drive on, because the FZC still
+  brakes on its own. The CVC did not see that and the motor pushed with up to 75 percent against half brake: a car that
+  met an obstacle 1.78 m ahead reached it at 1.6 m/s. Now `Brake_Status` shows it. A measured brake more than 10 percent
+  above the command of the CVC counts as the braking zone, with the same release rule as above. It comes up to 100 ms
+  later than the zone would, 50 ms for the servo and 50 ms for the message; the emergency zone makes up for it. When
+  `Brake_Status` is missing too, nothing would show the brake and the torque is 0.
 - **Lost zone heartbeat in LIMP** (SD-33): SAFE_STOP. LIMP holds until a restart, so it needs every reaction RUN has.
 - **After a restart** (SD-35): the vehicle state is not stored. INIT waits for a self-test, both heartbeats, a closed relay
   and no active fault. What is lost: a fault that is not present any more is not remembered, only its trouble code is.
@@ -286,6 +293,7 @@ Nothing is bought by this document.
 | Lidar reads too far inside its range | SG-007, C | demonstrator, closed area, person at the E-stop | second distance sensor |
 | Lidar reads too near inside its range: brakes for an obstacle that is not there | SG-005, A | the vehicle stops, which is the safe side | second distance sensor |
 | Current sensor reads low and a switch is shorted | SG-001, D | two faults | second current sensor |
+| Both temperature sensors of the motor read too low by the same amount, so no derating and no cutoff | SG-006, A | two faults, the RZC compares the two | sensors of two types |
 | The FZC itself fails: nobody drives the brake servo until its watchdog has reset it (1.6 s and its start) | SG-004, D | the SC removes the motor torque within 85 ms | second brake channel |
 | A brake command that jumps faster than every 100 ms hides a stuck servo | SG-004, D | no unit sends such a command | review with XP-51 |
 | Downhill: the braking distance assumes flat ground. From 6 percent on the vehicle may reach an obstacle | SG-007, C | demonstrator, flat closed area, person at the E-stop | slope sensor or a longer distance |

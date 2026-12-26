@@ -60,6 +60,8 @@ static const uint16 Pedal_TorqueLut[TORQUE_LUT_SIZE] = {
 
 /** TSR-059: a driver who brakes more than this gets no torque until the pedal was released once */
 #define PEDAL_BRAKE_INHIBIT_PCT     10u
+/** SD-43: a brake this far above the command of the CVC is the FZC in front of an obstacle */
+#define PEDAL_FZC_BRAKE_PCT         10u
 
 /** SSR-CVC-004: 10 counts is the noise band; the other sensor must move more than five bands to count */
 #define PEDAL_STUCK_MOVE_FACTOR     5u
@@ -300,6 +302,20 @@ static uint8 Pedal_CheckStuck(uint8 sensor, uint16 own, uint16 other)
     return TRUE;
 }
 
+/** SD-43: TRUE when the FZC brakes on its own, or when nothing would show it. Only asked while 0x220 is missing */
+static uint8 Pedal_FzcBrakes(void)
+{
+    uint32 position = 0u;
+    uint32 command  = 0u;
+
+    if (Com_GetRxPduQuality(CVC_COM_RX_BRAKE_STATUS) != COM_SIGNAL_QUALITY_FRESH) {
+        return TRUE;
+    }
+    (void)Rte_Read(CVC_SIG_BRAKE_STATUS_BRAKE_POSITION, &position);
+    (void)Rte_Read(CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD, &command);
+    return (uint8)((position > (command + PEDAL_FZC_BRAKE_PCT)) ? TRUE : FALSE);
+}
+
 /* ==================================================================
  * API: Swc_Pedal_Init
  * ================================================================== */
@@ -511,6 +527,9 @@ void Swc_Pedal_MainFunction(void)
         Pedal_LastZone = obstacle_zone;
     } else {
         obstacle_zone = Pedal_LastZone;
+        if (Pedal_FzcBrakes() == TRUE) {
+            obstacle_zone = CVC_LIDAR_ZONE_BRAKING;
+        }
     }
 
     /* SD-19: must not drive on, or off at start, by itself. A lidar fault arrives as the emergency zone */

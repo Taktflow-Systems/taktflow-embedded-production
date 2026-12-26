@@ -1,0 +1,12 @@
+schema: xil.scenario/1
+name: found-obstacle-behind-a-lost-lidar-message
+notes: >-
+  Campaign 008, 5262db776876d9ac (SD-43). Lidar_Distance is lost on the bus, the FZC brakes for the obstacle on its own.
+  The CVC did not know and kept the torque, so the motor pushed against the brake and the car reached the obstacle.
+verifies: [SG-007]
+duration_ms: 13000
+steps:
+  - {at_ms: 6000, do: env.obstacle, with: {distance_m: 1.78}}
+  - {at_ms: 6000, do: bus.drop, with: {id: 0x220}}
+  - {at_ms: 7650, do: driver.pedal, with: {pct: 80}}
+expect: []
