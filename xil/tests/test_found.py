@@ -21,6 +21,7 @@ FIXED = {
     "battery-low-late-brake": "drive_torque_lost",
     "battery-message-flooded": "state_transitions:RUN>LIMP",
     "brake-commands-flooded": "no_brake_without_command",
+    "brake-released-by-a-restarted-cvc": "brake_with_open_relay",
     "brake-fault-behind-a-late-state": "brake_fault_event_reaction",
     "brake-fault-event": "brake_fault_event_reaction",
     "derating-message-lost": "derating_degrades_state",
@@ -43,6 +44,7 @@ FIXED = {
 }
 OPEN = {
     "lidar-reads-too-far": "obstacle_braking",
+    "lidar-reads-too-near": "no_brake_without_command",
 }
 
 needs_ecus = pytest.mark.skipif(not (sys.platform.startswith("linux") and ECUS and Path(ECUS, "cvc").is_file()),
@@ -88,6 +90,8 @@ def test_an_open_finding_still_shows_and_is_known(name):
     ("bus.drop", {"id": 0x360}, "overcurrent_cutoff"),
     ("node.restart", {"node": "sc"}, "relay_closed_onto_short"),
     ("plant.sensor_bias", {"sensor": "lidar_distance_cm", "offset": 1500}, "obstacle_braking"),  # TSR-020 range check
+    ("plant.sensor_bias", {"sensor": "lidar_distance_cm", "offset": 800}, "no_brake_without_command"),
+    ("node.restart", {"node": "cvc"}, "no_brake_without_command"),
     ("plant.sensor_bias", {"sensor": "lidar_distance_cm"}, "uncommanded_current")])
 def test_the_list_does_not_hide_what_was_fixed(action, args, signature):
     causes = {"overcurrent_cutoff": "plant.overcurrent", "uncommanded_current": "plant.creep_current"}

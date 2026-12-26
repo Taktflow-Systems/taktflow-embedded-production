@@ -253,8 +253,10 @@ The system shall monitor the brake command path and detect a brake system fault 
 
 1. The brake servo PWM output does not match the commanded value (verified via timer capture feedback).
 2. The brake servo draws no current when a non-zero brake force is commanded (indicating servo disconnection or failure).
-3. A brake command is received while the vehicle state machine is in INIT or OFF mode (unexpected brake command).
+3. A brake command is received while the vehicle state machine is in INIT or OFF mode (unexpected brake command). The holding brake of 100% that the CVC requests in INIT is expected.
 4. The brake command value is outside the valid range (0% to 100%).
+
+**Changed 2026-12-26 (SD-41)**: the brake is applied in INIT. Review of the new text by the safety owner is open.
 
 On detection of a brake fault (conditions 1 or 2), the system shall immediately notify the CVC via CAN and request motor torque cutoff as a backup deceleration mechanism.
 

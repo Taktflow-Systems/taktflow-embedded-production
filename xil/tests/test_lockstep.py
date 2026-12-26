@@ -338,12 +338,29 @@ def ecu_nodes() -> list[NodeSpec]:
     return nodes
 
 
-def drive(engine, seconds: float, start_ms: int = 0) -> list:
+class Brake:
+    """A brake servo that follows Brake_Command by 2 % every 10 ms. One that stands still is a fault, and since SD-41
+    the CVC asks for the brake in INIT, so a vehicle without a brake never reaches RUN."""
+
+    def __init__(self):
+        self.asked = self.pct = 0
+
+    def follow(self, items) -> int:
+        """Position as the FZC reads it, 0 to 1000."""
+        for frame in items:
+            if isinstance(frame, Frame) and frame.id == 0x103:
+                self.asked = frame.data[2]
+        self.pct += max(-2, min(2, self.asked - self.pct))
+        return self.pct * 10
+
+
+def drive(engine, seconds: float, start_ms: int = 0, brake=None) -> list:
     """Advance with the two sensor frames a standing vehicle needs, every 10 ms. A lidar that never moves is a fault."""
-    got = []
+    got, brake = [], brake or Brake()
     for ms in range(start_ms + 10, start_ms + int(seconds * 1000) + 1, 10):
-        got += engine.advance(ms * 1000)
-        engine.send("can0", 0x600, struct.pack("<H4xH", 8191, 1000 + ms // 10 % 2 * 3))
+        new = engine.advance(ms * 1000)
+        got += new
+        engine.send("can0", 0x600, struct.pack("<HH2xH", 8191, brake.follow(new), 1000 + ms // 10 % 2 * 3))
         engine.send("can0", 0x601, struct.pack("<4H", 0, 250, 12600, 0))
     return got
 
@@ -379,6 +396,22 @@ def test_all_seven_ecus_run_and_the_vehicle_reaches_run():
     assert not [item for item in items if isinstance(item, Event)]
     assert {f.src for f in frames(items)} >= {"cvc", "fzc", "rzc", "sc", "bcm", "icu", "tcu", "test"}
     assert state == (1.0,)
+
+
+def test_a_brake_that_does_not_move_keeps_the_vehicle_in_init():
+    """SD-41 and SD-14: INIT asks for the brake, so a dead one is found before the vehicle can drive."""
+    if ecu_folder() is None:
+        pytest.skip("no ECU programs")
+
+    class Dead(Brake):
+        def follow(self, items) -> int:
+            return 0
+
+    engine = started(ecu_nodes(), [Probe("cvc", "current_state")], ecus=ecu_folder())
+    drive(engine, 10, brake=Dead())
+    state = engine.probe("cvc.current_state")
+    engine.close()
+    assert state == (0.0,)
 
 
 def test_twenty_parallel_runs_have_one_hash():

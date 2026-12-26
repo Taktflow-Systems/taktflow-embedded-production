@@ -240,7 +240,7 @@ Unintended braking on a bench demo is a low-severity hazard (ASIL A). The primar
 
 #### SM-014: Brake Command Plausibility
 
-- **Mechanism**: The FZC validates all incoming brake commands against the current vehicle state. If the vehicle is in INIT or OFF mode and a brake command is received, the command is rejected (no braking expected during initialization). Additionally, the brake command value is range-checked (0% to 100% braking force).
+- **Mechanism**: The FZC validates all incoming brake commands against the current vehicle state. If the vehicle is in INIT or OFF mode and a brake command is received, the command is rejected, except the holding brake of 100% that the CVC requests in INIT (SD-41, 2026-12-26, review by the safety owner is open). Additionally, the brake command value is range-checked (0% to 100% braking force).
 - **Detection**: Spurious brake command from CAN corruption, software fault in CVC, or message insertion.
 - **Fault reaction**: Invalid brake command discarded. DTC logged. If invalid commands persist for more than 5 consecutive cycles, FZC requests CVC to transition to DEGRADED mode.
 - **ECU**: FZC (STM32G474RE)

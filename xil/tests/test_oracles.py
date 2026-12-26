@@ -1598,20 +1598,20 @@ def test_the_current_may_exceed_the_request_by_20_percent_or_1000_ma(pct, limit)
     assert drawn(limit) is PASS and drawn(limit + 100) is FAIL
 
 
-def test_the_creep_guard_opens_the_relay_after_30_ms():
-    """SD-11."""
+def test_the_creep_guard_opens_the_relay_within_the_50_ms_of_sg_001():
+    """SD-11: 30 ms of current, up to 10 ms until the first cycle sees it, 5 ms release, seen in 10 ms samples."""
     def opened(after_ms):
         base = [mode(900, RUN), truth(900, relay_closed=1, motor_current_ma=0),
                 frame(900, "Torque_Request", Command_pct=0)]
         flow = base + held(1000, 990 + after_ms, motor_current_ma=600, relay_closed=1)
         return rule("uncommanded_current", flow + [truth(1000 + after_ms, motor_current_ma=0, relay_closed=0)], 1300)
 
-    assert opened(30) is not FAIL and opened(40) is PASS and opened(50) is FAIL
+    assert opened(30) is not FAIL and opened(50) is PASS and opened(60) is FAIL
 
 
 @pytest.mark.parametrize("cause, slowest", [
     (stimulus(995, "bus.drop", id=0x301), 140), (stimulus(995, "node.kill", node="rzc"), 140),
-    (stimulus(995, "bus.drop", id=0x302), 40)], ids=["message-lost", "sender-down", "other-message"])
+    (stimulus(995, "bus.drop", id=0x302), 50)], ids=["message-lost", "sender-down", "other-message"])
 def test_without_the_current_message_the_relay_opens_after_the_100_ms_of_the_loss(cause, slowest):
     """SD-06: what the SC cannot see it cannot judge, so the lost message itself opens the relay."""
     def opened(after_ms):

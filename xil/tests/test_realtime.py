@@ -19,6 +19,7 @@ import pytest
 from xil import targets
 from xil.contract import Binding, Engine, Event, Frame, NodeSpec, Probe, Status, Stimulus, Unsupported
 from xil.engine.realtime import RealtimeEngine, nodes
+from xil.tests.test_lockstep import Brake
 from xil.world import load_manifest
 
 REPO = Path(__file__).resolve().parents[2]
@@ -393,11 +394,11 @@ def _missing() -> str:
 wallclock = pytest.mark.skipif(bool(_missing()), reason=f"wallclock: {_missing()}")
 
 
-def sensor_frames(lidar_cm=1000):
+def sensor_frames(lidar_cm=1000, brake_adc=0):
     import cantools
 
     database = cantools.database.load_file(DBC)
-    fzc = {"SteerAngle_Raw": 8191, "BrakePos_ADC": 0, "BrakeCurrent_mA": 0, "LidarDistance_cm": lidar_cm}
+    fzc = {"SteerAngle_Raw": 8191, "BrakePos_ADC": brake_adc, "BrakeCurrent_mA": 0, "LidarDistance_cm": lidar_cm}
     rzc = {"MotorCurrent_mA": 0, "MotorTemp_dC": 250, "BattVoltage_mV": 12600, "MotorSpeed_RPM": 0}
     out = []
     for can_id, prefix, values in ((0x600, "FZC_Virtual_Sensors_", fzc), (0x601, "RZC_Virtual_Sensors_", rzc)):
@@ -420,21 +421,19 @@ def _seven_programs():
     """Returns why the run cannot be judged, empty when it passed."""
     manifest = load_manifest(WORLDS / "sil-realtime.yaml")
     options = {**manifest.engine_options, "buses": {"can0": {"channel": _vcan()}}}
-    sensors = sensor_frames()
     made = RealtimeEngine(manifest.folder, **options)
     try:
         made.start(manifest.nodes, [Probe("cvc", "current_state")], 1)
-        for can_id, data in sensors:
-            made.apply(stimulus("bus.inject", id=can_id, data=data.hex(), period_ms=20))
-        # A lidar that says the same 50 times is a stuck one (SSR-FZC-013). With one period for both values a late host
-        # could send them together each time, and the FZC would only ever see the second one.
-        now, state, reached = 10_000, None, None
+        now, state, reached, brake = 10_000, None, None, Brake()
         made.advance(now)
-        for can_id, data in sensor_frames(1002):
-            made.apply(stimulus("bus.inject", id=can_id, data=data.hex(), period_ms=26))
         while now < 20_000_000 and (reached is None or now < reached + 2_000_000):
             now += 10_000
-            for frame in frames(made.advance(now), 0x100):
+            new = made.advance(now)
+            # The brake follows its command (SD-41). A lidar that says the same 50 times is a stuck one (SSR-FZC-013),
+            # so its value stays for 30 ms: a late host that sends two frames together still shows both values.
+            for can_id, data in sensor_frames(1000 + now // 30_000 % 2 * 2, brake.follow(new)):
+                made.send("can0", can_id, data)
+            for frame in frames(new, 0x100):
                 state = frame.data[2] & 0x0F
                 reached = reached or (now if state == 1 else None)
         assert reached, f"RUN not reached, last state {state}"
@@ -444,6 +443,8 @@ def _seven_programs():
         while now < stopped + 2_000_000:
             now += 10_000
             after += made.advance(now)
+            for can_id, data in sensor_frames(1000 + now // 30_000 % 2 * 2):
+                made.send("can0", can_id, data)
         assert states(after) == ["exited"]
         assert not [f for f in frames(after, 0x11) if f.t_us > stopped + 20_000]
         assert frames(after, 0x100)[-1].data[2] & 0x0F not in (1, 0)

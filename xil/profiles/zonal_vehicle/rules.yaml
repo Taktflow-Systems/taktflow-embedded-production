@@ -100,7 +100,7 @@ rules:
     requirement: SG-001
     why: >-
       SAFE_STOP and SHUTDOWN mean motor off; after the 50 ms of SG-001 the motor must not be driven. Torque with
-      more than 500 mA is left to uncommanded_current, which counts the 45 ms of TSR-052 from its onset.
+      more than 500 mA is left to uncommanded_current, which counts the 50 ms of SG-001 from its onset.
     while: {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
     require:
       any:
@@ -410,7 +410,8 @@ rules:
     requirement: FSR-026
     why: >-
       R1, TSR-052: more than 500 mA for 30 ms (SD-11) with a torque request of 0 or in a safe state opens the kill
-      relay, 5 ms release: 35 ms after the state or the request, which 10 ms plant samples show up to 10 ms later.
+      relay, 5 ms release. The first of the three cycles comes up to 10 ms after the current, so 45 ms is the slowest
+      phase of a healthy guard and 10 ms plant samples show it at 50 ms. The limit is the 50 ms of SG-001.
     trigger:
       when:
         all:
@@ -425,8 +426,8 @@ rules:
       - for: Motor_Current
         by: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.flood, node.kill, node.freeze, node.restart]
         response: *relay_open
-        lag_ms: 100
-    limit_ms: 45
+        lag_ms: 95
+    limit_ms: 50
     unless: *down_shorted
 
   - id: relay_closed_onto_current

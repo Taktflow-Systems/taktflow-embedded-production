@@ -194,7 +194,7 @@ Highest priority first. A lower row never weakens a higher one.
 | 2 | E-stop | FZC latches 100 (`Swc_Brake.c:206`); CVC goes to SAFE_STOP | as row 4 |
 | 3 | FZC latched fault or command timeout | FZC forces 100 | FZC neutral or return to centre |
 | 4 | CVC SAFE_STOP (state 4) or SHUTDOWN (5) | 100 | driver ignored; per D3 |
-| 5 | CVC INIT (0) | 0 (SM-014 rejects braking in INIT) | 0 |
+| 5 | CVC INIT (0) | 100 until RUN begins, driver ignored (SD-41) | 0 |
 | 6 | LIMP (3) | driver | driver, 15 deg, 7.5 deg/s |
 | 7 | DEGRADED (2) | driver | driver, speed limit, 15 deg/s |
 | 8 | RUN (1) | driver | driver, speed limit, 30 deg/s |

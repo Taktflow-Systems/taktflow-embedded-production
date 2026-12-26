@@ -215,13 +215,14 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
 
     /* Publish steering and brake commands.
      * In SAFE_STOP / SHUTDOWN: override to safe-state values
-     * (max brake, center steering) so FZC clears its fault latch. */
+     * (max brake, center steering) so FZC clears its fault latch.
+     * SD-41: INIT brakes too, a restarted CVC must not release a rolling vehicle. */
     {
         uint8  vs = Swc_VehicleState_GetState();
         sint16 tx_steer = 0;      /* Center = 0 degrees (plain degrees, no DBC) */
         uint8  tx_brake;
 
-        if (vs >= CVC_STATE_SAFE_STOP)
+        if ((vs >= CVC_STATE_SAFE_STOP) || (vs == CVC_STATE_INIT))
         {
             tx_brake = CVC_SAFE_BRAKE_CMD;
         }

@@ -30,7 +30,7 @@ No way back: LIMP holds until a restart. SAFE_STOP never returns to INIT. The wa
 
 | State | Value | Description | Entry Actions | Safe State? |
 |-------|-------|-------------|---------------|-------------|
-| **INIT** | 0 | Boot, self-test, waiting for heartbeats | Run self-test, OLED "INIT" | No (transitional) |
+| **INIT** | 0 | Boot, self-test, waiting for heartbeats | Run self-test, OLED "INIT", torque 0%, brake 100% (SD-41) | No (transitional) |
 | **RUN** | 1 | Nominal operation | Enable all actuators, torque limit 100% | No (operational) |
 | **DEGRADED** | 2 | Minor fault, reduced capability | Torque limit 75%, warn driver | Yes (reduced) |
 | **LIMP** | 3 | Battery/thermal issue, very limited | Torque limit 30%, speed limit 20 km/h | Yes (reduced) |

@@ -238,12 +238,14 @@ battery path and fault bits of the heartbeat added. Review of the new text by th
 
 The CVC software shall execute the following entry actions upon transitioning to each state:
 
-- **INIT**: Begin self-test sequence, enable OLED, set torque limit to 0%.
+- **INIT**: Begin self-test sequence, enable OLED, set torque limit to 0%, request full brake via CAN until RUN begins.
 - **RUN**: Set torque limit to 100%, speed limit to 100%, clear warning displays.
 - **DEGRADED**: Set torque limit to 75%, speed limit to 50%, display warning on OLED, send DEGRADED state on CAN.
 - **LIMP**: Set torque limit to 30%, speed limit to 20%, display LIMP warning on OLED, send LIMP state on CAN.
 - **SAFE_STOP**: Set torque to 0%, disable motor via CAN, request brakes via CAN, display STOP on OLED, store state to NVM (SWR-CVC-019).
 - **SHUTDOWN**: Set all outputs to safe default (torque = 0, all CAN = safe), store final DTCs, stop feeding watchdog.
+
+**Changed 2026-12-26 (SD-41)**: a CVC that restarts while the vehicle rolls must not release the brake. Review of the new text by the safety owner is open.
 
 ---
 

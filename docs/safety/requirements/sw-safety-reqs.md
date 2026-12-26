@@ -341,12 +341,14 @@ The CVC software shall implement the vehicle state machine as a lookup table ind
 
 The CVC software shall execute the following entry actions upon transitioning to each state:
 
-- **INIT**: Begin self-test sequence, enable OLED, set torque limit to 0%.
+- **INIT**: Begin self-test sequence, enable OLED, set torque limit to 0%, request full brake via CAN until RUN begins.
 - **RUN**: Set torque limit to 100%, speed limit to 100%, clear warning displays.
 - **DEGRADED**: Set torque limit to 75%, speed limit to 50%, display warning on OLED, send DEGRADED state on CAN.
 - **LIMP**: Set torque limit to 30%, speed limit to 20%, display LIMP warning on OLED, send LIMP state on CAN.
 - **SAFE_STOP**: Set torque to 0%, disable motor via CAN, request brakes via CAN, display STOP on OLED, store state to NVM (SSR-CVC-019).
 - **SHUTDOWN**: Set all outputs to safe default, store final DTCs, stop feeding watchdog.
+
+**Changed 2026-12-26 (SD-41)**: a CVC that restarts while the vehicle rolls must not release the brake. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-CVC-017 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies per-state entry actions including torque/speed limits, display updates, CAN state broadcasts, NVM persistence, and watchdog stop. ASIL D is correct per TSR-035. The progressive torque/speed reduction (100%/75%/30%/0%) across RUN/DEGRADED/LIMP/SAFE_STOP is well-graduated. The SHUTDOWN entry action of stopping the watchdog feed ensures the TPS3823 will reset the MCU, providing a final hardware safety net. Traces to Swc_State_EntryAction() are consistent. The entry actions are consistent with the state machine design in TSR-035.

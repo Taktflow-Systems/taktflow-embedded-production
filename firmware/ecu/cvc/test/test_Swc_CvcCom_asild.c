@@ -422,6 +422,34 @@ void test_TX_brake_zero_in_run_state(void)
         mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD]);
 }
 
+/** @verifies SD-41 - a restarted CVC waits in INIT: it must not take back the brake the FZC has applied */
+void test_TX_brake_max_in_init(void)
+{
+    mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD] = 0u;
+    mock_vehicle_state = CVC_STATE_INIT;
+
+    Swc_CvcCom_TransmitSchedule(0u);
+
+    TEST_ASSERT_EQUAL_UINT8(CVC_SAFE_BRAKE_CMD,
+        mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD]);
+    TEST_ASSERT_EQUAL_UINT32(CVC_SAFE_BRAKE_CMD,
+        mock_rte_signals[CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD]);
+}
+
+/** @verifies SD-41 - every state that can drive releases the brake */
+void test_TX_brake_zero_in_every_driving_state(void)
+{
+    static const uint8 driving[] = { CVC_STATE_RUN, CVC_STATE_DEGRADED, CVC_STATE_LIMP };
+    uint8 i;
+
+    for (i = 0u; i < 3u; i++) {
+        mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD] = 0xAAu;
+        mock_vehicle_state = driving[i];
+        Swc_CvcCom_TransmitSchedule(0u);
+        TEST_ASSERT_EQUAL_UINT8(0u, mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD]);
+    }
+}
+
 /** @verifies SWR-CVC-017 — TX sends brake=100 in SAFE_STOP state */
 void test_TX_brake_max_in_safe_stop(void)
 {
@@ -696,6 +724,8 @@ int main(void)
 
     /* SWR-CVC-017: State-gated TX (safe-state actuation) */
     RUN_TEST(test_TX_brake_zero_in_run_state);
+    RUN_TEST(test_TX_brake_max_in_init);
+    RUN_TEST(test_TX_brake_zero_in_every_driving_state);
     RUN_TEST(test_TX_brake_max_in_safe_stop);
     RUN_TEST(test_TX_brake_max_in_shutdown);
     RUN_TEST(test_TX_steer_center_in_safe_stop);

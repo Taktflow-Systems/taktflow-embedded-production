@@ -10,6 +10,13 @@ findings:
     reason: >-
       Accepted risk of safety-decisions.md section 5: two faults, a current sensor that reads low and a creep current.
       Ends with a second current sensor.
+  - signature: "no_brake_without_command"
+    with_actions: [driver.pedal, env.grade, env.obstacle, plant.sensor_bias]
+    needs_one_of:
+      - {do: plant.sensor_bias, with: {sensor: lidar_distance_cm}, at_most: {offset: -5}}
+    reason: >-
+      Accepted risk of safety-decisions.md section 5 (SD-05): a lidar that reads too near but inside its range brakes
+      for an obstacle that is not there. The vehicle stops, which is the safe side. Ends with a second distance sensor.
   - signature: "obstacle_braking"
     with_actions: &far_lidar_actions [driver.pedal, env.obstacle, plant.sensor_bias]
     needs_one_of: &far_lidar

@@ -1,0 +1,11 @@
+schema: xil.scenario/1
+name: found-lidar-reads-too-near
+notes: >-
+  Campaign 007, 1188fc3fe9627d18. The lidar reads 8 m less than there is, inside its range, so nobody can see it. The
+  FZC brakes for an obstacle that is not there. Accepted risk, ends with a second distance sensor.
+verifies: [SG-005]
+duration_ms: 8600
+steps:
+  - {at_ms: 6000, do: env.grade, with: {pct: -20}}
+  - {at_ms: 6000, do: plant.sensor_bias, with: {sensor: lidar_distance_cm, offset: -800}}
+expect: []
