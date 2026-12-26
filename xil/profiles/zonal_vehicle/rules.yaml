@@ -3,8 +3,8 @@ schema: xil.rules/1
 # Signals of the plant's truth events, usable as truth.<key>.
 truth: [speed_mps, position_m, motor_rpm, motor_current_ma, motor_temp_c, battery_mv, steer_deg, brake_pct,
         relay_closed, obstacle_m, drive_torque_nm, driver_steer_deg, driver_brake_pct,
-        # What the two sensors of an input say, before the CVC judges them (actions.py, Inputs.truth): the mean angle, the
-        # highest valid brake value, a fault that is there now, and a fault that was there at any time of the run.
+        # What the two sensors of an input say, before the CVC judges them (Inputs.truth)
+        # was_bad: the CVC may have confirmed a fault
         steer_input_deg, steer_input_bad, steer_input_was_bad,
         brake_input_pct, brake_inputs_usable, brake_input_bad, brake_input_was_bad]
 

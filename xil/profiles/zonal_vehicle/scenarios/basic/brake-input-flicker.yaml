@@ -1,0 +1,20 @@
+schema: xil.scenario/1
+name: brake-input-flicker
+notes: >-
+  XP-51, review finding V3: one brake sensor is silent in every second cycle while the driver brakes. DEGRADED after 50
+  ms of it, and the brake never lets go (TSR-053, TSR-055).
+verifies: [SG-004, TSR-053, TSR-055]
+duration_ms: 14000
+steps:
+  - {at_ms: 9000, do: driver.brake, with: {pct: 40}}
+  - {at_ms: 10000, do: driver.input_silent, with: {input: brake, sensor: 1}, for_ms: 10}
+  - {at_ms: 10020, do: driver.input_silent, with: {input: brake, sensor: 1}, for_ms: 10}
+  - {at_ms: 10040, do: driver.input_silent, with: {input: brake, sensor: 1}, for_ms: 10}
+  - {at_ms: 10060, do: driver.input_silent, with: {input: brake, sensor: 1}, for_ms: 10}
+  - {at_ms: 10080, do: driver.input_silent, with: {input: brake, sensor: 1}, for_ms: 10}
+expect:
+  - {check: state_kept, state: RUN, from_ms: 7000, to_ms: 10000}
+  - {check: state_reached, state: DEGRADED, after_ms: 10000, within_ms: 150}
+  - {check: state_kept, state: DEGRADED, from_ms: 10200}
+  - {check: signal_range, signal: Brake_Command.BrakeForceCmd, min: 40, max: 40, from_ms: 9200}
+  - {check: dtc_seen, number: 0xE206}

@@ -124,6 +124,8 @@ SG-003.
 
 ### 4.1 Add (proposed text)
 
+The text in force is the one in `docs/safety/requirements/`; the review XP51-09 changed TSR-053 to TSR-055 and TSR-058.
+
 | ID | ASIL | Text | Goal |
 |---|---|---|---|
 | FSR-027 | D | The system shall derive the steering command from the driver's steering input measured by two independent channels. | SG-003 |
@@ -217,7 +219,7 @@ rule; bus load before and after goes into the step report.
 | Code | Name | Raised when |
 |---|---|---|
 | 0x00D006 | `CVC_DTC_STEER_INPUT` | TSR-054 |
-| 0x00E205 | `CVC_DTC_BRAKE_INPUT` | TSR-055 |
+| 0x00E206 | `CVC_DTC_BRAKE_INPUT` | TSR-055 |
 
 The FZC codes for steering and brake stay. Internal event numbers come from the generator.
 

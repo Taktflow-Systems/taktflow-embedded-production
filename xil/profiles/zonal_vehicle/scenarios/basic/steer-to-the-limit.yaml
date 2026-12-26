@@ -1,0 +1,17 @@
+schema: xil.scenario/1
+name: steer-to-the-limit
+notes: >-
+  XP-51, review finding V2: at a slow drive the wheel goes to 30 degrees on both sides. That is inside the limit of the
+  speed, so the command follows (TSR-056).
+verifies: [SG-003, TSR-056]
+duration_ms: 23000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 20}}
+  - {at_ms: 8000, do: driver.steer, with: {deg: 30}}
+  - {at_ms: 15000, do: driver.steer, with: {deg: -30}}
+expect:
+  - {check: state_kept, state: RUN, from_ms: 7000}
+  - {check: signal_range, signal: Steer_Command.SteerAngleCmd, min: 29.9, max: 30.1, from_ms: 9100, to_ms: 15000}
+  - {check: signal_range, signal: Steer_Command.SteerAngleCmd, min: -30.1, max: -29.9, from_ms: 17100}
+  - {check: signal_seen, signal: truth.speed_mps, min: 0.2, after_ms: 9000, within_ms: 6000}
+  - {check: no_dtc}

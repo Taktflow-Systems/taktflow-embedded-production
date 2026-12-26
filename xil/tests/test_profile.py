@@ -286,9 +286,16 @@ def test_the_truth_says_what_the_input_sensors_say(stimuli, wanted):
     assert {key: got[key] for key in wanted} == wanted
 
 
-def test_an_input_fault_that_is_over_was_there():
-    _, got = inputs_at((0, 10, 20, 30, 40), (10, Stimulus("driver.input_silent", {"input": "brake", "sensor": 0}, for_ms=10)))
-    assert (got["brake_input_bad"], got["brake_input_was_bad"], got["steer_input_was_bad"]) == (0, 1, 0)
+@pytest.mark.parametrize("faults, was_bad", [
+    ([(10, 10)], 0), ([(10, 20)], 1), ([(10, 10), (30, 10)], 1), ([(10, 10), (60, 10)], 1), ([(10, 10), (80, 10)], 0)],
+    ids=["one-sample", "two-samples", "every-second", "40-ms-later", "far-apart"])
+def test_an_input_fault_that_is_over_was_there_unless_it_hit_one_sample_only(faults, was_bad):
+    """XP-51 V1: the CVC forgives one bad sample, so its judges must go on after it."""
+    stimuli = [(at, Stimulus("driver.input_silent", {"input": "brake", "sensor": 0}, for_ms=ms)) for at, ms in faults]
+    _, soon = inputs_at(range(0, faults[-1][0] + 30, 10), *stimuli)
+    _, got = inputs_at(range(0, 300, 10), *stimuli)
+    assert soon["brake_input_was_bad"] == 1
+    assert (got["brake_input_bad"], got["brake_input_was_bad"], got["steer_input_was_bad"]) == (0, was_bad, 0)
 
 
 @pytest.mark.parametrize("action, args", [
@@ -334,11 +341,12 @@ def test_every_basic_scenario_loads_runs_in_this_world_and_has_known_checks(path
 
 def test_the_basic_scenarios_cover_their_cases():
     names = sorted(path.stem for path in (FOLDER / "scenarios" / "basic").glob("*.yaml"))
-    assert names == ["brake-command-loss", "brake-input-fault", "brake-while-accelerating", "derating-at-part-load",
-                     "drive-and-coast", "drive-turn-and-brake", "emergency-zone", "estop-in-turn", "estop-while-driving",
-                     "fzc-heartbeat-loss", "lidar-message-lost", "motor-overcurrent", "obstacle-ahead",
-                     "obstacle-at-full-speed", "relay-open-brakes", "start-and-idle", "steer-input-fault",
-                     "uds-functional"]
+    assert names == ["brake-command-loss", "brake-input-fault", "brake-input-flicker", "brake-input-wrong-and-steady",
+                     "brake-while-accelerating", "derating-at-part-load", "drive-and-coast", "drive-turn-and-brake",
+                     "emergency-zone", "estop-in-turn", "estop-while-driving", "fzc-heartbeat-loss",
+                     "input-faults-of-one-sample", "lidar-message-lost", "motor-overcurrent", "obstacle-ahead",
+                     "obstacle-at-full-speed", "relay-open-brakes", "start-and-idle", "steer-input-drift",
+                     "steer-input-fault", "steer-input-flicker", "steer-to-the-limit", "uds-functional"]
 
 
 def test_the_world_runs_the_vehicle_with_this_profile():

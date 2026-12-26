@@ -422,7 +422,7 @@ The Safety Controller provides an independent, diverse monitoring layer. Its fai
 #### SM-025: Driver Input Plausibility
 
 - **Mechanism**: The CVC reads two sensors for the steering wheel and two for the service brake every 10 ms. Each reading is checked for read failure, range and difference of the channels (5 deg, 5 percent). Two faulty samples in a row, or a fault in every second sample for 50 ms, confirm a fault. A sensor that stands still shows as a difference once the input has moved away from it. A confirmed fault stays until a restart.
-- **Fault reaction**: Steering: the steering command holds, trouble code 0x00D006, SAFE_STOP. Brake: with one sensor lost or the two disagreeing the highest value in range counts, trouble code 0x00E206, DEGRADED; with no sensor in range SAFE_STOP. A faulty input blocks the start from INIT.
+- **Fault reaction**: Steering: the steering command holds while the vehicle moves, trouble code 0x00D006, SAFE_STOP. Brake: with one sensor lost or the two disagreeing the highest value in range counts, trouble code 0x00E206, DEGRADED; with no sensor in range SAFE_STOP. A faulty input blocks the start from INIT.
 - **ECU**: CVC (`Swc_DriverInput`, `Swc_VehicleState`)
 - **Not fitted**: boards without the four sensors are built with `CVC_DRIVER_INPUT_FITTED` FALSE: wheel centred, brake released, no fault.
 - **Limit**: two sensors of one type on one SPI bus and one MCU (DFA CCF-007). The Safety Controller does not watch the driver input.
@@ -587,7 +587,7 @@ The following table verifies that each safety mechanism achieves its safe state 
 
 ### Timing Notes
 
-**Note 5 (SM-025)**: the times count from the first faulty sample of a fault that stays. A fault in every second sample is confirmed 50 ms after its first one. A sensor that is wrong by less than 5 deg or 5 percent is not found: the steering request, the mean of both, is then up to 2.5 deg off, and the brake request is never below the healthy sensor.
+**Note 5 (SM-025)**: the times count from the first faulty sample of a fault that stays. A fault in every second sample is confirmed 50 ms after its first one, a fault in one of three or fewer never. A sensor that is wrong by less than 5 deg or 5 percent is not found: the steering request, the mean of both, is then up to 2.5 deg off, and the brake request is never below the healthy sensor.
 
 **Note 1 — SM-003 (Cross-plausibility)**: Total time (56 ms) marginally exceeds the 50 ms FTTI for SG-001. This is acceptable because SM-003 is a tertiary defense mechanism. SM-001 (dual pedal plausibility, 30 ms) and SM-002 (overcurrent cutoff, 11 ms) provide FTTI-compliant primary and secondary coverage for SG-001. SM-003 addresses residual faults not caught by the primary mechanisms.
 

@@ -28,6 +28,7 @@ DRIVER_ACTIONS = frozenset({"driver.pedal", "driver.estop", "driver.steer", "dri
 INPUTS = ("steer", "brake")
 _VALID = {"steer": (1342, 15042, 750), "brake": (900, 11100, 500)}  # lowest, highest, largest difference
 _FULL_SCALE, _SILENT = 0x3FFF, 0xFFFF
+_ONE_SAMPLE_US, _QUIET_US = 10_000, 50_000  # one bad sample is no fault (TSR-053), unless the next one comes soon
 _REPEAT_US = 100_000  # a CVC that restarts finds the sensors where they are
 
 
@@ -90,7 +91,9 @@ class Inputs:
         self._faults: dict[tuple[str, int], tuple[str, float, int | None]] = {}  # sensor -> kind, value, end
         self._sent: dict[int, int] = {}
         self._repeated_us = 0
-        self._was_bad = dict.fromkeys(INPUTS, False)
+        self._was_bad = dict.fromkeys(INPUTS, False)  # a fault the CVC may have confirmed, for good
+        self._bad_from: dict[str, int] = {}  # a fault that is there now: since when
+        self._bad_until: dict[str, int] = {}  # one that was there for a single sample: until when
 
     def apply(self, stimulus: Stimulus, now_us: int) -> None:
         action, args = stimulus.action, dict(stimulus.args)
@@ -130,14 +133,28 @@ class Inputs:
         usable = self.usable(name)
         return len(usable) < 2 or abs(usable[0] - usable[1]) > _VALID[name][2]
 
+    def _note(self, name: str, t_us: int) -> None:
+        """One bad sample is forgotten after a quiet time. Two in a row, or the next one within that time, are not."""
+        if t_us - self._bad_until.get(name, t_us) > _QUIET_US:
+            self._bad_until.pop(name)
+        if self.bad(name):
+            self._was_bad[name] = self._was_bad[name] or name in self._bad_until
+            self._bad_from.setdefault(name, t_us)
+        elif name in self._bad_from:
+            self._was_bad[name] = self._was_bad[name] or t_us - self._bad_from.pop(name) > _ONE_SAMPLE_US
+            self._bad_until[name] = t_us
+
+    def _doubt(self, name: str) -> float:
+        return float(self._was_bad[name] or name in self._bad_from or name in self._bad_until)
+
     def truth(self) -> dict[str, float]:
         steer, brake = self.usable("steer"), self.usable("brake")
         return {"driver_steer_deg": self.wish["steer"], "driver_brake_pct": self.wish["brake"],
                 "steer_input_deg": (sum(steer) / len(steer) - 8192) / 150 if steer else 0.0,
-                "steer_input_bad": float(self.bad("steer")), "steer_input_was_bad": float(self._was_bad["steer"]),
+                "steer_input_bad": float(self.bad("steer")), "steer_input_was_bad": self._doubt("steer"),
                 "brake_input_pct": min(100.0, max(0.0, (max(brake) - 1000) / 100)) if brake else 0.0,
                 "brake_inputs_usable": float(len(brake)),
-                "brake_input_bad": float(self.bad("brake")), "brake_input_was_bad": float(self._was_bad["brake"])}
+                "brake_input_bad": float(self.bad("brake")), "brake_input_was_bad": self._doubt("brake")}
 
     def frames(self, t_us: int) -> list[bytes]:
         """The datagrams of this instant: what changed, and every 100 ms all that is not at rest."""
@@ -146,7 +163,8 @@ class Inputs:
                 del self._wish_ends[name]
                 self.wish[name] = 0.0
         self._faults = {key: fault for key, fault in self._faults.items() if fault[2] is None or t_us < fault[2]}
-        self._was_bad = {name: was or self.bad(name) for name, was in self._was_bad.items()}
+        for name in INPUTS:
+            self._note(name, t_us)
         repeat = t_us - self._repeated_us >= _REPEAT_US
         if repeat:
             self._repeated_us = t_us
