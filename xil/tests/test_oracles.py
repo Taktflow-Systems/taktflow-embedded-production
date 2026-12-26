@@ -369,7 +369,8 @@ def motion_streams(name):
     if name in ("driver_brake_commanded", "no_unrequested_brake_command"):
         wish, bad = (40.0, 10) if name == "driver_brake_commanded" else (0.0, 40)
         def pressed(command, pct=wish):
-            return run + [*held(20, 1500, brake_input_pct=pct, brake_inputs_usable=1.0), *commands(100, 1500, command)]
+            return run + [frame(10, "CVC_Heartbeat", OperatingMode=RUN), *commands(100, 1500, command),
+                          *held(20, 1500, brake_input_pct=pct, brake_inputs_usable=1.0)]
         return {PASS: (pressed(wish), 1500), FAIL: (pressed(bad), 1500), OPEN: (pressed(bad)[:3], 60),
                 NA: (pressed(bad, 0.0 if wish else 40.0), 1500)}
     if name == "safe_state_brake_wins":
@@ -469,6 +470,27 @@ def test_a_wrong_brake_sensor_excuses_no_missing_brake():
     items = [mode(10, DEGRADED), stimulus(500, "driver.input_offset", input="brake", sensor=0, raw=-5000), *both,
              *commands(20, 1500, 50), *commands(1510, 3000, 0)]
     assert rule("driver_brake_commanded", items, 3000) is FAIL
+
+
+def test_a_safe_state_only_the_heartbeat_tells_may_brake_without_the_driver():
+    """Campaign x001: every Vehicle_State is lost, the CVC is in SAFE_STOP and brakes."""
+    def braked(told):
+        beats = every(20, 3000, lambda t: frame(t, "CVC_Heartbeat", OperatingMode=RUN if t < 1500 else told))
+        return [mode(10, RUN), stimulus(1400, "bus.drop", id=0x100), *beats, *commands(20, 1500, 0),
+                *commands(1510, 3000, 100), *held(20, 3000, brake_input_pct=0.0, brake_inputs_usable=2.0)]
+
+    assert rule("no_unrequested_brake_command", braked(SAFE_STOP), 3000) is not FAIL
+    assert rule("no_unrequested_brake_command", braked(RUN), 3000) is FAIL
+    both = [stimulus(1400, "bus.drop", id="CVC_Heartbeat"), *braked(RUN)]
+    assert rule("no_unrequested_brake_command", both, 3000) is not FAIL
+
+
+@pytest.mark.parametrize("node, wanted", [("cvc", False), ("bcm", True)])
+def test_a_frozen_cvc_tells_no_input_fault(node, wanted):
+    """Campaign x001: what a silent CVC asks for is judged by cvc_heartbeat_loss."""
+    items = [mode(900, RUN), truth(900, brake_input_bad=0.0), *held(1000, 1500, brake_input_bad=1.0),
+             stimulus(990, "node.freeze", node=node)]
+    assert (rule("brake_input_fault_reaction", items, 1500) is FAIL) is wanted
 
 
 def test_two_brake_sensors_that_stand_still_cut_no_torque():

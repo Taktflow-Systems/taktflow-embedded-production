@@ -970,7 +970,10 @@ rules:
         lag_ms: 20
       - for: [Vehicle_State, CVC_Heartbeat]
         response: {signal: Driver_Input.BrakeInputStatus, ne: 0}
-    unless: *down_cvc
+    unless:
+      - *down_cvc
+      # A CVC that is stopped tells nothing: cvc_heartbeat_loss judges what follows.
+      - all: [{stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}}]
     limit_ms: 60
 
   - id: driver_brake_commanded
@@ -997,16 +1000,22 @@ rules:
     why: >-
       With both valid sensors of the brake pedal at rest the CVC asks for no brake in an operating state. The release
       takes 500 ms (200 percent a second, TSR-058), then the command must not last 200 ms. Of two sensors that differ
-      the higher one counts (D4): loss of braking is worse than too much of it.
+      the higher one counts (D4): loss of braking is worse than too much of it. A safe state brakes on purpose: both
+      messages that tell the mode have to say that there is none, one of them may be old.
     while:
       all:
         - *operating
+        - {signal: CVC_Heartbeat.OperatingMode, in: [RUN, DEGRADED, LIMP]}
         - {signal: truth.brake_input_pct, lt: 1}
         - {signal: truth.brake_inputs_usable, ge: 1}
     require: {signal: Brake_Command.BrakeForceCmd, eq: 0}
     excused_by:
       - {stimulus: [bus.drop, bus.delay, bus.replay, bus.flood], affects: [Brake_Command], recovery_ms: 500}
       - {stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}}
+    excused_during:
+      all:
+        - {stimulus: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.flood], affects: [Vehicle_State]}
+        - {stimulus: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.flood], affects: [CVC_Heartbeat]}
     settle_ms: 520
     violation_ms: 200
 
