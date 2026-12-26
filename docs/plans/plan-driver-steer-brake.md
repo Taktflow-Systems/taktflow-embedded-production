@@ -2,13 +2,14 @@
 document_id: XIL-PLAN-DSB
 title: "Plan: driver steering and service brake"
 version: "0.1"
-status: decisions accepted 2026-12-25 (SD-29)
+status: software done 2026-12-26
 ---
 
 # Plan: driver steering and service brake
 
-**Status**: PENDING (no code; D1 to D9 accepted 2026-12-25, SD-29: the software part may start; no parts are
-bought)
+**Status**: DONE in software 2026-12-26 (`docs/platform/reports/driver-steer-brake.md`,
+`docs/platform/reviews/XP-51.md`). The review of the new safety texts by the safety owner is open. No parts are bought, so
+nothing ran on a board.
 **Created**: 2026-12-25
 **Goal**: step XP-51 of `docs/plans/plan-exploration-platform.md`: the driver steers and uses the service brake through
 the ECUs, and every existing safe-state reaction keeps priority.

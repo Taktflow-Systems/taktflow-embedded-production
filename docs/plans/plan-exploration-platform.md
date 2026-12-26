@@ -7,7 +7,7 @@ status: active
 
 # Plan: exploration platform
 
-**Status**: BUILT and landed on `main`; XP-64 waits for the bench, XP-51 for the safety owner
+**Status**: BUILT and landed on `main`; XP-64 waits for the bench
 **Created**: 2026-12-25
 **Goal**: the five statements of `docs/platform/ARCHITECTURE.md` section 1
 
@@ -60,7 +60,7 @@ P5; the bench last. The critical path is XP-10, XP-12, XP-20, XP-32, XP-33.
 | XP-40 | Show campaigns, coverage, findings, live worlds and replays. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`) |
 | XP-41 | Feed the existing telemetry stack. | BUILT, proven end to end with the same images in podman; the compose file itself was not run |
 | XP-50 | Step a Godot world in lockstep. | BUILT: the vehicle drives in Godot under the real ECU programs with equal hashes, with and without a window; reviewed, findings fixed (`docs/platform/reviews/third-pass-platform.md`) |
-| XP-51 | Let the driver steer and brake through the ECUs. | PLAN WRITTEN, waits for decisions D1 to D9 of the safety owner |
+| XP-51 | Let the driver steer and brake through the ECUs. | DONE in software: reviewed twice, findings fixed (`docs/platform/reviews/XP-51.md`), report `docs/platform/reports/driver-steer-brake.md`; the sensors are not bought |
 | XP-60 | Run worlds on wall-clock time. | DONE: start-and-idle passes 10 of 10 on a quiet host with real-time priority (`docs/platform/reports/fidelity-sil-realtime.md`) |
 | XP-61 | Describe boards as data. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`); no board attached yet |
 | XP-62 | Read the same probes over XCP. | BUILT, reviewed, findings fixed (`docs/platform/reviews/explorer-console-targets.md`); boards need a build identifier first |
@@ -461,7 +461,7 @@ Godot as a plant.
 ### XP-51
 
 - **Goal**: Let the driver steer and brake through the ECUs.
-- **Status**: PLAN WRITTEN, waits for decisions D1 to D9 of the safety owner
+- **Status**: DONE in software: reviewed twice, findings fixed (`docs/platform/reviews/XP-51.md`), report `docs/platform/reports/driver-steer-brake.md`; the sensors are not bought
 - **Inputs**: `docs/safety/concept/hara.md`; `firmware/ecu/cvc/src/Swc_CvcCom.c`
 - **Deliverables**:
   - requirement, architecture and firmware change for driver steering and service brake input, as its own plan `docs/plans/plan-driver-steer-brake.md`
