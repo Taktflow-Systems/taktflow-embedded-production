@@ -71,8 +71,6 @@ void Dem_ReportErrorStatus(Dem_EventIdType EventId, Dem_EventStatusType EventSta
 #define PEDAL_MIN        900u     /* 0 percent and 100 counts */
 #define PEDAL_MAX        11100u
 #define PEDAL_DIFF       500u     /* 5 percent */
-#define STUCK_MOVE       50u
-#define STUCK_CYCLES     100u     /* 1 s */
 #define STANDSTILL_RPM   30u
 
 #define STEER_STATUS  rte[CVC_SIG_DRIVER_INPUT_STEER_INPUT_STATUS]
@@ -288,20 +286,44 @@ void test_Steer_single_samples_do_not_add_up(void)
     TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_OK, STEER_STATUS);
 }
 
-/** @verifies SWR-CVC-037 -- a sensor that stands still while the other one moves is found inside the 5 deg band */
+/** @verifies SWR-CVC-037 -- a fault in every second sample is confirmed with the third bad one, after 50 ms */
+void test_Steer_alternating_fault(void)
+{
+    uint8 i;
+    for (i = 0u; i < 5u; i++) {
+        TEST_ASSERT_TRUE(STEER_STATUS != DRIVERINPUT_FAULT);
+        steer_dead[0] = (uint8)(1u - (i & 1u));
+        run(1u);
+    }
+    TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_FAULT, STEER_STATUS);
+    TEST_ASSERT_EQUAL_UINT8(1u, dem_failed[CVC_DTC_STEER_INPUT]);
+}
+
+/** @verifies SWR-CVC-037 -- a sensor that stands still while the wheel turns is found at the 5 deg limit */
 void test_Steer_stuck_sensor(void)
 {
     uint8 sensor;
     for (sensor = 0u; sensor < 2u; sensor++) {
-        uint8 other = (uint8)(1u - sensor);
         setUp();
         run(1u);
-        raw_steer[other] = (uint16)(raw_steer[other] + STUCK_MOVE + 1u);
-        run(STUCK_CYCLES - 1u);
+        raw_steer[sensor] = (uint16)(WHEEL_MID + WHEEL_DIFF);
+        run(500u);
         TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_OK, STEER_STATUS);
+        raw_steer[sensor]++;
         run(2u);
         TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_FAULT, STEER_STATUS);
     }
+}
+
+/** @verifies SWR-CVC-037 -- a drift inside the 5 deg while the wheel is held is no fault, however long it lasts */
+void test_Steer_small_drift_is_no_fault(void)
+{
+    wheel(10);
+    run(50u);
+    raw_steer[0] = (uint16)(raw_steer[0] + 250u);
+    run(1000u);
+    TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_OK, STEER_STATUS);
+    TEST_ASSERT_EQUAL_INT32(1083, request());
 }
 
 /** @verifies SWR-CVC-037 -- a wheel that is held, with noise, is not stuck */
@@ -446,14 +468,57 @@ void test_Brake_limits_of_the_checks(void)
     TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_ONE_CHANNEL, BRAKE_STATUS);
 }
 
-/** @verifies SWR-CVC-037 -- a brake sensor that stands still while the other one moves */
+/** @verifies SWR-CVC-037, TSR-055 -- the faulty sensor never takes the healthy one out, however long the pedal rests */
+void test_Brake_steady_pedal_keeps_the_healthy_sensor(void)
+{
+    uint8 bad;
+    for (bad = 0u; bad < 2u; bad++) {
+        setUp();
+        brake(50u);
+        run(50u);
+        raw_brake[bad] = PEDAL_ZERO;
+        run(1000u);
+        TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_ONE_CHANNEL, BRAKE_STATUS);
+        TEST_ASSERT_EQUAL_UINT32(50u, BRAKE_REQUEST);
+    }
+}
+
+/** @verifies SWR-CVC-037, TSR-055 -- a sensor that stands still costs no brake, whichever of the two it is */
 void test_Brake_stuck_sensor(void)
 {
-    run(1u);
-    raw_brake[1] = (uint16)(raw_brake[1] + 400u);
-    run(STUCK_CYCLES + 2u);
-    TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_ONE_CHANNEL, BRAKE_STATUS);
-    TEST_ASSERT_EQUAL_UINT32(4u, BRAKE_REQUEST);
+    uint8 stuck;
+    for (stuck = 0u; stuck < 2u; stuck++) {
+        setUp();
+        run(1u);
+        raw_brake[1u - stuck] = (uint16)(PEDAL_ZERO + 400u);
+        run(1000u);
+        TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_OK, BRAKE_STATUS);
+        TEST_ASSERT_EQUAL_UINT32(4u, BRAKE_REQUEST);
+        raw_brake[1u - stuck] = (uint16)(PEDAL_ZERO + 6000u);
+        run(1000u);
+        TEST_ASSERT_EQUAL_UINT32(DRIVERINPUT_ONE_CHANNEL, BRAKE_STATUS);
+        TEST_ASSERT_EQUAL_UINT32(60u, BRAKE_REQUEST);
+    }
+}
+
+/** @verifies SWR-CVC-037 -- one or both sensors gone in every second sample: confirmed after 50 ms, the brake stays */
+void test_Brake_alternating_fault(void)
+{
+    uint8 both;
+    uint8 i;
+    for (both = 0u; both < 2u; both++) {
+        setUp();
+        brake(30u);
+        run(3u);
+        for (i = 0u; i < 5u; i++) {
+            TEST_ASSERT_TRUE(BRAKE_STATUS < DRIVERINPUT_ONE_CHANNEL);
+            brake_dead[0] = (uint8)(1u - (i & 1u));
+            brake_dead[1] = (uint8)(brake_dead[0] & both);
+            run(1u);
+            TEST_ASSERT_EQUAL_UINT32(30u, BRAKE_REQUEST);
+        }
+        TEST_ASSERT_EQUAL_UINT32((both == 1u) ? DRIVERINPUT_FAULT : DRIVERINPUT_ONE_CHANNEL, BRAKE_STATUS);
+    }
 }
 
 /* ---- Steering limits (TSR-056) ---- */
@@ -572,7 +637,9 @@ int main(void)
     RUN_TEST(test_Steer_faults);
     RUN_TEST(test_Steer_limits_of_the_checks);
     RUN_TEST(test_Steer_single_samples_do_not_add_up);
+    RUN_TEST(test_Steer_alternating_fault);
     RUN_TEST(test_Steer_stuck_sensor);
+    RUN_TEST(test_Steer_small_drift_is_no_fault);
     RUN_TEST(test_Steer_held_wheel_is_not_stuck);
     RUN_TEST(test_Brake_one_sensor_lost);
     RUN_TEST(test_Brake_disagreement_takes_the_higher);
@@ -580,7 +647,9 @@ int main(void)
     RUN_TEST(test_Brake_both_sensors_lost);
     RUN_TEST(test_Brake_single_dropouts_do_not_add_up);
     RUN_TEST(test_Brake_limits_of_the_checks);
+    RUN_TEST(test_Brake_steady_pedal_keeps_the_healthy_sensor);
     RUN_TEST(test_Brake_stuck_sensor);
+    RUN_TEST(test_Brake_alternating_fault);
     RUN_TEST(test_Steer_limit_follows_the_speed);
     RUN_TEST(test_Steer_limit_without_speed);
     RUN_TEST(test_Steer_rate_in_every_state);

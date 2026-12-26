@@ -1737,6 +1737,28 @@ void test_SAFE_STOP_stays_while_turning_or_speed_unknown(void)
 }
 #endif
 
+#ifdef CVC_SAFE_STOP_AUTO_RECOVERY
+/** @verifies TSR-054, TSR-055 - the demonstration build does not go back to INIT with a faulty driver input */
+void test_SAFE_STOP_no_recovery_with_a_faulty_driver_input(void)
+{
+    const uint16 input[2] = { CVC_SIG_DRIVER_INPUT_STEER_INPUT_STATUS, CVC_SIG_DRIVER_INPUT_BRAKE_INPUT_STATUS };
+    uint8 i;
+
+    for (i = 0u; i < 2u; i++) {
+        setUp();
+        get_to_run();
+        mock_rte_signals[CVC_SIG_SC_RELAY_KILL]  = 1u;
+        mock_rte_signals[CVC_SIG_BATTERY_STATUS] = 2u;
+        mock_rte_signals[input[i]] = DRIVERINPUT_FAULT;
+        run_vsm(2000u);
+        TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+        mock_rte_signals[input[i]] = DRIVERINPUT_OK;
+        run_vsm(200u);
+        TEST_ASSERT_EQUAL_UINT8(CVC_STATE_INIT, Swc_VehicleState_GetState());
+    }
+}
+#endif
+
 /** @verifies SD-13 - a critical battery goes over DEGRADED, LIMP one cycle later */
 void test_Battery_critical_from_RUN_is_DEGRADED_first(void)
 {
@@ -2106,6 +2128,7 @@ int main(void)
 #ifdef CVC_SAFE_STOP_AUTO_RECOVERY
     RUN_TEST(test_SAFE_STOP_recovery_when_all_faults_clear);
     RUN_TEST(test_SAFE_STOP_no_recovery_when_fault_persists);
+    RUN_TEST(test_SAFE_STOP_no_recovery_with_a_faulty_driver_input);
     RUN_TEST(test_SAFE_STOP_recovery_counter_resets_on_fault);
 #else
     RUN_TEST(test_SAFE_STOP_never_returns_to_INIT);

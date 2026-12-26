@@ -1215,6 +1215,7 @@ void Swc_VehicleState_MainFunction(void)
                 (brake_fault == 0u) &&
                 (steering_fault == 0u) &&
                 (pedal_fault == 0u) &&
+                (steer_input != DRIVERINPUT_FAULT) && (brake_input != DRIVERINPUT_FAULT) &&
                 (sc_relay_kill != 0u) &&  /* 1=energized(OK) */
                 (fzc_comm == CVC_COMM_OK) &&
                 (rzc_comm == CVC_COMM_OK) &&
