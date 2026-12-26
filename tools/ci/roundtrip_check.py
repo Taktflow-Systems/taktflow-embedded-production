@@ -19,6 +19,7 @@ from canmatrix import formats
 # loss, or any change to an existing value, still fails closed.
 DOCUMENTED_GAPS = {
     ("Brake_Fault", "Brake_Fault_MeasuredBrake", "factor", Decimal("10"), Decimal("1")),
+    ("Driver_Input", "Driver_Input_SteerRequest", "factor", Decimal("0.01"), Decimal("1")),
     ("Motor_Temperature", "Motor_Temperature_WindingTemp1_C", "factor", Decimal("0.1"), Decimal("1")),
     ("Motor_Temperature", "Motor_Temperature_WindingTemp2_C", "factor", Decimal("0.1"), Decimal("1")),
     ("Steer_Command", "Steer_Command_SteerAngleCmd", "factor", Decimal("0.01"), Decimal("1")),

@@ -29,9 +29,9 @@ from arxml.swc_mapping import (
 
 
 ECUS = ("BCM", "CVC", "FZC", "ICU", "RZC", "SC", "TCU")
-EXPECTED_SWC_COUNT = 48
+EXPECTED_SWC_COUNT = 49
 EXPECTED_UNMAPPED = {
-    "ICU": {"provided": 5, "required": 97},
+    "ICU": {"provided": 5, "required": 101},
     "SC": {"provided": 8, "required": 67},
     "TCU": {"provided": 5, "required": 3},
 }

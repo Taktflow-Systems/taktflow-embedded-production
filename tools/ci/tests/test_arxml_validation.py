@@ -45,7 +45,7 @@ def test_corrupted_enum_has_pointed_strict_failure(tmp_path):
 
     assert exc_info.value.code == "ARXML200"
     assert exc_info.value.path == "corrupted.arxml"
-    assert exc_info.value.line == 1049
+    assert exc_info.value.line == 1067
     assert "BOGUS" in exc_info.value.message
 
 

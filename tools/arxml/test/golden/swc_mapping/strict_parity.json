@@ -8,13 +8,13 @@
     "arxml": "TaktflowSystem.arxml"
   },
   "summary": {
-    "swcs": 48,
-    "ports": 861,
-    "interfaces": 183,
-    "runnables": 71,
-    "events": 71,
-    "mapped_signal_identities": 384,
-    "unmapped_signals": 185,
+    "swcs": 49,
+    "ports": 865,
+    "interfaces": 187,
+    "runnables": 73,
+    "events": 73,
+    "mapped_signal_identities": 388,
+    "unmapped_signals": 189,
     "unmapped_runnables": 69,
     "differences": 0
   },
@@ -32,13 +32,13 @@
     },
     {
       "ecu": "CVC",
-      "swcs": 12,
-      "port_bindings": 381,
-      "mapped_provided_signals": 59,
+      "swcs": 13,
+      "port_bindings": 385,
+      "mapped_provided_signals": 63,
       "mapped_required_signals": 98,
       "unmapped_provided_signals": 0,
       "unmapped_required_signals": 0,
-      "mapped_runnables": 16,
+      "mapped_runnables": 18,
       "unmapped_runnables": 27
     },
     {
@@ -59,7 +59,7 @@
       "mapped_provided_signals": 0,
       "mapped_required_signals": 16,
       "unmapped_provided_signals": 5,
-      "unmapped_required_signals": 97,
+      "unmapped_required_signals": 101,
       "mapped_runnables": 3,
       "unmapped_runnables": 3
     },
@@ -332,6 +332,34 @@
       "direction": "required",
       "message": "Door_Lock_Status",
       "signal": "Door_Lock_Status_RearRightLock",
+      "disposition": "legacy-no-swc-port"
+    },
+    {
+      "ecu": "ICU",
+      "direction": "required",
+      "message": "Driver_Input",
+      "signal": "Driver_Input_BrakeInputStatus",
+      "disposition": "legacy-no-swc-port"
+    },
+    {
+      "ecu": "ICU",
+      "direction": "required",
+      "message": "Driver_Input",
+      "signal": "Driver_Input_BrakeRequest",
+      "disposition": "legacy-no-swc-port"
+    },
+    {
+      "ecu": "ICU",
+      "direction": "required",
+      "message": "Driver_Input",
+      "signal": "Driver_Input_SteerInputStatus",
+      "disposition": "legacy-no-swc-port"
+    },
+    {
+      "ecu": "ICU",
+      "direction": "required",
+      "message": "Driver_Input",
+      "signal": "Driver_Input_SteerRequest",
       "disposition": "legacy-no-swc-port"
     },
     {
