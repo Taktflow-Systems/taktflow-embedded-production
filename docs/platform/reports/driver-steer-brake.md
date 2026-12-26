@@ -77,6 +77,26 @@ reads low (10), motor temperature sensors that read low (7), a lidar that reads 
 (`signal_range`) are scenarios whose own expectation no longer fits after shrinking, and the refused ones are injections
 without a period; both are explained in `campaign-002.md`.
 
+### Two more campaigns after the merge
+
+The Exploration Nightly on `main` failed again on 2026-12-26, on `derating_degrades_state`: 60 ms of heat, which falls
+between two readings of the RZC (every 100 ms). Campaigns x002 (commit `8fdc0f97`, seeds 621 and 622) and x003 (seeds
+731 to 733) then looked for more of this kind.
+
+| Campaign | Runs | Simulated hours | New signatures |
+|---|---|---|---|
+| x002-sil, x002-races | 2449 | 8.8 | 2 |
+| x003-sil, x003-races, x003-edges | 3149 | 8.8 | 1 |
+
+No defect in the firmware. All were rules, and each has a test that failed before:
+
+- `derating_degrades_state`, `overtemperature_cutoff`: the heat has to last 100 ms. Measured with 30 runs for each duration:
+  from there on it is always seen, and the state follows within 209 ms.
+- `steering_held_in_safe_state`: the car had just jerked from standstill, and the CVC hears the speed every 100 ms. The rule
+  counts from the speed it was told. A CVC built to centre the steering of a rolling car still fails it.
+- `lost_brake_command_full` and the force rules for obstacles: a servo that was stuck or had no supply needs its stroke
+  afterwards.
+
 ## Limits
 
 - No board, no HIL, no STM32 or TMS570 build, no MISRA run. The four sensors are not bought (D1), and target builds have

@@ -538,7 +538,10 @@ rules:
     armed_when: *operating
     response: {signal: truth.brake_pct, ge: 49}
     limit_ms: 450
-    unless: [*down_brake, *fzc_down, {all: [{stimulus: plant.brake_supply, with: {"on": false}, back_ms: 200}]}]
+    unless:
+      - *fzc_down
+      - all: [{stimulus: plant.brake_stuck, back_ms: 200}]
+      - all: [{stimulus: plant.brake_supply, with: {"on": false}, back_ms: 200}]
 
   - id: obstacle_emergency_force
     kind: reaction
@@ -550,7 +553,10 @@ rules:
     armed_when: *operating
     response: {signal: truth.brake_pct, ge: 99}
     limit_ms: 700
-    unless: [*down_brake, *fzc_down, {all: [{stimulus: plant.brake_supply, with: {"on": false}, back_ms: 450}]}]
+    unless:
+      - *fzc_down
+      - all: [{stimulus: plant.brake_stuck, back_ms: 450}]
+      - all: [{stimulus: plant.brake_supply, with: {"on": false}, back_ms: 450}]
 
   - id: no_collision
     kind: approach
@@ -1079,10 +1085,10 @@ rules:
     trigger: {loss: Brake_Command, missing_ms: 110}
     armed_when: *operating
     response: {signal: truth.brake_pct, ge: 99}
-    # A servo that had no supply needs its full stroke afterwards.
+    # A servo that was stuck or had no supply needs its full stroke afterwards.
     unless:
       - *fzc_down
-      - all: [{stimulus: plant.brake_stuck}]
+      - all: [{stimulus: plant.brake_stuck, back_ms: 450}]
       - all: [{stimulus: plant.brake_supply, with: {"on": false}, back_ms: 450}]
     limit_ms: 640
 

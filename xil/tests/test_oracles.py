@@ -528,11 +528,12 @@ def test_a_car_that_has_just_begun_to_roll_may_centre_its_steering(rpm, wanted):
     assert (rule("steering_held_in_safe_state", items, 100) is FAIL) is wanted
 
 
+@pytest.mark.parametrize("fault", [("plant.brake_supply", {"on": False}), ("plant.brake_stuck", {"pct": 60})], ids=["supply", "stuck"])
 @pytest.mark.parametrize("full_after_ms, wanted", [(560, False), (1500, True)])
-def test_a_lost_brake_command_waits_for_a_servo_that_had_no_supply(full_after_ms, wanted):
-    """Campaign x002: 100 ms without supply in the middle of the stroke."""
+def test_a_lost_brake_command_waits_for_a_servo_that_could_not_move(full_after_ms, wanted, fault):
+    """Campaigns x002 and x003: 100 ms without supply, or stuck, in the middle of the stroke."""
     items = [mode(40, RUN), truth(40, brake_pct=0.0), *commands(50, 1000, 0),
-             stimulus(1150, "plant.brake_supply", 100, on=False), *held(1010, 1240 + full_after_ms, brake_pct=60.0),
+             stimulus(1150, fault[0], 100, **fault[1]), *held(1010, 1240 + full_after_ms, brake_pct=60.0),
              *held(1250 + full_after_ms, 3500, brake_pct=100.0)]
     assert (rule("lost_brake_command_full", items, 3500) is FAIL) is wanted
 
@@ -1460,14 +1461,15 @@ def test_an_obstacle_excuses_a_brake_only_after_it_was_inside_the_zone():
     assert rule(name, braked(0.4, 0.66, 0.66, 0.66), 3000) is FAIL
 
 
+@pytest.mark.parametrize("fault", [("plant.brake_supply", {"on": False}), ("plant.brake_stuck", {"pct": 0})], ids=["supply", "stuck"])
 @pytest.mark.parametrize("name, distance, needs_ms", [("obstacle_braking_force", 0.4, 250), ("obstacle_emergency_force", 0.1, 500)])
-def test_a_servo_that_had_no_supply_gets_its_travel_time_after_it(name, distance, needs_ms):
+def test_a_servo_that_could_not_move_gets_its_travel_time_after_it(name, distance, needs_ms, fault):
     """Campaign c009: the supply came back 230 ms before the limit, the servo needs 250 ms for half a stroke."""
     seen = {"obstacle_m": distance, "speed_mps": 0.0, "relay_closed": 1, "drive_torque_nm": 0.0}
     def braked(full_after_ms):
         start = 1300 + full_after_ms
         return [mode(900, RUN), truth(900, brake_pct=0, **{**seen, "obstacle_m": 10.0}),
-                stimulus(950, "plant.brake_supply", 350, on=False),
+                stimulus(950, fault[0], 350, **fault[1]),
                 *held(1000, start - 10, brake_pct=0, **seen), *held(start, 3500, brake_pct=100, **seen)]
 
     assert rule(name, braked(needs_ms + 30), 3500) is not FAIL
