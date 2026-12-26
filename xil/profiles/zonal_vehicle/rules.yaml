@@ -527,12 +527,13 @@ rules:
     why: >-
       TSR-019 asks 50 percent from the distance of obstacle_braking (SD-18). The 200 ms of SG-007 and 250 ms for the
       servo, which travels 200 percent a second (plant parameter brake_rate_pct_s): 450 ms. Judged for an obstacle that
-      stays 200 ms inside that distance, also when the vehicle stands: the FZC holds the brake then.
+      stays 200 ms inside that distance, also when the vehicle stands: the FZC holds the brake then. After a lost supply
+      the servo first has to travel, which takes 250 ms.
     trigger: {when: *in_zone, hold_ms: 200}
     armed_when: *operating
     response: {signal: truth.brake_pct, ge: 49}
     limit_ms: 450
-    unless: [*down_brake, *no_brake_supply, *fzc_down]
+    unless: [*down_brake, *fzc_down, {all: [{stimulus: plant.brake_supply, with: {"on": false}, back_ms: 200}]}]
 
   - id: obstacle_emergency_force
     kind: reaction
@@ -544,7 +545,7 @@ rules:
     armed_when: *operating
     response: {signal: truth.brake_pct, ge: 99}
     limit_ms: 700
-    unless: [*down_brake, *no_brake_supply, *fzc_down]
+    unless: [*down_brake, *fzc_down, {all: [{stimulus: plant.brake_supply, with: {"on": false}, back_ms: 450}]}]
 
   - id: no_collision
     kind: approach
@@ -823,14 +824,15 @@ rules:
       operating state within that time; if it does not, this rule and brake_fault_reaction fail. Without a brake
       command for 100 ms the FZC brakes on its own (SWR-FZC-011). It also brakes for an obstacle inside the distance
       of SD-18 and lets go 500 ms after the obstacle is more than 10 cm farther than that and the vehicle stands;
-      judged on the true distance and speed, so a brake for an obstacle that is not there fails. A lost or wrong speed
+      judged on the true distance and speed, so a brake for an obstacle that is not there fails. 3 cm on the way in and 4
+      cm on the way out are the noise of the lidar. A lost or wrong speed
       makes the FZC take 4 m (SD-18), which explains a brake only for an obstacle that near.
     commanded_by: {message: Brake_Command, within_ms: 100}
     excused_while:
       when: {signal: truth.obstacle_m, minus_curve: *stop_curve, le: 0.03}
       stays:
         any:
-          - {signal: truth.obstacle_m, minus_curve: *stop_curve, le: 0.1}
+          - {signal: truth.obstacle_m, minus_curve: *stop_curve, le: 0.14}
           - {all: [{signal: truth.speed_mps, abs_gt: 0.05}, {signal: truth.obstacle_m, le: 4.1}]}
       after_ms: 600
     while:

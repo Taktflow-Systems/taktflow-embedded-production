@@ -277,7 +277,8 @@ class Combination:
     """Stimuli that are all in force at once, for example two independent faults: {all: [rows], while_first}.
 
     A row is {stimulus: name or list, with, not_with, min_for_ms, back_ms, max_freeze_ms}. A killed or restarted
-    node is back boot_ms after its outage, and back_ms after that when it needs longer to supervise again.
+    node is back boot_ms after its outage, and back_ms after that when it needs longer to supervise again. A plant
+    fault with back_ms ends that much later, for example for the way of a servo.
     max_freeze_ms ends a freeze row there, for example when a watchdog has taken over.
     while_first: the first row says how long it lasts; the others only have to overlap it at some time."""
 
@@ -314,6 +315,8 @@ class Combination:
         if _one_frame(action, args):
             return t_us + self.settle_us
         end = t_us + for_ms * 1000 + (back if action == "node.kill" else self.settle_us) if for_ms else _FOREVER
+        if for_ms and action.startswith("plant."):
+            end += row.get("back_ms", 0) * 1000
         if action == "node.freeze" and row.get("max_freeze_ms") is not None:
             end = min(end, t_us + row.get("max_freeze_ms") * 1000)
         return end
