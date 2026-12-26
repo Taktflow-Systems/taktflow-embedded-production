@@ -112,7 +112,7 @@ Std_ReturnType NvM_WriteBlock(NvM_BlockIdType BlockId, const void* NvM_SrcPtr)
     }
 
     n = write(fd, NvM_SrcPtr, (size_t)NVM_BLOCK_SIZE);
-    (void)fsync(fd);
+    /* No fsync: the main loop calls this, and the kernel keeps the data of a killed program */
     (void)close(fd);
     (void)n;
 
@@ -134,7 +134,7 @@ Std_ReturnType NvM_WriteBlock(NvM_BlockIdType BlockId, const void* NvM_SrcPtr)
 {
     (void)BlockId;
     (void)NvM_SrcPtr;
-    /* TODO:HARDWARE — integrate with flash/EEPROM driver */
+    /* TODO:HARDWARE — integrate with flash/EEPROM driver, as a background job (SWR-BSW-020) */
     return E_OK;
 }
 

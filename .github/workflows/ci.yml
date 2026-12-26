@@ -361,6 +361,17 @@ jobs:
             firmware/lib/vendor/unity/unity.c
           ./test_dem
 
+      - name: Build and run NvM tests (4)
+        run: |
+          gcc -DPLATFORM_POSIX -DUNIT_TEST -g -O0 -std=gnu99 -Wall -Wextra \
+            -Ifirmware/bsw/include -Ifirmware/bsw/services/NvM/include -Ifirmware/bsw/services/Det/include \
+            -Ifirmware/lib/vendor/unity \
+            -o test_nvm \
+            test/unit/bsw/test_NvM_asilb.c \
+            firmware/bsw/services/NvM/src/NvM.c \
+            firmware/lib/vendor/unity/unity.c
+          ./test_nvm
+
       - name: Build and run Det tests (14)
         run: |
           gcc -DPLATFORM_POSIX -DUNIT_TEST -g -O0 -std=c99 -Wno-unused-function -Wno-unused-variable \
