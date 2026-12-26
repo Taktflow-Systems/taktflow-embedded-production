@@ -302,6 +302,7 @@ class World:
                 self.profile.sensors(self.engine, self.now_us, values)
                 truth = dict(self.plant.truth())
                 if truth:
+                    truth.update(self.profile.truth())
                     self._emit([Event(self.now_us, "truth", "plant", truth)])
                 self._next_plant_us += self.plant.period_us
                 continue

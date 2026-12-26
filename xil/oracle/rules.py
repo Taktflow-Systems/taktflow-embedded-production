@@ -1624,6 +1624,59 @@ class Approach(Rule):
         return [self.verdict(Status.PASS, t_us, f"{self.judged} obstacles not reached")]
 
 
+class RateLimit(Rule):
+    """While a condition holds, a signal moves by at most per_s for each second since a reference value, plus margin.
+
+    The reference is taken anew every window_ms; without window_ms it is the value at the start of the condition, so
+    per_s 0 says that the signal stands still."""
+
+    REQUIRED = {"while", "signal", "per_s", "margin"}
+    OPTIONAL = {"window_ms", "excused_by"}
+
+    def setup(self, spec, ctx, where):
+        self.trigger, self.key = Condition(spec["while"], ctx, where), ctx.signal(spec["signal"], where)
+        self.per_s, self.margin = spec["per_s"], spec["margin"]
+        self.window_us = spec["window_ms"] * 1000 if "window_ms" in spec else _FOREVER
+        self.excuses = Excuses(spec.get("excused_by", []), ctx, where, 0)
+        self.values: dict[str, float] = {}
+        self.reference: tuple[int, float] | None = None
+        self.entered, self.checked, self.bad = False, 0, None
+
+    def feed(self, item, signals):
+        t = item.t_us
+        self.excuses.feed(item, signals)
+        if self.discarded(item, signals) or from_test(item):
+            return
+        sample(item, signals, self.trigger.watch, self.values)
+        holds = self.trigger.eval(self.values)
+        self.entered = self.entered or bool(holds)
+        if not holds or self.excuses.covers(t):
+            self.reference = None
+            return
+        if not sample(item, signals, (self.key,), self.values):
+            return
+        value = self.values[self.key]
+        if self.reference is None:
+            self.reference = (t, value)
+            return
+        since, start = self.reference
+        self.checked += 1
+        if abs(value - start) > self.per_s * (t - since) / 1e6 + self.margin and self.bad is None:
+            self.bad = self.verdict(Status.FAIL, t, f"{self.key} went from {start} to {value} in {(t - since) / 1000} ms",
+                                    evidence=dict(self.values, since_us=since))
+        if t - since >= self.window_us:
+            self.reference = (t, value)
+
+    def finish(self, t_us):
+        if self.bad:
+            return [self.bad]
+        if self.checked:
+            return [self.verdict(Status.PASS, t_us, f"held in {self.checked} samples")]
+        known = all(key in self.values for key in self.trigger.watch)
+        status = Status.NOT_APPLICABLE if known and not self.entered else Status.INCONCLUSIVE
+        return [self.verdict(status, t_us, "the condition never came" if status is Status.NOT_APPLICABLE else "too little seen to judge")]
+
+
 class UntilReleased(Rule):
     """While trigger holds, and after it until the release stimulus, require holds (settle_ms to get there).
 
@@ -1699,6 +1752,7 @@ class UntilReleased(Rule):
 
 
 KINDS: dict[str, type[Rule]] = {"approach": Approach, "until_released": UntilReleased,
+                                "rate_limit": RateLimit,
                                 "switched_on": SwitchedOn, "transition": Transition,
                                 "forbidden_while": ForbiddenWhile, "reaction": Reaction,
                                 "agreement": Agreement, "cycle_time": CycleTime, "e2e": EndToEnd, "sender": Sender,

@@ -233,6 +233,49 @@ def test_features_name_state_edges_faults_reactions_and_losses():
     assert all(name.count(":") >= 1 for name in got) and len(got) < 40
 
 
+def inputs_at(times, *stimuli):
+    """What the CVC gets on the driver input port at these times (ms): sensor -> raw value, per time."""
+    profile, plant, engine, out = ZonalVehicle(), VehiclePlant(), FakeEngine(), []
+    for t in times:
+        engine.datagrams.clear()
+        profile.sensors(engine, t * 1000, plant.step(t * 1000, {}))
+        for at, stimulus in stimuli:
+            if at == t:
+                profile.apply(engine, plant, stimulus)
+        out.append({p[0]: int.from_bytes(p[1:], "little") for _, port, p in engine.datagrams if port == 9101})
+    return out, profile.truth()
+
+
+def test_wheel_and_brake_reach_their_two_sensors_each_and_go_back_after_their_time():
+    out, wish = inputs_at((0, 10, 20, 30, 40), (10, Stimulus("driver.steer", {"deg": -10}, for_ms=20)),
+                          (20, Stimulus("driver.brake", {"pct": 30})))
+    assert out == [{}, {0: 6692, 1: 6692}, {2: 4000, 3: 4000}, {0: 8192, 1: 8192}, {}]
+    assert wish == {"driver_steer_deg": 0.0, "driver_brake_pct": 30.0}
+
+
+def test_what_is_not_at_rest_is_said_again_for_a_cvc_that_restarted():
+    out, _ = inputs_at((0, 10, 50, 100, 110, 200), (10, Stimulus("driver.brake", {"pct": 100})))
+    assert out == [{}, {2: 11000, 3: 11000}, {}, {2: 11000, 3: 11000}, {}, {2: 11000, 3: 11000}]
+
+
+def test_a_faulty_input_sensor_leaves_the_other_one_and_the_truth_alone():
+    out, wish = inputs_at((0, 10, 20, 30, 40), (10, Stimulus("driver.input_silent", {"input": "steer", "sensor": 1}, for_ms=10)),
+                          (10, Stimulus("driver.input_stuck", {"input": "brake", "sensor": 0})),
+                          (30, Stimulus("driver.brake", {"pct": 20})),
+                          (40, Stimulus("driver.input_offset", {"input": "steer", "sensor": 0, "raw": -12000})))
+    assert out == [{}, {1: 0xFFFF}, {1: 8192}, {3: 3000}, {0: 0}]
+    assert wish["driver_brake_pct"] == 20.0
+
+
+@pytest.mark.parametrize("action, args", [
+    ("driver.steer", {"deg": 46}), ("driver.steer", {"pct": 5}), ("driver.brake", {"pct": -1}), ("driver.brake", {}),
+    ("driver.input_silent", {"input": "pedal", "sensor": 0}), ("driver.input_stuck", {"input": "steer", "sensor": 2}),
+    ("driver.input_offset", {"input": "steer", "sensor": 0})])
+def test_a_wrong_driver_input_is_refused(action, args):
+    with pytest.raises(ValueError):
+        ZonalVehicle().apply(FakeEngine(), VehiclePlant(), Stimulus(action, args))
+
+
 @pytest.mark.parametrize("path", sorted((FOLDER / "worlds").glob("*.yaml")), ids=lambda p: p.stem)
 def test_every_world_file_is_a_valid_manifest(path):
     assert load_manifest(path).name == path.stem
@@ -252,7 +295,8 @@ def test_the_world_file_names_seven_software_nodes_on_one_bus():
         assert node.buses == {"vcan0": "can0"} and node.options["program"] == "{ecus}/" + node.name
         assert node.options["env"]["CAN_INTERFACE"] == "vcan0"
     cvc = {node.name: node for node in manifest.nodes}["cvc"]
-    assert cvc.options["env"]["SPI_PEDAL_UDP_PORT"] == "9100" and cvc.options["udp"] == [9100]
+    assert cvc.options["env"]["SPI_PEDAL_UDP_PORT"] == "9100" and cvc.options["udp"] == [9100, 9101]
+    assert cvc.options["env"]["SPI_DRIVER_UDP_PORT"] == "9101"
 
 
 @pytest.mark.parametrize("path", sorted((FOLDER / "scenarios" / "basic").glob("*.yaml")), ids=lambda p: p.stem)
@@ -266,9 +310,11 @@ def test_every_basic_scenario_loads_runs_in_this_world_and_has_known_checks(path
 
 def test_the_basic_scenarios_cover_their_cases():
     names = sorted(path.stem for path in (FOLDER / "scenarios" / "basic").glob("*.yaml"))
-    assert names == ["derating-at-part-load", "drive-and-coast", "emergency-zone", "estop-while-driving",
+    assert names == ["brake-command-loss", "brake-input-fault", "brake-while-accelerating", "derating-at-part-load",
+                     "drive-and-coast", "drive-turn-and-brake", "emergency-zone", "estop-in-turn", "estop-while-driving",
                      "fzc-heartbeat-loss", "lidar-message-lost", "motor-overcurrent", "obstacle-ahead",
-                     "obstacle-at-full-speed", "relay-open-brakes", "start-and-idle", "uds-functional"]
+                     "obstacle-at-full-speed", "relay-open-brakes", "start-and-idle", "steer-input-fault",
+                     "uds-functional"]
 
 
 def test_the_world_runs_the_vehicle_with_this_profile():

@@ -9,7 +9,8 @@ nodes:
   cvc:
     binding: software
     buses: {vcan0: can0}
-    options: {program: "{ecus}/cvc", env: {CAN_INTERFACE: vcan0, SPI_PEDAL_UDP_PORT: "9100"}, udp: [9100]}
+    options: {program: "{ecus}/cvc", env: {CAN_INTERFACE: vcan0, SPI_PEDAL_UDP_PORT: "9100", SPI_DRIVER_UDP_PORT: "9101"},
+              udp: [9100, 9101]}
   fzc:
     binding: software
     buses: {vcan0: can0}

@@ -1,0 +1,20 @@
+schema: xil.scenario/1
+name: brake-while-accelerating
+notes: >-
+  XP-51: the driver brakes with the accelerator still pressed. The brake wins at once, and the torque stays away after
+  the brake was released until the accelerator was released once (TSR-059, D9).
+verifies: [FSR-030, TSR-059]
+duration_ms: 19000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 50}}
+  - {at_ms: 10000, do: driver.brake, with: {pct: 60}, for_ms: 3000}
+  - {at_ms: 15000, do: driver.pedal, with: {pct: 0}}
+  - {at_ms: 15500, do: driver.pedal, with: {pct: 40}}
+expect:
+  - {check: state_reached, state: RUN, after_ms: 0, within_ms: 7000}
+  - {check: state_kept, state: RUN, from_ms: 7000}
+  - {check: signal_range, signal: Torque_Request.Command_pct, max: 0, from_ms: 10060, to_ms: 15500}
+  - {check: signal_range, signal: truth.brake_pct, min: 59, from_ms: 10400, to_ms: 13000}
+  - {check: signal_range, signal: truth.brake_pct, max: 0, from_ms: 13500}
+  - {check: signal_seen, signal: Torque_Request.Command_pct, min: 20, after_ms: 15500}
+  - {check: no_dtc}

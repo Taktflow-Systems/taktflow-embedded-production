@@ -271,9 +271,9 @@ def motion_streams(name):
                 FAIL: (off + [truth(1300, relay_closed=1, steer_deg=20)], 1300), OPEN: (off, 1080), NA: (base, 1300)}
     if name == "steering_centred_in_safe_state":
         def after(angle):
-            return safe + [truth(100, relay_closed=1, steer_deg=30), truth(1800, relay_closed=1, steer_deg=angle)]
+            return safe + [truth(t, relay_closed=1, speed_mps=0.0, steer_deg=a) for t, a in ((100, 30), (1800, angle))]
         return {PASS: (after(0), 1800), FAIL: (after(30), 1800), OPEN: (after(30)[:2], 200),
-                NA: (run + [truth(1800, relay_closed=1, steer_deg=30)], 1800)}
+                NA: (run + [truth(1800, relay_closed=1, speed_mps=0.0, steer_deg=30)], 1800)}
     if name == "brake_follows_command":
         base = ask[:1] + [frame(900, "Brake_Command", BrakeForceCmd=100), truth(900, relay_closed=1, brake_pct=100)]
         short = base + held(1000, 1530, brake_pct=0, relay_closed=1)
@@ -323,6 +323,55 @@ def motion_streams(name):
         hot = cool + [truth(1000, motor_temp_c=65)]
         return {PASS: (hot + [mode(1200, DEGRADED)], 2000), FAIL: (hot + [mode(1700, RUN)], 2000),
                 OPEN: (hot, 1400), NA: (cool, 2000)}
+    if name == "steering_held_in_safe_state":
+        rolling = safe + [truth(20, speed_mps=1.0)]
+        return {PASS: (rolling + steer(30, 500, lambda t: 10), 500), FAIL: (rolling + steer(30, 500, slope(10, -30)), 500),
+                OPEN: (rolling, 500), NA: (run + [truth(20, speed_mps=1.0)] + steer(30, 500, slope(10, -30)), 500)}
+    if name.startswith("steering_rate_in_"):
+        state, per_s = {"run": (RUN, 30), "degraded": (DEGRADED, 15), "limp": (LIMP, 7.5)}[name.rpartition("_")[2]]
+        order = [mode(10, state)]
+        return {PASS: (order + steer(20, 1000, slope(20, -per_s)), 1000),
+                FAIL: (order + steer(20, 1000, slope(20, -1.3 * per_s - 3)), 1000), OPEN: (order, 1000),
+                NA: (safe + steer(20, 1000, slope(20, -90)), 1000)}
+    if name == "steering_within_speed_limit":
+        def fast(angle, state=run):
+            return [*state, *held(20, 3000, speed_mps=3.35), *steer(20, 3000, lambda t: angle)]
+        return {PASS: (fast(-15), 3000), FAIL: (fast(-20), 3000), OPEN: (run + held(20, 3000, speed_mps=3.35), 3000),
+                NA: (fast(-20, safe), 3000)}
+    if name == "steering_within_limp_limit":
+        order = [mode(10, LIMP)]
+        return {PASS: (order + steer(20, 4500, lambda t: 15), 4500), FAIL: (order + steer(20, 4500, lambda t: 20), 4500),
+                OPEN: (order, 4500), NA: (run + steer(20, 4500, lambda t: 20), 4500)}
+    if name == "steering_follows_driver":
+        def turned(angle, wish=-10.0):
+            return [*run, *held(20, 5000, driver_steer_deg=wish), *steer(20, 5000, lambda t: angle)]
+        return {PASS: (turned(-10), 5000), FAIL: (turned(0), 5000), OPEN: (turned(0)[:3], 200),
+                NA: (turned(0, wish=30.0), 5000)}
+    if name == "brake_input_fault_reaction":
+        silent = [mode(900, RUN), stimulus(1000, "driver.input_silent", input="brake", sensor=0)]
+        return {PASS: (silent + [mode(1040, DEGRADED)], 1500), FAIL: (silent + [mode(1100, RUN)], 1500),
+                OPEN: (silent, 1050), NA: ([mode(900, RUN)], 1500)}
+    if name in ("driver_brake_commanded", "no_unrequested_brake_command"):
+        wish, bad = (40.0, 10) if name == "driver_brake_commanded" else (0.0, 40)
+        def pressed(command, pct=wish):
+            return run + [*held(20, 1500, driver_brake_pct=pct), *commands(100, 1500, command)]
+        return {PASS: (pressed(wish), 1500), FAIL: (pressed(bad), 1500), OPEN: (pressed(bad)[:3], 60),
+                NA: (pressed(bad, 0.0 if wish else 40.0), 1500)}
+    if name == "safe_state_brake_wins":
+        return {PASS: (safe + commands(50, 300, 100), 300), FAIL: (safe + commands(50, 300, 40), 300), OPEN: (safe, 300),
+                NA: (run + commands(50, 300, 40), 300)}
+    if name == "brake_cuts_torque":
+        def braked(asked_after, release=(), pct=50.0):
+            return [stimulus(500, "driver.pedal", pct=40), *held(1000, 1500, driver_brake_pct=pct), *release,
+                    truth(1510, driver_brake_pct=0.0), *(frame(t, "Torque_Request", Command_pct=0) for t in (1100, 1400)),
+                    frame(2000, "Torque_Request", Command_pct=asked_after)]
+        return {PASS: (braked(30, [stimulus(1505, "driver.pedal", pct=0)]), 2100), FAIL: (braked(30), 2100),
+                OPEN: (braked(30)[:3], 1030), NA: (braked(30, pct=5.0), 2100)}
+    if name == "lost_brake_command":
+        base = [mode(40, RUN), truth(40, brake_pct=0.0), *commands(50, 1000, 0)]
+        return {PASS: (base + held(1010, 1160, brake_pct=0.0) + held(1165, 1400, brake_pct=20.0), 1400),
+                FAIL: (base + held(1010, 1400, brake_pct=0.0), 1400), OPEN: (base + held(1010, 1140, brake_pct=0.0), 1140),
+                NA: (base, 1010)}
     if name == "relay_stays_open":
         def relay(*values):
             return [truth(100 * n, relay_closed=v) for n, v in enumerate(values)]
@@ -335,12 +384,21 @@ def motion_streams(name):
             OPEN: (claim, 150), NA: ([mode(10, RUN), mode(400, RUN)], 500)}
 
 
+def steer(start_ms, end_ms, angle):
+    return every(10, end_ms, lambda t: frame(t, "Steer_Command", SteerAngleCmd=angle(t)), start_ms=start_ms)
+
+
+def slope(start, per_s):
+    return lambda t: start + per_s * t / 1000
+
+
 OLD_STREAMS = ("state_transitions", "relay_status_agrees", "motor_speed_agrees", "cycle_time", "heartbeat_cycle_time",
                "e2e_protection", "frame_sender")
 DERIVED = ("cvc_heartbeat_loss", "fzc_heartbeat_loss", "rzc_heartbeat_loss", "emergency_stop_request",
            "emergency_stop_broadcast", "overcurrent_cutoff", "overtemperature_cutoff", "steering_fault_reaction",
            "brake_fault_reaction", "brake_fault_event_reaction", "no_torque_in_safe_state", "no_torque_with_open_relay")
-SECOND_LINE = ("sc_hang_relay_open", "brake_fault_backup")  # their limits come from the remaining path
+SECOND_LINE = ("sc_hang_relay_open", "brake_fault_backup",  # their limits come from the remaining path
+               "steering_input_fault_reaction")  # and this one from TSR-054
 
 
 def obstacle(distance, brake, end_ms=2000, relay=1, speed=0.0):
@@ -1244,7 +1302,8 @@ def test_a_brake_that_stays_after_the_commands_come_back_is_still_judged():
     ("steering_centred_in_safe_state", "plant.steer_stuck", "steer_deg", 30, {"deg": -5})])
 def test_a_stuck_actuator_excuses_only_the_position_it_is_stuck_at(name, stimulus_name, signal, value, argument):
     other = {key: value for key in argument}
-    items = [mode(10, SAFE_STOP), *[truth(t, relay_closed=1, speed_mps=1.0, **{signal: value})
+    speed = 0.0 if name == "steering_centred_in_safe_state" else 1.0  # the centre is asked for at standstill
+    items = [mode(10, SAFE_STOP), *[truth(t, relay_closed=1, speed_mps=speed, **{signal: value})
                                     for t in range(100, 2500, 10)]]
     assert rule(name, items + [stimulus(1, stimulus_name, **argument)], 2500) is FAIL
     assert rule(name, items + [stimulus(1, stimulus_name, **other)], 2500) is not FAIL
@@ -1297,8 +1356,9 @@ def replayed(name, message):
     return stimulus(995, "bus.replay", id=CTX.messages[message].id)
 
 
-def brake_cmd(t_ms, value):
-    return frame(t_ms, "Brake_Command", BrakeForceCmd=value)
+def brake_cmd(t_ms, value, brake_mode=None):
+    """BrakeMode 2 is the safe state; full brake with 1 is a driver who brakes and shows nothing."""
+    return frame(t_ms, "Brake_Command", BrakeForceCmd=value, BrakeMode=(2 if value else 0) if brake_mode is None else brake_mode)
 
 
 def test_a_replayed_vehicle_state_hides_the_safe_state_and_the_commands_of_the_cvc_show_it():
@@ -1310,6 +1370,7 @@ def test_a_replayed_vehicle_state_hides_the_safe_state_and_the_commands_of_the_c
     name = "brake_fault_event_reaction"
     assert rule(name, stale(brake_cmd(1030, 100)), 1300) is PASS
     assert rule(name, stale(frame(1030, "CVC_Heartbeat", OperatingMode=SAFE_STOP)), 1300) is PASS
+    assert rule(name, stale(brake_cmd(1030, 100, brake_mode=1)), 1300) is FAIL  # that is the driver, not the safe state
     assert rule(name, stale(brake_cmd(1030, 0)), 1300) is FAIL  # a CVC that did not react is still caught
     assert rule(name, stale(brake_cmd(1090, 100)), 1300) is FAIL
     assert rule(name, stale(brake_cmd(1030, 100), disturbed=False), 1300) is FAIL  # no excuse on a healthy bus

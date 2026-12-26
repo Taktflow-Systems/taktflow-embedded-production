@@ -206,6 +206,9 @@ class ToyProfile:
     def features(self) -> _ToyFeatures:
         return _ToyFeatures()
 
+    def truth(self) -> Mapping[str, float]:
+        return {}
+
     def action_space(self) -> Mapping[str, Mapping[str, Any]]:
         return {"driver.pedal": {"pct": {"min": 0, "max": 100, "step": 5}},
                 "bus.drop": {"id": {"choices": [MON]}, "for_ms": {"min": 50, "max": 1000, "step": 50}},

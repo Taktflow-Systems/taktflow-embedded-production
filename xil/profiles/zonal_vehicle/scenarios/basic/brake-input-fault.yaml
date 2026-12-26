@@ -1,0 +1,21 @@
+schema: xil.scenario/1
+name: brake-input-fault
+notes: >-
+  XP-51: one brake sensor goes silent. The vehicle drives on in DEGRADED and the other sensor still brakes. Then the
+  second one goes too: SAFE_STOP with full brake (TSR-055, D4).
+verifies: [SG-004, TSR-055]
+duration_ms: 17000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 40}, for_ms: 6000}
+  - {at_ms: 9000, do: driver.input_silent, with: {input: brake, sensor: 0}}
+  - {at_ms: 13200, do: driver.brake, with: {pct: 30}}
+  - {at_ms: 14000, do: driver.input_silent, with: {input: brake, sensor: 1}}
+expect:
+  - {check: state_kept, state: RUN, from_ms: 7000, to_ms: 9000}
+  - {check: state_reached, state: DEGRADED, after_ms: 9000, within_ms: 60}
+  - {check: state_kept, state: DEGRADED, from_ms: 9100, to_ms: 14000}
+  - {check: signal_range, signal: truth.brake_pct, max: 0, from_ms: 9000, to_ms: 13200}
+  - {check: signal_range, signal: truth.brake_pct, min: 29, max: 31, from_ms: 13450, to_ms: 14000}
+  - {check: state_reached, state: [SAFE_STOP, SHUTDOWN], after_ms: 14000, within_ms: 100}
+  - {check: signal_range, signal: truth.brake_pct, min: 99, from_ms: 14600}
+  - {check: dtc_seen, number: 0xE206}

@@ -1,0 +1,18 @@
+schema: xil.scenario/1
+name: estop-in-turn
+notes: >-
+  XP-51: emergency stop in a turn while the driver steers on and does not brake. Full brake, no torque, the steering
+  command keeps its angle until the vehicle stands (FSR-029, D3).
+verifies: [SG-008, FSR-029]
+duration_ms: 15000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 60}}
+  - {at_ms: 8000, do: driver.steer, with: {deg: -15}}
+  - {at_ms: 11000, do: driver.estop, with: {active: true}}
+  - {at_ms: 11000, do: driver.steer, with: {deg: 40}}
+expect:
+  - {check: state_kept, state: RUN, from_ms: 7000, to_ms: 11000}
+  - {check: state_reached, state: [SAFE_STOP, SHUTDOWN], after_ms: 11000, within_ms: 100}
+  - {check: signal_range, signal: Brake_Command.BrakeForceCmd, min: 100, from_ms: 11100}
+  - {check: signal_range, signal: Steer_Command.SteerAngleCmd, max: -14.3, from_ms: 11000, to_ms: 11400}
+  - {check: signal_range, signal: truth.drive_torque_nm, min: -0.01, max: 0.01, from_ms: 11100}
