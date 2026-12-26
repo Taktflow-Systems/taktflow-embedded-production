@@ -337,12 +337,15 @@ void tearDown(void) { }
  * Helper: run N main cycles with given commanded angle and feedback
  * ================================================================== */
 
+/** Degrees as the bus carries them, 0.01 deg */
+#define STEER_CMD(deg)  ((uint32)(uint16)(sint16)((deg) * 100))
+
 static void run_cycles(sint16 cmd_angle, sint16 fb_angle, uint16 count)
 {
     uint16 i;
     for (i = 0u; i < count; i++) {
         /* Write commanded angle to RTE signal for Swc_Steering to read */
-        mock_rte_signals[FZC_SIG_STEER_CMD] = (uint32)((uint16)cmd_angle);
+        mock_rte_signals[FZC_SIG_STEER_CMD] = STEER_CMD(cmd_angle);
         /* Feedback angle arrives as 14-bit SPI raw from IoHwAb */
         mock_iohwab_angle = DEG_TO_RAW(fb_angle);
         Swc_Steering_MainFunction();
@@ -360,7 +363,7 @@ static void run_cycles_tracking(sint16 cmd_angle, uint16 count)
     for (i = 0u; i < count; i++) {
         sint16 cur_deg = 0;
         (void)Swc_Steering_GetAngle(&cur_deg);
-        mock_rte_signals[FZC_SIG_STEER_CMD] = (uint32)((uint16)cmd_angle);
+        mock_rte_signals[FZC_SIG_STEER_CMD] = STEER_CMD(cmd_angle);
         mock_iohwab_angle = DEG_TO_RAW(cur_deg);
         Swc_Steering_MainFunction();
     }
@@ -595,7 +598,7 @@ void test_Rate_limit_caps_increase(void)
     run_cycles(0, 0, 5u);
 
     /* Command jumps to +30 degrees — should be rate-limited */
-    mock_rte_signals[FZC_SIG_STEER_CMD] = (uint32)((uint16)((sint16)30));
+    mock_rte_signals[FZC_SIG_STEER_CMD] = STEER_CMD(30);
     mock_iohwab_angle = DEG_TO_RAW(0);
     Swc_Steering_MainFunction();
 

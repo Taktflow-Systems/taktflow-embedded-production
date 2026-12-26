@@ -45,6 +45,7 @@ static const CanIf_RxPduConfigType bcm_rx_pdu_config[] = {
     { 0x101u,  BCM_COM_RX_TORQUE_REQUEST,  8u, FALSE },
     { 0x102u,  BCM_COM_RX_STEER_COMMAND,  8u, FALSE },
     { 0x103u,  BCM_COM_RX_BRAKE_COMMAND,  8u, FALSE },
+    { 0x104u,  BCM_COM_RX_DRIVER_INPUT,  8u, FALSE },
     { 0x200u,  BCM_COM_RX_STEERING_STATUS,  8u, FALSE },
     { 0x201u,  BCM_COM_RX_BRAKE_STATUS,  8u, FALSE },
     { 0x210u,  BCM_COM_RX_BRAKE_FAULT,  4u, FALSE },

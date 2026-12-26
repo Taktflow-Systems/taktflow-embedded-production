@@ -23,6 +23,7 @@
  */
 
 #include "Swc_VehicleState.h"
+#include "Swc_DriverInput.h"
 #include "Swc_CvcCom.h"
 #include "Cvc_Cfg.h"
 #include "Rte.h"
@@ -45,7 +46,8 @@ static const char * const diag_event_names[CVC_EVT_COUNT] = {
     "FAULT_CLR", "CAN_RESTORED", "VEH_STOPPED",
     "MOTOR_CUTOFF", "BRAKE_FAULT", "STEER_FAULT",
     "BATT_WARN", "BATT_CRIT", "CREEP",
-    "THERMAL_WARN", "THERMAL_LIMP", "THERMAL_STOP", "LIDAR_FAULT", "DRIVE_LOST"
+    "THERMAL_WARN", "THERMAL_LIMP", "THERMAL_STOP", "LIDAR_FAULT", "DRIVE_LOST",
+    "INPUT_DEGR", "INPUT_FAULT"
 };
 #else
 #define VSM_DIAG(fmt, ...) ((void)0)
@@ -101,7 +103,9 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
         CVC_STATE_INVALID,     /* EVT_THERMAL_STOP       */
         CVC_STATE_INVALID,     /* EVT_LIDAR_FAULT        */
-        CVC_STATE_INVALID      /* EVT_DRIVE_LOST         */
+        CVC_STATE_INVALID,     /* EVT_DRIVE_LOST         */
+        CVC_STATE_INVALID,     /* EVT_INPUT_DEGRADED     */
+        CVC_STATE_INVALID      /* EVT_INPUT_FAULT        */
     },
     /* CVC_STATE_RUN */
     {
@@ -126,7 +130,9 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_DEGRADED,    /* EVT_THERMAL_LIMP       */
         CVC_STATE_SAFE_STOP,   /* EVT_THERMAL_STOP       */
         CVC_STATE_DEGRADED,    /* EVT_LIDAR_FAULT        */
-        CVC_STATE_SAFE_STOP    /* EVT_DRIVE_LOST         */
+        CVC_STATE_SAFE_STOP,   /* EVT_DRIVE_LOST         */
+        CVC_STATE_DEGRADED,    /* EVT_INPUT_DEGRADED     */
+        CVC_STATE_SAFE_STOP    /* EVT_INPUT_FAULT        */
     },
     /* CVC_STATE_DEGRADED */
     {
@@ -151,7 +157,9 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_LIMP,        /* EVT_THERMAL_LIMP       */
         CVC_STATE_SAFE_STOP,   /* EVT_THERMAL_STOP       */
         CVC_STATE_INVALID,     /* EVT_LIDAR_FAULT        */
-        CVC_STATE_SAFE_STOP    /* EVT_DRIVE_LOST         */
+        CVC_STATE_SAFE_STOP,   /* EVT_DRIVE_LOST         */
+        CVC_STATE_INVALID,     /* EVT_INPUT_DEGRADED     */
+        CVC_STATE_SAFE_STOP    /* EVT_INPUT_FAULT        */
     },
     /* CVC_STATE_LIMP */
     {
@@ -176,7 +184,9 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
         CVC_STATE_SAFE_STOP,   /* EVT_THERMAL_STOP       */
         CVC_STATE_INVALID,     /* EVT_LIDAR_FAULT        */
-        CVC_STATE_SAFE_STOP    /* EVT_DRIVE_LOST         */
+        CVC_STATE_SAFE_STOP,   /* EVT_DRIVE_LOST         */
+        CVC_STATE_INVALID,     /* EVT_INPUT_DEGRADED     */
+        CVC_STATE_SAFE_STOP    /* EVT_INPUT_FAULT        */
     },
     /* CVC_STATE_SAFE_STOP */
     {
@@ -201,7 +211,9 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
         CVC_STATE_INVALID,     /* EVT_THERMAL_STOP       */
         CVC_STATE_INVALID,     /* EVT_LIDAR_FAULT        */
-        CVC_STATE_INVALID      /* EVT_DRIVE_LOST         */
+        CVC_STATE_INVALID,     /* EVT_DRIVE_LOST         */
+        CVC_STATE_INVALID,     /* EVT_INPUT_DEGRADED     */
+        CVC_STATE_INVALID      /* EVT_INPUT_FAULT        */
     },
     /* CVC_STATE_SHUTDOWN */
     {
@@ -226,7 +238,9 @@ static const uint8 transition_table[CVC_STATE_COUNT][CVC_EVT_COUNT] = {
         CVC_STATE_INVALID,     /* EVT_THERMAL_LIMP       */
         CVC_STATE_INVALID,     /* EVT_THERMAL_STOP       */
         CVC_STATE_INVALID,     /* EVT_LIDAR_FAULT        */
-        CVC_STATE_INVALID      /* EVT_DRIVE_LOST         */
+        CVC_STATE_INVALID,     /* EVT_DRIVE_LOST         */
+        CVC_STATE_INVALID,     /* EVT_INPUT_DEGRADED     */
+        CVC_STATE_INVALID      /* EVT_INPUT_FAULT        */
     }
 };
 
@@ -597,6 +611,8 @@ void Swc_VehicleState_MainFunction(void)
     uint32 rzc_comm        = 0u;
     uint32 motor_cutoff    = 0u;
     uint32 brake_fault     = 0u;
+    uint32 steer_input     = 0u;
+    uint32 brake_input     = 0u;
     uint32 steering_fault  = 0u;
 #ifdef PLATFORM_HIL
     uint32 sc_relay_kill   = 1u;  /* HIL: default "energized" — SC silent mode,
@@ -633,6 +649,8 @@ void Swc_VehicleState_MainFunction(void)
     (void)Rte_Read(CVC_SIG_BRAKE_FAULT,      &brake_fault);
     (void)Rte_Read(CVC_SIG_STEERING_FAULT,   &steering_fault);
     (void)Rte_Read(CVC_SIG_SC_RELAY_KILL,   &sc_relay_kill);
+    (void)Rte_Read(CVC_SIG_DRIVER_INPUT_STEER_INPUT_STATUS, &steer_input);
+    (void)Rte_Read(CVC_SIG_DRIVER_INPUT_BRAKE_INPUT_STATUS, &brake_input);
     (void)Rte_Read(CVC_SIG_BATTERY_STATUS, &battery_status);
     /* SD-31: Com writes the relay slot on every frame, so a late frame is overruled here too */
     if (Swc_CvcCom_IsScSilent() != FALSE) {
@@ -740,7 +758,7 @@ void Swc_VehicleState_MainFunction(void)
             && ((estop_active != 0u) || (pedal_fault != 0u) || (brake_fault != 0u)
                 || (steering_fault != 0u) || (motor_fault_rzc != 0u) || (motor_cutoff != 0u)
                 || (battery_status == 0u) || (battery_status == 4u) || (derating == 0u)
-                || (sc_relay_kill == 0u)
+                || (sc_relay_kill == 0u) || (steer_input != 0u) || (brake_input != 0u)
                 || (Com_GetRxPduQuality(CVC_COM_RX_SC_STATUS) != COM_SIGNAL_QUALITY_FRESH)))
         {
             /* stay in INIT */
@@ -790,6 +808,20 @@ void Swc_VehicleState_MainFunction(void)
     if (estop_active != 0u)
     {
         Swc_VehicleState_OnEvent(CVC_EVT_ESTOP);
+    }
+
+    /* Driver input (TSR-054, TSR-055): the component confirms and latches, one report is enough */
+    if ((steer_input == DRIVERINPUT_FAULT) || (brake_input == DRIVERINPUT_FAULT))
+    {
+        Swc_VehicleState_OnEvent(CVC_EVT_INPUT_FAULT);
+    }
+    else if (brake_input == DRIVERINPUT_ONE_CHANNEL)
+    {
+        Swc_VehicleState_OnEvent(CVC_EVT_INPUT_DEGRADED);
+    }
+    else
+    {
+        /* no reaction */
     }
 
     /* SC relay kill — second highest priority.
@@ -995,6 +1027,7 @@ void Swc_VehicleState_MainFunction(void)
         (temp_lost == FALSE) &&
         (battery_status == 2u) &&
         (derating != 75u) && (derating != 50u) && (derating != 0u) &&
+        (steer_input == 0u) && (brake_input == 0u) &&
         (lidar_lost == FALSE))
     {
         Swc_VehicleState_OnEvent(CVC_EVT_FAULT_CLEARED);

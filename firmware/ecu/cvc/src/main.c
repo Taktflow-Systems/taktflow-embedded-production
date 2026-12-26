@@ -52,6 +52,7 @@
 
 #include "Ssd1306.h"
 #include "Swc_Pedal.h"
+#include "Swc_DriverInput.h"
 #include "Swc_VehicleState.h"
 #include "Swc_EStop.h"
 #include "Swc_Heartbeat.h"
@@ -169,6 +170,8 @@ static const IoHwAb_ConfigType iohwab_config = {
     .PedalCsChannel0     = 0u,
     .PedalCsChannel1     = 1u,
     .PedalSpiSequence    = 0u,
+    .DriverSteerCsChannel = { 6u, 7u },
+    .DriverBrakeCsChannel = { 8u, 9u },
     .SteeringSpiChannel  = 1u,
     .SteeringCsChannel   = 2u,
     .SteeringSpiSequence = 1u,
@@ -222,6 +225,11 @@ static const Swc_Pedal_ConfigType pedal_config = {
     .rampLimit        = CVC_PEDAL_RAMP_LIMIT,
 };
 
+/** Driver steering and brake input: fitted or not is a property of the hardware */
+static const Swc_DriverInput_ConfigType driver_input_config = {
+    .fitted = CVC_DRIVER_INPUT_FITTED,
+};
+
 /** WdgM supervised entity configuration */
 static const WdgM_SupervisedEntityConfigType wdgm_se_config[] = {
     /* id, min, max checkpoints per 100 ms cycle (100 ms / runnable period), failed cycles tolerated */
@@ -230,6 +238,7 @@ static const WdgM_SupervisedEntityConfigType wdgm_se_config[] = {
     { 2u, 9u, 11u, 3u },   /* SE 2: Swc_EStop, 10 ms */
     { 3u, 9u, 11u, 3u },   /* SE 3: Swc_Heartbeat, 10 ms */
     { 4u, 9u, 11u, 5u },   /* SE 4: Swc_Dashboard, 10 ms (QM) */
+    { 5u, 9u, 11u, 3u },   /* SE 5: Swc_DriverInput, 10 ms */
 };
 
 static const WdgM_ConfigType wdgm_config = {
@@ -511,6 +520,8 @@ int main(void)
     Dem_SetDtcCode(CVC_DTC_ESTOP_ACTIVATED,   0x00E101u);
     Dem_SetDtcCode(CVC_DTC_CREEP_FAULT,       0x00E204u);
     Dem_SetDtcCode(CVC_DTC_DRIVE_LOST,        0x00E205u);
+    Dem_SetDtcCode(CVC_DTC_STEER_INPUT,       0x00D006u);
+    Dem_SetDtcCode(CVC_DTC_BRAKE_INPUT,       0x00E206u);
     /* The Dem default table follows another event numbering: these had no code or a neighbour's */
     Dem_SetDtcCode(CVC_DTC_PEDAL_SENSOR1_FAIL, 0xC00200u);
     Dem_SetDtcCode(CVC_DTC_PEDAL_SENSOR2_FAIL, 0xC00300u);
@@ -537,6 +548,7 @@ int main(void)
 
     /* ---- Step 3: SWC initialization ---- */
     (void)Ssd1306_Init();
+    Swc_DriverInput_Init(&driver_input_config);
     Swc_Pedal_Init(&pedal_config);
     Swc_VehicleState_Init();
     Swc_EStop_Init();

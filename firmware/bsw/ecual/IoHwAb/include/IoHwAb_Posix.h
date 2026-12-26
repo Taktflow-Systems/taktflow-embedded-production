@@ -30,7 +30,11 @@
 #define IOHWAB_SENSOR_BATTERY_VOLTAGE  5u  /**< Battery voltage (divider)   */
 #define IOHWAB_SENSOR_BRAKE_POSITION   6u  /**< Brake position (pot)        */
 #define IOHWAB_SENSOR_MOTOR_TEMP2      7u  /**< Motor temperature NTC2      */
-#define IOHWAB_SENSOR_COUNT            8u  /**< Total sensor channels       */
+#define IOHWAB_SENSOR_DRIVER_STEER_0     8u  /**< Steering wheel sensor 0      */
+#define IOHWAB_SENSOR_DRIVER_STEER_1     9u  /**< Steering wheel sensor 1      */
+#define IOHWAB_SENSOR_DRIVER_BRAKE_0     10u  /**< Brake input sensor 0         */
+#define IOHWAB_SENSOR_DRIVER_BRAKE_1     11u  /**< Brake input sensor 1         */
+#define IOHWAB_SENSOR_COUNT           12u  /**< Total sensor channels       */
 
 /* ---- Digital Pin IDs for injection ---- */
 

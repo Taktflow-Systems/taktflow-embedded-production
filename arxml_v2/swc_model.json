@@ -392,6 +392,12 @@
           "wdgm_se_id": 2
         },
         {
+          "function": "Swc_DriverInput_MainFunction",
+          "period_ms": 10,
+          "priority": 6,
+          "wdgm_se_id": 0
+        },
+        {
           "function": "Swc_Pedal_MainFunction",
           "period_ms": 10,
           "priority": 6,
@@ -1807,6 +1813,14 @@
           "functions": [
             "Swc_Dashboard_Init",
             "Swc_Dashboard_MainFunction"
+          ]
+        },
+        {
+          "name": "Swc_DriverInput",
+          "header": "firmware/ecu\\cvc\\include\\Swc_DriverInput.h",
+          "functions": [
+            "Swc_DriverInput_Init",
+            "Swc_DriverInput_MainFunction"
           ]
         },
         {
