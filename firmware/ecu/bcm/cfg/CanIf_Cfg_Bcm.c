@@ -66,7 +66,6 @@ static const CanIf_RxPduConfigType bcm_rx_pdu_config[] = {
     { 0x557u,  BCM_COM_RX_XCP_RESP_SC,  8u, FALSE },
     { 0x600u,  BCM_COM_RX_FZC_VIRTUAL_SENSORS,  8u, FALSE },
     { 0x601u,  BCM_COM_RX_RZC_VIRTUAL_SENSORS,  8u, FALSE },
-    { 0x644u,  BCM_COM_RX_UDS_RESP_TCU,  8u, FALSE },
     { 0x7DFu,  BCM_COM_RX_UDS_FUNC_REQUEST,  8u, FALSE },
     { 0x7E0u,  BCM_COM_RX_UDS_PHYS_REQ_CVC,  8u, FALSE },
     { 0x7E1u,  BCM_COM_RX_UDS_PHYS_REQ_FZC,  8u, FALSE },
@@ -75,6 +74,7 @@ static const CanIf_RxPduConfigType bcm_rx_pdu_config[] = {
     { 0x7E8u,  BCM_COM_RX_UDS_RESP_CVC,  8u, FALSE },
     { 0x7E9u,  BCM_COM_RX_UDS_RESP_FZC,  8u, FALSE },
     { 0x7EAu,  BCM_COM_RX_UDS_RESP_RZC,  8u, FALSE },
+    { 0x7EBu,  BCM_COM_RX_UDS_RESP_TCU,  8u, FALSE },
 };
 
 #define BCM_CANIF_RX_PDU_COUNT  (sizeof(bcm_rx_pdu_config) / sizeof(bcm_rx_pdu_config[0]))

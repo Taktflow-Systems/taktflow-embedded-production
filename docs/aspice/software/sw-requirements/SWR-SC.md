@@ -122,7 +122,9 @@ The SC software shall validate all received safety-critical CAN messages using E
 - **Verification method**: Unit test + SIL + fault injection
 - **Status**: draft
 
-The SC software shall maintain three independent timeout counters, one per zone ECU (CVC, FZC, RZC). Each counter shall be reset to 0 upon reception of a valid heartbeat message (passing E2E check) from the corresponding ECU. The counters shall be incremented every 10 ms by the SC main loop. When any counter exceeds 15 (150 ms = 3 heartbeat periods), the SC shall declare a heartbeat timeout for that ECU.
+The SC software shall maintain three independent timeout counters, one per zone ECU (CVC, FZC, RZC). Each counter shall be reset to 0 upon reception of a valid heartbeat message (passing E2E check) from the corresponding ECU. The counters shall be incremented every 10 ms by the SC main loop. When any counter reaches 6 (60 ms = 3 heartbeat periods), the SC shall declare a heartbeat timeout for that ECU. Before the first frame, missing heartbeats are judged 2 s after start (HIL builds: 10 s).
+
+**Changed 2026-12-25 (SD-02, SD-16)**: 150 ms to 60 ms; start-up time 2 s. Review of the new text by the safety owner is open.
 
 ---
 
@@ -148,7 +150,9 @@ Upon heartbeat timeout detection for a specific ECU, the SC software shall drive
 - **Verification method**: Unit test + SIL + fault injection
 - **Status**: draft
 
-After detecting a heartbeat timeout (SWR-SC-004), the SC software shall start a confirmation timer of 50 ms. During the confirmation period, the SC shall continue monitoring for the missing heartbeat. If the heartbeat is not received by the end of the confirmation period (total elapsed: 150 ms timeout + 50 ms confirmation = 200 ms), the software shall call the kill relay de-energize function (SWR-SC-008). If a valid heartbeat is received during the confirmation period, the software shall cancel the confirmation timer and clear the timeout condition.
+After detecting a heartbeat timeout (SWR-SC-004), the SC software shall start a confirmation timer of 20 ms. During the confirmation period, the SC shall continue monitoring for the missing heartbeat. If the heartbeat is not received by the end of the confirmation period (total elapsed: 60 ms timeout + 20 ms confirmation = 80 ms), the software shall call the kill relay de-energize function (SWR-SC-008). If a valid heartbeat is received during the confirmation period, the software shall cancel the confirmation timer and clear the timeout condition.
+
+**Changed 2026-12-25 (SD-02)**: confirmation 50 ms to 20 ms, total 200 ms to 80 ms. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-SC-004-006 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Heartbeat monitoring requirements SWR-SC-004 through SWR-SC-006 establish the SC's primary ECU health monitoring mechanism. SWR-SC-004 (ASIL C) specifies per-ECU timeout counters with a 150 ms threshold (3 missed heartbeats at 50 ms period), which is correct. SWR-SC-005 (QM) provides visual fault indication via dedicated per-ECU LEDs -- this is a good operator observability feature. SWR-SC-006 (ASIL D) adds a 50 ms confirmation period before relay de-energize, making the total detection-to-action time 200 ms. This confirmation timer is important for avoiding false positives from CAN bus transients while keeping the total reaction time well within the system FTTI. The cancellation of the confirmation timer on heartbeat recovery is correct behavior for transient bus errors. The escalation from ASIL C (detection) to ASIL D (relay action) correctly reflects the safety criticality of the kill relay control. Traces to SYS-022/024/046 and TSR-027/028 are consistent.
@@ -180,7 +184,9 @@ The SC software shall maintain a 16-entry const lookup table in flash mapping to
 - **Verification method**: Unit test + SIL + fault injection
 - **Status**: draft
 
-The SC software shall compare the expected current (from lookup, SWR-SC-007) with the actual current (from RZC CAN message) every 10 ms. If |expected - actual| > 20% of expected value (or > 2000 mA absolute when expected is near zero), the software shall increment a debounce counter. The counter resets when the difference is within threshold. When the counter reaches 5 (50 ms continuous fault), the software shall declare a cross-plausibility fault and invoke relay de-energize (SWR-SC-010).
+The SC software shall compare the expected current (from lookup, SWR-SC-007) with the actual current (from RZC CAN message) every 10 ms. Each check has its own debounce counter, reset when its condition is false; at its limit the software shall declare a cross-plausibility fault and invoke relay de-energize (SWR-SC-010): (a) actual > expected + max(20% of expected, 1000 mA), 5 cycles (50 ms); (b) actual < half of expected - 2000 mA, 50 cycles (500 ms); (c) request 0 and actual > 500 mA, 3 cycles (30 ms). With the relay closed and no valid `Motor_Current` for 10 cycles (100 ms) the relay opens (reason 12). With no valid `Vehicle_State` for 20 cycles (200 ms) the request counts as 0.
+
+**Changed 2026-12-25 (SD-03, SD-04, SD-06, SD-11)**: one band with 2000 mA near zero to the checks of design 3.3. Review of the new text by the safety owner is open.
 
 ---
 
@@ -212,7 +218,9 @@ Upon cross-plausibility fault detection, the SC software shall: (a) drive GIO_A4
 - **Verification method**: PIL + hardware test
 - **Status**: draft
 
-The SC software shall control the kill relay via GIO_A0: (a) to energize (close relay): write GIO_A0 = HIGH, read back GIO_A0 data-in register to confirm HIGH, (b) to de-energize (open relay): write GIO_A0 = LOW, read back to confirm LOW. The GIO_A0 shall be initialized to LOW (relay open, safe state) during startup. The relay shall only be energized after successful completion of the startup self-test sequence (SWR-SC-019). The de-energize shall complete within 5 ms of the trigger condition. The software shall set a de-energize latch flag that, once set, prevents any code path from re-energizing the relay until the next power cycle.
+The SC software shall control the kill relay via GIO_A0: (a) to energize (close relay): write GIO_A0 = HIGH, read back GIO_A0 data-in register to confirm HIGH, (b) to de-energize (open relay): write GIO_A0 = LOW, read back to confirm LOW. The GIO_A0 shall be initialized to LOW (relay open, safe state) during startup. The relay shall only be energized after successful completion of the startup self-test sequence (SWR-SC-019), when each of the three heartbeats was valid within its timeout and the motor current is at or below the creep threshold. A start that is not a power-on shall keep it open (reason 11). The relay supplies the motor driver and the steering servo, not the brake servo. The de-energize shall complete within 5 ms of the trigger condition. The software shall set a de-energize latch flag that, once set, prevents any code path from re-energizing the relay until the next power cycle.
+
+**Changed 2026-12-25 (SD-01, SD-17)**: self-test only to self-test, heartbeats, current and power-on; brake servo not on the relay. Review of the new text by the safety owner is open.
 
 ---
 
@@ -225,7 +233,9 @@ The SC software shall control the kill relay via GIO_A0: (a) to energize (close 
 - **Verification method**: Unit test + SIL + fault injection
 - **Status**: draft
 
-The SC software shall de-energize the kill relay when any of the following conditions is confirmed: (a) heartbeat timeout confirmed for any zone ECU (SWR-SC-006), (b) cross-plausibility fault detected (SWR-SC-009), (c) startup self-test failure (SWR-SC-019), (d) runtime self-test failure (SWR-SC-020), (e) lockstep CPU ESM interrupt received (immediate, no confirmation), (f) GPIO readback mismatch on GIO_A0 (relay state disagrees with commanded state). The de-energize latch flag shall be set immediately and shall not be clearable by software (only by power cycle).
+The SC software shall de-energize the kill relay when any of the following conditions is confirmed: (a) heartbeat timeout confirmed for any zone ECU (SWR-SC-006), (b) cross-plausibility fault detected (SWR-SC-009), (c) startup self-test failure (SWR-SC-019), (d) runtime self-test failure (SWR-SC-020), (e) lockstep CPU ESM interrupt received (immediate, no confirmation), (f) GPIO readback mismatch on GIO_A0 (relay state disagrees with commanded state), (g) no valid `Motor_Current` frame for 100 ms while the relay is closed (reason 12). The de-energize latch flag shall be set immediately and shall not be clearable by software (only by power cycle).
+
+**Changed 2026-12-25 (SD-06)**: lost Motor_Current added as a reason. Review of the new text by the safety owner is open.
 
 ---
 
@@ -366,7 +376,7 @@ The SC software shall execute the following self-test sequence at power-on befor
 6. **Fault LED lamp test**: Illuminate all 4 fault LEDs (GIO_A1-A4) for 500 ms, then turn off. This is a visual confirmation to the operator.
 7. **Watchdog test**: Toggle TPS3823 WDI pin and verify the RESET pin is de-asserted (read back a GPIO connected to the TPS3823 reset output). Failure: blink GIO_A4 7 times (step 7).
 
-If all tests pass, energize the kill relay (GIO_A0 = HIGH) and verify readback. If any test fails, do NOT energize the relay, set GIO_A4 to the failure blink pattern, and halt (watchdog will eventually reset for retry on next power cycle).
+If all tests pass and the close conditions of SWR-SC-010 hold (changed 2026-12-25, SD-17, review open), energize the kill relay (GIO_A0 = HIGH) and verify readback. If any test fails, do NOT energize the relay, set GIO_A4 to the failure blink pattern, and halt (watchdog will eventually reset for retry on next power cycle).
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-SC-016-019 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Startup self-test requirements SWR-SC-016 through SWR-SC-019 establish the SC's comprehensive power-on validation. SWR-SC-016 (ASIL D) uses the TMS570's built-in lockstep CPU BIST. SWR-SC-017 (ASIL D) uses the TMS570's PBIST with March 13N algorithm for full RAM fault coverage -- this is a standard automotive-grade memory test. SWR-SC-018 (ASIL C) computes CRC-32 over application flash to detect flash corruption. The coordinating requirement SWR-SC-019 (ASIL D) sequences all 7 steps with unique blink patterns per failure step (1-7 blinks), providing visual diagnostic capability without any CAN communication. The fault LED lamp test (step 6, 500 ms all-on) is a good operator-visible confirmation. The watchdog-based retry on failure (halt and let TPS3823 reset) is correct since the SC has no recovery path from self-test failure. One note: step 6 is a lamp test (not a pass/fail test) but is included in the sequence numbering -- this is acceptable since it occurs after all diagnostic tests and before the watchdog test. Traces to SYS-024/026/027, TSR-050, and SSR-SC-016 are consistent across all four requirements.
@@ -443,7 +453,7 @@ The SC software shall toggle the TPS3823 WDI pin once per main loop iteration, c
 - **Verification method**: SIL + fault injection
 - **Status**: draft
 
-The SC software shall detect CAN bus loss by monitoring the DCAN1 error status register and the message reception timestamp. If no CAN messages are received for 200 ms, the SC shall treat this as equivalent to all heartbeats timing out simultaneously and initiate the confirmation-and-relay sequence (SWR-SC-006) for all three zone ECUs. The SC shall also detect CAN bus-off via the DCAN error passive/bus-off status bits and suppress the watchdog feed if bus-off is detected.
+The SC software shall detect CAN bus loss by monitoring the DCAN1 error status register and the message reception timestamp. If no CAN messages are received for 200 ms (before the first frame: judged 2 s after start, HIL builds 10 s; changed 2026-12-25, SD-16, review open), the SC shall treat this as equivalent to all heartbeats timing out simultaneously and initiate the confirmation-and-relay sequence (SWR-SC-006) for all three zone ECUs. The SC shall also detect CAN bus-off via the DCAN error passive/bus-off status bits and suppress the watchdog feed if bus-off is detected.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-SC-023 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** CAN bus loss requirement SWR-SC-023 is correctly ASIL C. The 200 ms silence threshold for treating CAN loss as a simultaneous heartbeat timeout for all ECUs is appropriate -- it is longer than individual heartbeat timeout (150 ms) but shorter than the confirmation-and-relay total (200 ms), ensuring CAN bus loss is detected before individual timeouts could cascade. The bus-off detection via DCAN error status registers and the watchdog feed suppression on bus-off provides a dual detection mechanism. The decision to suppress the watchdog on bus-off (rather than immediately de-energize) allows the TPS3823 to provide the recovery mechanism, which is consistent with the SC's approach to unrecoverable errors. Traces to SYS-034, TSR-038, and SSR-SC-009 are consistent.
@@ -520,7 +530,7 @@ The SC software shall execute the following initialization sequence at power-on:
 5. Initialize stack canary (0xDEADBEEF at stack bottom).
 6. Initialize RAM test pattern (32-byte 0xAA/0x55 at reserved address).
 7. Execute startup self-test sequence (SWR-SC-019).
-8. If self-test passes: energize kill relay, enter main loop.
+8. If self-test passes: enter main loop; energize the kill relay when the close conditions of SWR-SC-010 hold (changed 2026-12-25, SD-17, review open).
 9. If self-test fails: blink failure pattern on GIO_A4, halt (watchdog resets).
 
 The total initialization time (including self-test) shall not exceed 5 seconds. The watchdog must be fed during initialization to prevent premature reset.
@@ -550,11 +560,12 @@ For each zone ECU heartbeat that passes E2E check (SWR-SC-003), the SC software 
 the `OperatingMode` field (bits [3:0] of byte 3) and compare with the last observed mode. The SC
 shall maintain a per-ECU `stuck_degraded_cnt` counter that increments each main loop iteration
 when the ECU's OperatingMode is DEGRADED (2) or LIMP (3). The counter resets when the mode
-transitions back to RUN (1). If `stuck_degraded_cnt` exceeds 100 (5 seconds at 50 ms heartbeat
-period), the SC shall set the `content_fault` flag for that ECU, activate the corresponding fault
-LED (per SWR-SC-005 pattern), and invoke relay de-energize via SWR-SC-011. The threshold of 5
-seconds is intentionally longer than the heartbeat-timeout relay trigger (200 ms) so that
-legitimate degraded recovery is not penalized.
+transitions back to RUN (1). If `stuck_degraded_cnt` exceeds 250 receptions (5 seconds at 20 ms heartbeat
+period; changed 2026-12-25, SD-02, was 100 at 50 ms, review open), the SC shall set the `content_fault` flag for that ECU, activate the corresponding fault
+LED (per SWR-SC-005 pattern) and report it in SC_Status (SWR-SC-030). The relay stays closed: DEGRADED and LIMP are
+states in which the vehicle may drive.
+
+**Changed 2026-12-25 (SD-40)**: "invoke relay de-energize via SWR-SC-011" is withdrawn. Review of the new text by the safety owner is open.
 
 ---
 
@@ -571,12 +582,11 @@ For each zone ECU heartbeat that passes E2E check, the SC software shall inspect
 `FaultStatus` bitmask (bits [7:4] of byte 3). The SC shall maintain a per-ECU
 `fault_escalate_cnt` counter that increments each main loop iteration when 2 or more FaultStatus
 bits are simultaneously set. The counter resets when fewer than 2 bits are set. If
-`fault_escalate_cnt` exceeds 20 (1 second at 50 ms heartbeat period), the SC shall set the
+`fault_escalate_cnt` exceeds 50 receptions (1 second at 20 ms heartbeat period; changed 2026-12-25, SD-02,
+was 20 at 50 ms, review open), the SC shall set the
 `content_fault` flag for that ECU and add `SC_FAULT_CONTENT` to `sc_fault_flags`. The content
 fault shall be reflected in the SC_Status broadcast (SWR-SC-030) but shall NOT by itself trigger
-relay de-energize — the relay is triggered only if the `stuck_degraded_cnt` threshold of
-SWR-SC-027 is also exceeded. This two-tier design allows the operator to observe a
-multi-fault-flag condition before SC escalates to relay action.
+relay de-energize (changed 2026-12-25, SD-40, review open).
 
 ---
 
@@ -596,8 +606,11 @@ listen-only constraint of SWR-SC-001. The following firmware enforcement applies
 (c) no `canTransmit` call shall appear outside `sc_monitoring.c:SC_Monitoring_Update()` —
 enforced via static analysis (cppcheck custom rule `sc-tx-isolation`).
 
-Rationale: CAN ID 0x013 (SC_Status) is a read-only diagnostic broadcast. It carries no control
-signal and zone ECUs are not required to act on it (ASIL QM for receivers). This change enables
+Rationale: CAN ID 0x013 (SC_Status) is a status broadcast without a control signal. The CVC acts on it: an open relay,
+or 350 ms without a new alive counter, gives SHUTDOWN and full brake (SD-31). The other ECUs need not act on it.
+**Changed 2026-12-25 (SD-31)**: "zone ECUs are not required to act on it" to the text above. Review of the new text by
+the safety owner is open.
+ This change enables
 SC health visibility (GAP-1, GAP-2) while maintaining the invariant that SC never transmits
 any control frame.
 
@@ -615,8 +628,8 @@ series production.
 - **Verification method**: SIL + PIL + integration test
 - **Status**: draft
 
-The SC software shall transmit a SC_Status frame (CAN ID 0x013, DLC 4) every 500 ms
-(50 main loop iterations at 10 ms). The frame payload shall be:
+The SC software shall transmit a SC_Status frame (CAN ID 0x013, DLC 4) every 100 ms
+(10 main loop iterations at 10 ms, as the DBC says), and at once when the relay state changes. The frame payload shall be:
 
 | Byte | Bits | Signal | Value |
 |------|------|--------|-------|

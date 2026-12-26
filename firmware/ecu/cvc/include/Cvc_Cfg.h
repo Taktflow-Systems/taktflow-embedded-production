@@ -189,7 +189,7 @@
 #define CVC_SIG_VEHICLE_STATE_FAULT_MASK   187u
 #define CVC_SIG_VEHICLE_STATE_MODE   188u
 #define CVC_SIG_VEHICLE_STATE_SPEED_LIMIT   189u
-#define CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT   190u
+#define CVC_SIG_VEHICLE_STATE_TORQUE_REQUEST   190u
 #define CVC_SIG_XCP_REQ_CVC_DATA   191u
 #define CVC_SIG_XCP_REQ_FZC_DATA   192u
 #define CVC_SIG_XCP_REQ_RZC_DATA   193u
@@ -198,7 +198,11 @@
 #define CVC_SIG_XCP_RESP_FZC_DATA   196u
 #define CVC_SIG_XCP_RESP_RZC_DATA   197u
 #define CVC_SIG_XCP_RESP_SC_DATA   198u
-#define CVC_SIG_COUNT   199u
+
+/* ECU-internal RTE signals (SWC-to-SWC, not on CAN) */
+#define CVC_SIG_FZC_COMM_STATUS   199u
+#define CVC_SIG_RZC_COMM_STATUS   200u
+#define CVC_SIG_COUNT   201u
 
 
 /* ====================================================================
@@ -247,14 +251,14 @@
 #define CVC_COM_RX_XCP_RESP_RZC    22u   /* CAN 0x555 */
 #define CVC_COM_RX_XCP_REQ_SC    23u   /* CAN 0x556 */
 #define CVC_COM_RX_XCP_RESP_SC    24u   /* CAN 0x557 */
-#define CVC_COM_RX_UDS_RESP_TCU    25u   /* CAN 0x644 */
-#define CVC_COM_RX_UDS_FUNC_REQUEST    26u   /* CAN 0x7DF */
-#define CVC_COM_RX_UDS_PHYS_REQ_CVC    27u   /* CAN 0x7E0 */
-#define CVC_COM_RX_UDS_PHYS_REQ_FZC    28u   /* CAN 0x7E1 */
-#define CVC_COM_RX_UDS_PHYS_REQ_RZC    29u   /* CAN 0x7E2 */
-#define CVC_COM_RX_UDS_PHYS_REQ_TCU    30u   /* CAN 0x7E3 */
-#define CVC_COM_RX_UDS_RESP_FZC    31u   /* CAN 0x7E9 */
-#define CVC_COM_RX_UDS_RESP_RZC    32u   /* CAN 0x7EA */
+#define CVC_COM_RX_UDS_FUNC_REQUEST    25u   /* CAN 0x7DF */
+#define CVC_COM_RX_UDS_PHYS_REQ_CVC    26u   /* CAN 0x7E0 */
+#define CVC_COM_RX_UDS_PHYS_REQ_FZC    27u   /* CAN 0x7E1 */
+#define CVC_COM_RX_UDS_PHYS_REQ_RZC    28u   /* CAN 0x7E2 */
+#define CVC_COM_RX_UDS_PHYS_REQ_TCU    29u   /* CAN 0x7E3 */
+#define CVC_COM_RX_UDS_RESP_FZC    30u   /* CAN 0x7E9 */
+#define CVC_COM_RX_UDS_RESP_RZC    31u   /* CAN 0x7EA */
+#define CVC_COM_RX_UDS_RESP_TCU    32u   /* CAN 0x7EB */
 
 /* ====================================================================
  * Com Signal IDs (index into Com signal config table)
@@ -277,7 +281,7 @@
 #define CVC_COM_SIG_VEHICLE_STATE_E_2_E_CRC_8    13u   /* TX Vehicle_State */
 #define CVC_COM_SIG_VEHICLE_STATE_MODE    14u   /* TX Vehicle_State */
 #define CVC_COM_SIG_VEHICLE_STATE_FAULT_MASK    15u   /* TX Vehicle_State */
-#define CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT    16u   /* TX Vehicle_State */
+#define CVC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST    16u   /* TX Vehicle_State */
 #define CVC_COM_SIG_VEHICLE_STATE_SPEED_LIMIT    17u   /* TX Vehicle_State */
 #define CVC_COM_SIG_TORQUE_REQUEST_E_2_E_DATA_ID    18u   /* TX Torque_Request */
 #define CVC_COM_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER    19u   /* TX Torque_Request */
@@ -436,14 +440,14 @@
 #define CVC_COM_SIG_XCP_RESP_RZC_DATA   172u   /* RX XCP_Resp_RZC */
 #define CVC_COM_SIG_XCP_REQ_SC_DATA   173u   /* RX XCP_Req_SC */
 #define CVC_COM_SIG_XCP_RESP_SC_DATA   174u   /* RX XCP_Resp_SC */
-#define CVC_COM_SIG_UDS_RESP_TCU_UDS_DATA   175u   /* RX UDS_Resp_TCU */
-#define CVC_COM_SIG_UDS_FUNC_REQUEST_UDS_DATA   176u   /* RX UDS_Func_Request */
-#define CVC_COM_SIG_UDS_PHYS_REQ_CVC_UDS_DATA   177u   /* RX UDS_Phys_Req_CVC */
-#define CVC_COM_SIG_UDS_PHYS_REQ_FZC_UDS_DATA   178u   /* RX UDS_Phys_Req_FZC */
-#define CVC_COM_SIG_UDS_PHYS_REQ_RZC_UDS_DATA   179u   /* RX UDS_Phys_Req_RZC */
-#define CVC_COM_SIG_UDS_PHYS_REQ_TCU_UDS_DATA   180u   /* RX UDS_Phys_Req_TCU */
-#define CVC_COM_SIG_UDS_RESP_FZC_UDS_DATA   181u   /* RX UDS_Resp_FZC */
-#define CVC_COM_SIG_UDS_RESP_RZC_UDS_DATA   182u   /* RX UDS_Resp_RZC */
+#define CVC_COM_SIG_UDS_FUNC_REQUEST_UDS_DATA   175u   /* RX UDS_Func_Request */
+#define CVC_COM_SIG_UDS_PHYS_REQ_CVC_UDS_DATA   176u   /* RX UDS_Phys_Req_CVC */
+#define CVC_COM_SIG_UDS_PHYS_REQ_FZC_UDS_DATA   177u   /* RX UDS_Phys_Req_FZC */
+#define CVC_COM_SIG_UDS_PHYS_REQ_RZC_UDS_DATA   178u   /* RX UDS_Phys_Req_RZC */
+#define CVC_COM_SIG_UDS_PHYS_REQ_TCU_UDS_DATA   179u   /* RX UDS_Phys_Req_TCU */
+#define CVC_COM_SIG_UDS_RESP_FZC_UDS_DATA   180u   /* RX UDS_Resp_FZC */
+#define CVC_COM_SIG_UDS_RESP_RZC_UDS_DATA   181u   /* RX UDS_Resp_RZC */
+#define CVC_COM_SIG_UDS_RESP_TCU_UDS_DATA   182u   /* RX UDS_Resp_TCU */
 #define CVC_COM_SIG_COUNT   183u
 
 /* ====================================================================

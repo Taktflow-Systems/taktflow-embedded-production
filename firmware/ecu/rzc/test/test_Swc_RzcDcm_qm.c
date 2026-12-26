@@ -179,8 +179,8 @@ void test_RzcDcm_supported_services(void)
     TEST_ASSERT_EQUAL_UINT8(0x51u, resp[0]);  /* 0x11 + 0x40 */
 }
 
-/** @verifies SWR-RZC-029 -- ECUReset (0x11) re-initializes Motor + TempMonitor SWCs */
-void test_RzcDcm_ecu_reset_reinitializes_swcs(void)
+/** @verifies SWR-RZC-029, SSR-RZC-004 -- SD-30: ECUReset must not end a motor latch, only a power cycle does */
+void test_RzcDcm_ecu_reset_keeps_motor_latches(void)
 {
     uint8 req[2];
     uint8 resp[16];
@@ -197,8 +197,8 @@ void test_RzcDcm_ecu_reset_reinitializes_swcs(void)
     TEST_ASSERT_EQUAL_UINT8(0x01u, resp[1]);
     TEST_ASSERT_EQUAL_UINT8(2u, respLen);
 
-    /* Verify SWC init functions were called */
-    TEST_ASSERT_EQUAL_UINT8(1u, mock_motor_init_count);
+    /* Swc_Motor_Init would clear the latches */
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_motor_init_count);
     TEST_ASSERT_EQUAL_UINT8(1u, mock_temp_init_count);
 }
 
@@ -287,7 +287,7 @@ int main(void)
 
     /* SWR-RZC-029: UDS Service Support */
     RUN_TEST(test_RzcDcm_supported_services);
-    RUN_TEST(test_RzcDcm_ecu_reset_reinitializes_swcs);
+    RUN_TEST(test_RzcDcm_ecu_reset_keeps_motor_latches);
     RUN_TEST(test_RzcDcm_read_did_motor_current);
     RUN_TEST(test_RzcDcm_read_did_battery_voltage);
     RUN_TEST(test_RzcDcm_unsupported_service_nrc);

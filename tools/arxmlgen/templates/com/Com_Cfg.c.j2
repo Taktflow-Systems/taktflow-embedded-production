@@ -1,3 +1,9 @@
+{#- Com reads a Motorola signal from its start bit downwards, so the table must say which signals are -#}
+{%- macro bit_pos(sig) -%}
+{%- if sig.byte_order == "big_endian" -%}COM_BITPOS_MSB({{ sig.bit_position }}u)
+{%- else -%}{{ "%4d"|format(sig.bit_position) }}u
+{%- endif -%}
+{%- endmacro -%}
 {% include "common/file_header.j2" %}
 #include "Com.h"
 #include "{{ ecu.prefix | pascal_case }}_Cfg.h"
@@ -33,7 +39,7 @@ static const Com_SignalConfigType {{ ecu.name }}_tx_signal_config[] = {
 {% for sig in pdu.signals %}
 {% set sn = sig.name | lower %}
 {% set is_e2e = "e_2_e_" in sn or "e2e_" in sn %}
-    { {{ "%2d"|format(ns.com_id) }}u, {{ "%4d"|format(sig.bit_position) }}u, {{ "%5d"|format(sig.bit_size) }}u, {{ sig | com_type }}, {{ ecu.prefix }}_COM_TX_{{ pdu.name | upper_snake }}, &sig_tx_{{ sig.name | lower }}, {{ "COM_RTE_SIGNAL_NONE" if is_e2e else ecu.prefix ~ "_SIG_" ~ (sig.name | upper_snake) }}, COM_NO_UPDATE_BIT },
+    { {{ "%2d"|format(ns.com_id) }}u, {{ bit_pos(sig) }}, {{ "%5d"|format(sig.bit_size) }}u, {{ sig | com_type }}, {{ ecu.prefix }}_COM_TX_{{ pdu.name | upper_snake }}, &sig_tx_{{ sig.name | lower }}, {{ "COM_RTE_SIGNAL_NONE" if is_e2e else ecu.prefix ~ "_SIG_" ~ (sig.name | upper_snake) }}, COM_NO_UPDATE_BIT },
 {% set ns.com_id = ns.com_id + 1 %}
 {% endfor %}
 {% endfor %}
@@ -47,7 +53,7 @@ static const Com_SignalConfigType {{ ecu.name }}_rx_signal_config[] = {
 {% set ns.com_id = 0 %}
 {% for pdu in ecu.rx_pdus %}
 {% for sig in pdu.signals %}
-    { {{ "%2d"|format(ns.com_id) }}u, {{ "%4d"|format(sig.bit_position) }}u, {{ "%5d"|format(sig.bit_size) }}u, {{ sig | com_type }}, {{ ecu.prefix }}_COM_RX_{{ pdu.name | upper_snake }}, &sig_rx_{{ sig.name | lower }}, {{ ecu.prefix }}_SIG_{{ sig.name | upper_snake }}, COM_NO_UPDATE_BIT },
+    { {{ "%2d"|format(ns.com_id) }}u, {{ bit_pos(sig) }}, {{ "%5d"|format(sig.bit_size) }}u, {{ sig | com_type }}, {{ ecu.prefix }}_COM_RX_{{ pdu.name | upper_snake }}, &sig_rx_{{ sig.name | lower }}, {{ ecu.prefix }}_SIG_{{ sig.name | upper_snake }}, COM_NO_UPDATE_BIT },
 {% set ns.com_id = ns.com_id + 1 %}
 {% endfor %}
 {% endfor %}
@@ -81,13 +87,13 @@ static const Com_SignalConfigType {{ ecu.name }}_signal_config[] = {
 {% for sig in pdu.signals %}
 {% set sn = sig.name | lower %}
 {% set is_e2e = "e_2_e_" in sn or "e2e_" in sn %}
-    { {{ "%2d"|format(ns.com_id) }}u, {{ "%4d"|format(sig.bit_position) }}u, {{ "%5d"|format(sig.bit_size) }}u, {{ sig | com_type }}, {{ ecu.prefix }}_COM_TX_{{ pdu.name | upper_snake }}, &sig_tx_{{ sig.name | lower }}, {{ "COM_RTE_SIGNAL_NONE" if is_e2e else ecu.prefix ~ "_SIG_" ~ (sig.name | upper_snake) }}, COM_NO_UPDATE_BIT },
+    { {{ "%2d"|format(ns.com_id) }}u, {{ bit_pos(sig) }}, {{ "%5d"|format(sig.bit_size) }}u, {{ sig | com_type }}, {{ ecu.prefix }}_COM_TX_{{ pdu.name | upper_snake }}, &sig_tx_{{ sig.name | lower }}, {{ "COM_RTE_SIGNAL_NONE" if is_e2e else ecu.prefix ~ "_SIG_" ~ (sig.name | upper_snake) }}, COM_NO_UPDATE_BIT },
 {% set ns.com_id = ns.com_id + 1 %}
 {% endfor %}
 {% endfor %}
 {% for pdu in ecu.rx_pdus %}
 {% for sig in pdu.signals %}
-    { {{ "%2d"|format(ns.com_id) }}u, {{ "%4d"|format(sig.bit_position) }}u, {{ "%5d"|format(sig.bit_size) }}u, {{ sig | com_type }}, {{ ecu.prefix }}_COM_RX_{{ pdu.name | upper_snake }}, &sig_rx_{{ sig.name | lower }}, {{ ecu.prefix }}_SIG_{{ sig.name | upper_snake }}, COM_NO_UPDATE_BIT },
+    { {{ "%2d"|format(ns.com_id) }}u, {{ bit_pos(sig) }}, {{ "%5d"|format(sig.bit_size) }}u, {{ sig | com_type }}, {{ ecu.prefix }}_COM_RX_{{ pdu.name | upper_snake }}, &sig_rx_{{ sig.name | lower }}, {{ ecu.prefix }}_SIG_{{ sig.name | upper_snake }}, COM_NO_UPDATE_BIT },
 {% set ns.com_id = ns.com_id + 1 %}
 {% endfor %}
 {% endfor %}

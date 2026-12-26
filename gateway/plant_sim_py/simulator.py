@@ -354,7 +354,7 @@ class PlantSimulator:
         data = self.encoder.encode("Vehicle_State", {
             "Vehicle_State_Mode": self.vehicle_state & 0x0F,
             "Vehicle_State_FaultMask": 0,
-            "Vehicle_State_TorqueLimit": (
+            "Vehicle_State_TorqueRequest": (
                 int(self.motor.duty_pct) & 0xFF
                 if self.vehicle_state == VS_RUN else 0
             ),

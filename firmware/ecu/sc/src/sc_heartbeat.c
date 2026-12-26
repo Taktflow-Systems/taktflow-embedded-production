@@ -105,8 +105,9 @@ void SC_Heartbeat_NotifyRx(uint8 ecuIndex)
     }
 
     if (hb_timed_out[ecuIndex] == TRUE) {
-        /* Recovery debounce: require SC_HB_RECOVERY_THRESHOLD
-         * consecutive heartbeats before canceling timeout */
+        /* SSR-SC-005: a heartbeat cancels the confirmation at once */
+        hb_confirm_counter[ecuIndex] = 0u;
+        /* Flag and LED stay until SC_HB_RECOVERY_THRESHOLD consecutive heartbeats came */
         hb_recovery_count[ecuIndex]++;
         if (hb_recovery_count[ecuIndex] >= SC_HB_RECOVERY_THRESHOLD) {
             hb_timed_out[ecuIndex]       = FALSE;
@@ -158,10 +159,11 @@ void SC_Heartbeat_Monitor(void)
 
         /* Check for timeout threshold (150ms) */
         if (hb_counter[i] >= SC_HB_TIMEOUT_TICKS) {
-            if (hb_timed_out[i] == FALSE) {
-                /* First detection — enter confirmation window */
+            if ((hb_timed_out[i] == FALSE) || (hb_counter[i] == SC_HB_TIMEOUT_TICKS)) {
+                /* Detection, also a new one while the flag still stands — enter confirmation window */
                 hb_timed_out[i] = TRUE;
                 hb_confirm_counter[i] = 0u;
+                hb_recovery_count[i] = 0u;
 
                 /* Drive fault LED HIGH immediately */
                 gioSetBit(ecu_led_port[i], ecu_led_pin[i], 1u);

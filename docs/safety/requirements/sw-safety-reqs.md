@@ -241,7 +241,9 @@ The CVC software shall implement the E2E protection receive function for all inc
 - **Verified by**: TC-CVC-021
 - **Status**: draft
 
-The CVC software shall transmit a heartbeat CAN message on CAN ID 0x010 every 50 ms. The message payload shall contain: ECU ID (0x01), operating mode (4-bit enum matching the vehicle state machine state), fault status bitmask (8-bit: bit 0 = pedal fault, bit 1 = CAN fault, bit 2 = NVM fault, bit 3 = WDT warning, bits 4-7 reserved), alive counter (4-bit), and CRC-8 (8-bit). Total: 4 bytes.
+The CVC software shall transmit a heartbeat CAN message on CAN ID 0x010 every 20 ms. The message payload shall contain: ECU ID (0x01), operating mode (4-bit enum matching the vehicle state machine state), fault status bitmask (8-bit: bit 0 = pedal fault, bit 1 = CAN fault, bit 2 = NVM fault, bit 3 = WDT warning, bits 4-7 reserved), alive counter (4-bit), and CRC-8 (8-bit). Total: 4 bytes.
+
+**Changed 2026-12-25 (SD-02)**: heartbeat period 50 ms to 20 ms. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-CVC-011 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies CVC heartbeat on CAN ID 0x010 at 50 ms with ECU ID, operating mode, fault bitmask, alive counter, and CRC-8. ASIL C is correct per TSR-025. The fault bitmask bit assignments (pedal, CAN, NVM, WDT) capture the CVC's key fault categories. The 4-byte payload fits within CAN 2.0B limits. Traces to Swc_Heartbeat_Transmit() are consistent. The operating mode mirroring the vehicle state machine state enables SC mode-aware monitoring. No gaps identified.
@@ -339,12 +341,14 @@ The CVC software shall implement the vehicle state machine as a lookup table ind
 
 The CVC software shall execute the following entry actions upon transitioning to each state:
 
-- **INIT**: Begin self-test sequence, enable OLED, set torque limit to 0%.
+- **INIT**: Begin self-test sequence, enable OLED, set torque limit to 0%, request full brake via CAN until RUN begins.
 - **RUN**: Set torque limit to 100%, speed limit to 100%, clear warning displays.
 - **DEGRADED**: Set torque limit to 75%, speed limit to 50%, display warning on OLED, send DEGRADED state on CAN.
 - **LIMP**: Set torque limit to 30%, speed limit to 20%, display LIMP warning on OLED, send LIMP state on CAN.
 - **SAFE_STOP**: Set torque to 0%, disable motor via CAN, request brakes via CAN, display STOP on OLED, store state to NVM (SSR-CVC-019).
 - **SHUTDOWN**: Set all outputs to safe default, store final DTCs, stop feeding watchdog.
+
+**Changed 2026-12-26 (SD-41)**: a CVC that restarts while the vehicle rolls must not release the brake. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-CVC-017 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies per-state entry actions including torque/speed limits, display updates, CAN state broadcasts, NVM persistence, and watchdog stop. ASIL D is correct per TSR-035. The progressive torque/speed reduction (100%/75%/30%/0%) across RUN/DEGRADED/LIMP/SAFE_STOP is well-graduated. The SHUTDOWN entry action of stopping the watchdog feed ensures the TPS3823 will reset the MCU, providing a final hardware safety net. Traces to Swc_State_EntryAction() are consistent. The entry actions are consistent with the state machine design in TSR-035.
@@ -360,7 +364,9 @@ The CVC software shall execute the following entry actions upon transitioning to
 - **Verified by**: TC-CVC-036
 - **Status**: draft
 
-The CVC software shall transmit the vehicle state CAN message on CAN ID 0x100 every 10 ms with E2E protection. The payload shall contain: vehicle state (4-bit), active fault bitmask (16-bit), torque limit percentage (8-bit), speed limit percentage (8-bit), alive counter (4-bit), CRC-8 (8-bit). Total: 6 bytes. The state broadcast shall continue in all states including SAFE_STOP and SHUTDOWN (as long as the CAN controller is operational).
+The CVC software shall transmit the vehicle state CAN message on CAN ID 0x100 every 10 ms with E2E protection. The payload shall contain: vehicle state (4-bit), active fault bitmask (16-bit), torque request percentage (8-bit), speed limit percentage (8-bit), alive counter (4-bit), CRC-8 (8-bit). Total: 6 bytes. The state broadcast shall continue in all states including SAFE_STOP and SHUTDOWN (as long as the CAN controller is operational).
+
+**Changed 2026-12-25 (SD-23)**: byte 4 "torque limit" to torque request. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-CVC-018 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies vehicle state CAN broadcast on ID 0x100 at 10 ms with E2E, continuing even in SAFE_STOP/SHUTDOWN. ASIL D is correct per TSR-036. The 6-byte payload matches TSR-036. Broadcasting in SAFE_STOP/SHUTDOWN ensures all ECUs are informed of the final state. Traces to Swc_State_Broadcast() are consistent. The "as long as CAN controller is operational" caveat is appropriate since a bus-off state would prevent transmission. No gaps identified.
@@ -393,6 +399,10 @@ The CVC software shall write the current vehicle state and active fault bitmask 
 - **Status**: draft
 
 The CVC software shall monitor CAN bus health by: (a) checking the CAN controller error counters every 10 ms, flagging bus-off (TEC > 255) immediately, (b) maintaining a message reception timestamp and flagging CAN silence if no messages are received for 200 ms, (c) tracking the error warning threshold (TEC or REC > 96) and flagging CAN degraded if sustained for 500 ms. On CAN bus loss, the software shall transition to SAFE_STOP, set torque to 0, and display CAN FAULT on OLED.
+
+Before the first frame, silence is judged 2 s after the start of the unit (HIL builds: 10 s).
+
+**Changed 2026-12-25 (SD-16)**: no start-up time was given, now 2 s. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-CVC-020 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies CAN bus health monitoring with three detection methods (bus-off, 200 ms silence, error warning threshold) and SAFE_STOP transition. ASIL C is correct per TSR-038. The three detection methods match TSR-038. The CAN FAULT OLED display is consistent with SSR-CVC-022. Traces to Swc_CanMonitor_Check() are consistent. No gaps identified.
@@ -447,11 +457,13 @@ The CVC RTOS scheduler shall configure safety-critical runnables at the followin
 | Swc_PedalPlausibility | 10 ms | High (2) | 500 us |
 | Swc_TorqueTransmit | 10 ms | High (2) | 200 us |
 | Swc_StateProcess | 10 ms | High (2) | 300 us |
-| Swc_HeartbeatTransmit | 50 ms | Medium (3) | 200 us |
+| Swc_HeartbeatTransmit | 20 ms | Medium (3) | 200 us |
 | Swc_WatchdogFeed | 100 ms | Medium (3) | 100 us |
 | Swc_DisplayUpdate | 200 ms | Low (4) | 2000 us |
 
 Safety runnables (priority 2) shall preempt QM runnables (priority 4). WCET analysis shall confirm no runnable exceeds its budget under worst-case conditions.
+
+**Changed 2026-12-25 (SD-02)**: heartbeat runnable 50 ms to 20 ms. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-CVC-023 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies RTOS scheduling with priority levels and WCET budgets for CVC safety runnables. ASIL D is correct per TSR-046/TSR-047. The priority ordering (safety at 2, medium at 3, QM at 4) ensures temporal FFI. The WCET budgets (500 us for pedal, 200-300 us for others) sum to approximately 1.3 ms, well within the 10 ms cycle. Traces to Rte_Schedule() are consistent. The preemption rule enforces temporal freedom from interference per ISO 26262 Part 6.
@@ -469,7 +481,9 @@ Safety runnables (priority 2) shall preempt QM runnables (priority 4). WCET anal
 - **Verified by**: TC-FZC-001, TC-FZC-002
 - **Status**: draft
 
-The FZC software shall read the steering AS5048A angle sensor via SPI1 every 10 ms. The read sequence shall: (a) assert chip-select LOW, (b) transmit 16-bit read command for angle register (0x3FFF), (c) receive 16-bit response, (d) de-assert chip-select HIGH, (e) validate parity and extract 14-bit angle, (f) convert to degrees using the calibration offset (center position = 0 degrees). If SPI fails within 500 us, retry once. If retry fails, set sensor status to COMM_FAULT and use last valid value.
+The FZC software shall read the steering AS5048A angle sensor via SPI1 every 10 ms. The read sequence shall: (a) assert chip-select LOW, (b) transmit 16-bit read command for angle register (0x3FFF), (c) receive 16-bit response, (d) de-assert chip-select HIGH, (e) validate parity and extract 14-bit angle, (f) convert to degrees using the calibration offset (center position = 0 degrees). If SPI fails within 500 us, retry once. If retry fails, set sensor status to COMM_FAULT and use last valid value. A failed reading or a command out of range counts; three cycles in a row (30 ms) disable the servo until a restart.
+
+**Changed 2026-12-25 (SD-10)**: the first bad reading to three in a row. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-FZC-001 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies steering AS5048A SPI read at 10 ms with parity validation, calibration offset, timeout, and retry. ASIL D is correct per TSR-010. The sequence is consistent with SSR-CVC-002 (pedal sensors) but for a single sensor. The calibration offset for center position is necessary for absolute-to-relative angle conversion. Traces to Swc_Steering_ReadSensor() are consistent. No gaps identified.
@@ -581,7 +595,9 @@ The FZC software shall apply rate limiting to the steering angle command before 
 - **Verified by**: TC-FZC-016, TC-FZC-017
 - **Status**: draft
 
-The FZC software shall command the brake servo via TIM2 channel 1 PWM at 50 Hz. The duty cycle shall map linearly: 0% braking = 1.0 ms pulse (5% duty at 50 Hz), 100% braking = 2.0 ms pulse (10% duty at 50 Hz). The software shall read back the TIM2 input capture register to measure the actual output pulse width. If |commanded - measured| duty cycle exceeds 2% for 3 consecutive cycles (30 ms), the software shall declare a brake PWM fault.
+The FZC software shall command the brake servo via TIM2 channel 1 PWM at 50 Hz. The duty cycle shall map linearly: 0% braking = 1.0 ms pulse (5% duty at 50 Hz), 100% braking = 2.0 ms pulse (10% duty at 50 Hz). The software shall read back the TIM2 input capture register to measure the actual output pulse width. The expected position follows a slow healthy servo (up to 50 ms behind the command, at least 1% per cycle), for every command. If |expected - measured| exceeds 2% for 3 consecutive cycles (30 ms), the software shall declare a brake PWM fault; a stuck servo is found within 200 ms.
+
+**Changed 2026-12-25 (SD-21)**: command compared directly to comparison with the servo travel model. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-FZC-008 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies brake servo PWM at 50 Hz via TIM2 with linear duty mapping (1.0-2.0 ms) and input capture feedback with 2% tolerance, 3-cycle debounce. ASIL D is correct per TSR-015. The PWM duty cycle mapping matches TSR-015. The input capture readback provides independent verification. The 30 ms detection time is within the SG-004 FTTI. Traces to Swc_Brake_WritePWM() are consistent. No gaps identified.
@@ -613,7 +629,9 @@ Upon brake system fault detection (PWM mismatch or servo non-response), the FZC 
 - **Verified by**: TC-FZC-019, TC-FZC-020, TC-FZC-021
 - **Status**: draft
 
-The FZC software shall maintain a timestamp of the last valid brake command CAN message reception (CAN ID 0x200, passing E2E check). If the elapsed time since the last valid message exceeds 100 ms, the software shall command maximum braking (100%, 2.0 ms pulse on TIM2). The auto-brake state shall be latching: release requires 5 consecutive valid CAN brake commands from the CVC with sequential E2E alive counters, confirming stable communication recovery.
+The FZC software shall maintain a timestamp of the last valid brake command CAN message reception (CAN ID 0x200, passing E2E check). If the elapsed time since the last valid message exceeds 100 ms, the software shall command maximum braking (100%, 2.0 ms pulse on TIM2). The auto-brake state shall be latching: release requires 5 consecutive valid CAN brake commands from the CVC with sequential E2E alive counters, confirming stable communication recovery. From initialization, and after the latch was released, until the next valid brake command the software shall command maximum braking without reporting a fault.
+
+**Changed 2026-12-26 (SD-42)**: the timeout began only with the first command. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-FZC-010 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies auto-brake on 100 ms CAN timeout with latching 5-message recovery. ASIL D is correct per TSR-017. The 100 ms timeout and 5-message recovery match TSR-017. The E2E-validated timestamp ensures only valid messages reset the timeout. The TIM2 2.0 ms pulse for maximum braking is consistent with SSR-FZC-008. Traces to Swc_Brake_AutoBrake() are consistent. No gaps identified.
@@ -645,7 +663,9 @@ The FZC software shall receive TFMini-S data via UART2 configured at 115200 baud
 - **Verified by**: TC-FZC-024, TC-FZC-025, TC-FZC-026
 - **Status**: draft
 
-The FZC software shall evaluate the lidar distance against three compile-time configurable thresholds (default: warning = 100 cm, braking = 50 cm, emergency = 20 cm). The software shall enforce the invariant emergency < braking < warning at compile time via static assertions. The response shall be: (a) distance <= emergency: set brake to 100%, transmit motor cutoff request (CAN ID 0x211), activate continuous buzzer, (b) distance <= braking: set brake to 50%, transmit speed reduction request, activate fast beep buzzer, (c) distance <= warning: activate single beep buzzer, transmit warning CAN message (ID 0x220). The software shall always act on the most critical (smallest distance) zone.
+The FZC software shall evaluate the lidar distance against three thresholds: emergency = 20 cm, braking = max(50, 20 + v/4 + v*v/500) cm with v in cm/s from `Motor_Status` (at most 400 cm, 400 cm when lost for 300 ms), warning = braking + 50 cm and at least 100 cm. The software shall keep the invariant emergency < braking < warning (static assertions on the fixed values, and by construction of the formula). The response shall be: (a) distance <= emergency: set brake to 100%, transmit motor cutoff request (CAN ID 0x211), activate continuous buzzer, (b) distance <= braking: set brake to 50%, transmit speed reduction request, activate fast beep buzzer, (c) distance <= warning: activate single beep buzzer, transmit warning CAN message (ID 0x220). The software shall always act on the most critical (smallest distance) zone.
+
+**Changed 2026-12-25 (SD-18)**: fixed 100/50/20 cm to braking and warning zones that follow the speed. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-FZC-012 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies graduated response with compile-time static assertions for threshold invariant and three response levels. ASIL C is correct per TSR-019. The static assertion at compile time is stronger than runtime validation since it catches configuration errors before deployment. The "most critical zone" rule ensures fail-safe behavior. Traces to Swc_Lidar_EvaluateDistance() are consistent. No gaps identified.
@@ -677,7 +697,9 @@ The FZC software shall check each valid lidar frame for: (a) range: distance bel
 - **Verified by**: TC-FZC-030, TC-FZC-031
 - **Status**: draft
 
-On any lidar fault (timeout, range, stuck, signal strength), the FZC software shall: (a) substitute distance = 0 cm (triggers emergency zone per SSR-FZC-012), (b) log a DTC via Dem with fault type and last valid reading, (c) if fault persists for 200 consecutive cycles (2 seconds), transmit a degradation request to CVC via CAN. The safe default of 0 cm is fail-closed: sensor failure causes the system to assume the worst case (obstacle at minimum distance).
+On any lidar fault (timeout, range, stuck, signal strength; bad frames count +2, good frames -1, fault at 6), the FZC software shall: (a) substitute distance = 0 cm (triggers emergency zone per SSR-FZC-012), (b) log a DTC via Dem with fault type and last valid reading, (c) if fault persists for 200 consecutive cycles (2 seconds), transmit a degradation request to CVC via CAN. The safe default of 0 cm is fail-closed: sensor failure causes the system to assume the worst case (obstacle at minimum distance). The degradation request ends after 2 s of good frames. The obstacle distance is the median of 3 readings; the brake is released after 500 ms and 10 cm.
+
+**Changed 2026-12-25 (SD-22)**: added the confirmation (one bad frame in three), the 2 s recovery, the median and the release values as built. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-FZC-014 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies lidar fault handling with 0 cm safe default, DTC logging, and 2-second escalation to CVC DEGRADED request. ASIL C is correct per TSR-021. The 0 cm default triggering emergency braking is fail-closed. The 2-second escalation to DEGRADED prevents indefinite emergency braking from a permanent sensor failure. Traces to Swc_Lidar_FaultHandler() are consistent. Matches TSR-021.
@@ -741,7 +763,9 @@ The FZC software shall implement the E2E protection receive function identically
 - **Verified by**: TC-FZC-036
 - **Status**: draft
 
-The FZC software shall transmit a heartbeat CAN message on CAN ID 0x011 every 50 ms. Payload: ECU ID (0x02), operating mode (4-bit), fault status bitmask (8-bit: bit 0 = steering fault, bit 1 = brake fault, bit 2 = lidar fault, bit 3 = CAN fault, bits 4-7 reserved), alive counter (4-bit), CRC-8 (8-bit). Total: 4 bytes.
+The FZC software shall transmit a heartbeat CAN message on CAN ID 0x011 every 20 ms. Payload: ECU ID (0x02), operating mode (4-bit), fault status bitmask (8-bit: bit 0 = steering fault, bit 1 = brake fault, bit 2 = lidar fault, bit 3 = CAN fault, bits 4-7 reserved), alive counter (4-bit), CRC-8 (8-bit). Total: 4 bytes.
+
+**Changed 2026-12-25 (SD-02)**: heartbeat period 50 ms to 20 ms. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-FZC-018 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies FZC heartbeat on CAN ID 0x011 at 50 ms with FZC-specific fault bitmask (steering, brake, lidar, CAN). ASIL C is correct per TSR-025. The fault bitmask bit assignments cover the FZC's key functional areas. The 4-byte payload format matches the other ECU heartbeats. Traces to Swc_Heartbeat_Transmit() are consistent. No gaps identified.
@@ -773,7 +797,9 @@ The FZC software shall suppress heartbeat transmission under the same conditions
 - **Verified by**: TC-FZC-038
 - **Status**: draft
 
-The FZC software shall toggle the TPS3823 WDI pin under the same four-condition check as SSR-CVC-013: main loop complete, stack canary intact, RAM test passed, CAN not bus-off. The toggle shall alternate HIGH/LOW each iteration.
+The FZC software shall toggle the TPS3823 WDI pin under the first three conditions of SSR-CVC-013: main loop complete, stack canary intact, RAM test passed. The toggle shall alternate HIGH/LOW each iteration. No other condition stops the feed, not SHUTDOWN, not a steering or brake fault and not bus-off.
+
+**Changed 2026-12-25 (SD-30, SD-32)**: stated that no further condition stops the feed; the condition "CAN not bus-off" is withdrawn, because the reset would clear the brake latch. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-FZC-020 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies FZC watchdog feed matching SSR-CVC-013 four-condition check. ASIL D is correct per TSR-031. Consistent watchdog conditioning across all zone ECUs. Traces to Swc_Watchdog_Feed() are consistent. No gaps identified.
@@ -789,7 +815,9 @@ The FZC software shall toggle the TPS3823 WDI pin under the same four-condition 
 - **Verified by**: TC-FZC-039, TC-FZC-040
 - **Status**: draft
 
-The FZC software shall detect CAN bus loss using the same criteria as SSR-CVC-020 (bus-off, 200 ms silence, error warning sustained 500 ms). On CAN bus loss, the FZC shall: (a) apply auto-brake (100% per SSR-FZC-010), (b) command steering to center (per SSR-FZC-004), (c) activate continuous buzzer. The FZC shall not attempt CAN recovery — it shall maintain the safe state until power cycle.
+The FZC software shall detect CAN bus loss using the same criteria as SSR-CVC-020 (bus-off, 200 ms silence, error warning sustained 500 ms). On CAN bus loss, the FZC shall: (a) apply auto-brake (100% per SSR-FZC-010), (b) command steering to center (per SSR-FZC-004), (c) activate continuous buzzer. The controller may send again after the bus-off recovery of the CAN protocol; motor and brake stay latched until power cycle. Before the first frame, silence is judged 2 s after start (HIL builds: 10 s).
+
+**Changed 2026-12-25 (SD-15, SD-16)**: "no recovery" to sending again with latched actuators; start-up time 2 s. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-FZC-021 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies FZC CAN bus loss detection matching SSR-CVC-020 criteria, with FZC-specific safe actions (auto-brake, center steering, buzzer) and no recovery attempt. ASIL C is correct per TSR-038. The no-recovery decision for FZC is appropriate -- the FZC controls safety-critical actuators (brakes, steering) and should remain in safe state until power cycle. Traces to Swc_CanMonitor_Check() are consistent. No gaps identified.
@@ -828,11 +856,13 @@ The FZC RTOS scheduler shall configure safety-critical runnables:
 | Swc_SteeringMonitor | 10 ms | High (2) | 400 us |
 | Swc_BrakeMonitor | 10 ms | High (2) | 300 us |
 | Swc_LidarMonitor | 10 ms | High (2) | 400 us |
-| Swc_HeartbeatTransmit | 50 ms | Medium (3) | 200 us |
+| Swc_HeartbeatTransmit | 20 ms | Medium (3) | 200 us |
 | Swc_WatchdogFeed | 100 ms | Medium (3) | 100 us |
 | Swc_BuzzerDriver | 10 ms | Low (4) | 100 us |
 
 Safety runnables shall preempt QM tasks.
+
+**Changed 2026-12-25 (SD-02)**: heartbeat runnable 50 ms to 20 ms. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-FZC-023 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies FZC RTOS scheduling with priority levels and WCET budgets. ASIL D is correct per TSR-046/TSR-047. The three safety-critical monitors (steering, brake, lidar) at 10 ms high priority are appropriate. Total WCET budget sums to approximately 1.5 ms, well within the 10 ms cycle. Traces to Rte_Schedule() are consistent. No gaps identified.
@@ -848,7 +878,9 @@ Safety runnables shall preempt QM tasks.
 - **Verified by**: TC-FZC-045, TC-FZC-046
 - **Status**: draft
 
-When the FZC detects a brake servo fault (SSR-FZC-008 PWM mismatch), the software shall transmit both a brake fault CAN message (SSR-FZC-009) and a motor cutoff request CAN message (CAN ID 0x211, E2E protected) within 10 ms. The motor cutoff request shall contain: request type (motor_cutoff = 0x01), reason (brake_fault = 0x02), alive counter (4-bit), CRC-8 (8-bit). The FZC shall continue transmitting the motor cutoff request every 10 ms until the CVC acknowledges receipt or CAN timeout occurs.
+When the FZC detects a brake servo fault (SSR-FZC-008 PWM mismatch), the software shall transmit both a brake fault CAN message (SSR-FZC-009) and a motor cutoff request CAN message (CAN ID 0x211, E2E protected) within 10 ms. The motor cutoff request shall contain: request type (motor_cutoff = 0x01), reason (brake_fault = 0x00, as in the DBC), alive counter (4-bit), CRC-8 (8-bit). The FZC shall continue transmitting the motor cutoff request every 10 ms until the CVC acknowledges receipt or CAN timeout occurs.
+
+**Changed 2026-12-25 (SD-25)**: reason code 0x02 to 0x00. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-FZC-024 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies dual CAN notification (brake fault + motor cutoff request) within 10 ms with repeated 10 ms transmission. ASIL D is correct per TSR-048. The dual-message approach (separate fault notification and cutoff request) enables the CVC to react appropriately. The 10 ms repeated transmission provides redundancy. Traces to Swc_Brake_RequestMotorCutoff() are consistent. The request type and reason encoding enables future extensibility. No gaps identified.
@@ -914,7 +946,9 @@ The RZC software shall configure ADC1 channel 1 for motor current sensing at 1 k
 - **Verified by**: TC-RZC-006, TC-RZC-007, TC-RZC-008
 - **Status**: draft
 
-The RZC software shall compare the filtered motor current against the overcurrent threshold (25000 mA default, calibratable). A debounce counter shall increment each 1 ms sample that exceeds the threshold and reset when below. When the counter reaches 10 (10 ms continuous overcurrent), the software shall disable the motor driver (SSR-RZC-001 disable sequence) within 1 ms and log a DTC via Dem. Motor re-enable shall require current below threshold for 500 ms and a CVC reset command.
+The RZC software shall compare the filtered motor current against the overcurrent threshold (25000 mA default, calibratable). A debounce counter shall increment each 1 ms sample that exceeds the threshold and reset when below. When the counter reaches 10 (10 ms continuous overcurrent), the software shall disable the motor driver (SSR-RZC-001 disable sequence) within 1 ms and log a DTC via Dem. The motor shall stay disabled until a power cycle.
+
+**Changed 2026-12-25 (SD-36)**: "current below threshold for 500 ms and a CVC reset command" to the text above; that command does not exist. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-RZC-004 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies overcurrent detection with 25A threshold, 10 ms (10-sample) debounce, 1 ms disable reaction, and 500 ms recovery + CVC reset. ASIL A is correct per TSR-006. The 10 ms continuous overcurrent threshold is appropriate for motor protection. The 25A threshold matches the ACS723 20A variant range (can measure up to ~20A linearly). Consider whether the 25A threshold exceeds the ACS723 20A measurement range -- the sensor saturates around 20A. Traces to Swc_Current_CheckOvercurrent() are consistent.
@@ -962,7 +996,9 @@ The RZC software shall configure ADC1 channel 2 for NTC temperature sensing at 1
 - **Verified by**: TC-RZC-012, TC-RZC-013, TC-RZC-014
 - **Status**: draft
 
-The RZC software shall enforce the derating curve by maintaining a current_limit_percent variable updated every 100 ms based on the measured temperature. The derating levels shall be: below 60 C = 100%, 60-79 C = 75%, 80-99 C = 50%, 100+ C = 0% (motor disabled), sensor fault = 0%. The PWM duty cycle shall be clamped such that the resulting motor current does not exceed current_limit_percent * rated_current. Hysteresis on recovery: motor re-enable after 100 C shutdown requires temperature below 90 C. State transitions (DEGRADED at 60 C, LIMP at 80 C, SAFE_STOP at 100 C) shall be communicated to CVC via CAN within 10 ms.
+The RZC software shall enforce the derating curve by maintaining a current_limit_percent variable updated every 100 ms based on the measured temperature. The derating levels shall be: below 60 C = 100%, 60-79 C = 75%, 80-99 C = 50%, 100+ C = 0% (motor disabled), sensor fault = 0%. The PWM duty cycle shall be clamped such that the resulting motor current does not exceed current_limit_percent * rated_current. Hysteresis on recovery: motor re-enable after 100 C shutdown requires temperature below 90 C. State transitions (DEGRADED at 60 C, LIMP at 80 C, SAFE_STOP at 100 C) shall be communicated to CVC via CAN (`Motor_Temperature`, every 100 ms) within 200 ms. The limit is a cap: torque = min(request, mode limit, derating percent).
+
+**Changed 2026-12-25 (SD-04, SD-24)**: 10 ms to 200 ms; the cap is stated. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-RZC-007 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies four-level derating curve (100%/75%/50%/0%) with 10 C hysteresis on recovery (100 C shutdown, 90 C re-enable) and CAN notification within 10 ms. ASIL A is correct per TSR-009. The derating levels and temperature thresholds are appropriate for motor protection. The 10 C hysteresis prevents oscillation at the shutdown boundary. State transition to CVC via CAN enables coordinated vehicle-level response. The sensor fault default (0% = motor disabled) is fail-safe. Traces to Swc_Temp_ApplyDerating() are consistent. No gaps identified.
@@ -1026,7 +1062,9 @@ The RZC software shall implement the E2E protection receive function identically
 - **Verified by**: TC-RZC-019
 - **Status**: draft
 
-The RZC software shall transmit a heartbeat CAN message on CAN ID 0x012 every 50 ms. Payload: ECU ID (0x03), operating mode (4-bit), fault status bitmask (8-bit: bit 0 = overcurrent, bit 1 = overtemp, bit 2 = direction fault, bit 3 = CAN fault, bits 4-7 reserved), alive counter (4-bit), CRC-8 (8-bit). Total: 4 bytes.
+The RZC software shall transmit a heartbeat CAN message on CAN ID 0x012 every 20 ms. Payload: ECU ID (0x03), operating mode (4-bit), fault status bitmask (8-bit: bit 0 = overcurrent, bit 1 = overtemp, bit 2 = direction fault, bit 3 = CAN fault, bits 4-7 reserved), alive counter (4-bit), CRC-8 (8-bit). Total: 4 bytes.
+
+**Changed 2026-12-25 (SD-02)**: heartbeat period 50 ms to 20 ms. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-RZC-011 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies RZC heartbeat on CAN ID 0x012 at 50 ms with RZC-specific fault bitmask (overcurrent, overtemp, direction, CAN). ASIL C is correct per TSR-025. The fault bitmask covers the RZC's key failure modes. The 4-byte payload format is consistent with CVC (0x010) and FZC (0x011) heartbeats. ECU ID 0x03 is unique to RZC. Traces to Swc_Heartbeat_Transmit() are consistent. No gaps identified.
@@ -1058,7 +1096,9 @@ The RZC software shall suppress heartbeat transmission under the same conditions
 - **Verified by**: TC-RZC-021
 - **Status**: draft
 
-The RZC software shall toggle the TPS3823 WDI pin under the same four-condition check as SSR-CVC-013: main loop complete, stack canary intact, RAM test passed, CAN not bus-off.
+The RZC software shall toggle the TPS3823 WDI pin under the first three conditions of SSR-CVC-013: main loop complete, stack canary intact, RAM test passed. No other condition stops the feed, not overcurrent, overtemperature, a direction fault, SHUTDOWN or bus-off.
+
+**Changed 2026-12-25 (SD-30, SD-32)**: stated that no further condition stops the feed; the condition "CAN not bus-off" is withdrawn, because the reset would clear the motor latch. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-RZC-013 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies RZC watchdog feed matching SSR-CVC-013 four-condition check. ASIL D is correct per TSR-031. The consistent four-condition pattern across all zone ECUs ensures uniform safety integrity monitoring. Traces to Swc_Watchdog_Feed() are consistent. No gaps identified.
@@ -1074,7 +1114,9 @@ The RZC software shall toggle the TPS3823 WDI pin under the same four-condition 
 - **Verified by**: TC-RZC-022, TC-RZC-023
 - **Status**: draft
 
-The RZC software shall detect CAN bus loss using the same criteria as SSR-CVC-020 (bus-off, 200 ms silence, error warning sustained 500 ms). On CAN bus loss, the RZC shall disable the motor driver (R_EN LOW, L_EN LOW, both PWM = 0) and maintain the disabled state until power cycle. The RZC shall not attempt CAN recovery.
+The RZC software shall detect CAN bus loss using the same criteria as SSR-CVC-020 (bus-off, 200 ms silence, error warning sustained 500 ms). On CAN bus loss, the RZC shall disable the motor driver (R_EN LOW, L_EN LOW, both PWM = 0) and maintain the disabled state until power cycle. The controller may send again after the bus-off recovery of the CAN protocol; the motor stays latched off. Before the first frame, silence is judged 2 s after start (HIL builds: 10 s).
+
+**Changed 2026-12-25 (SD-15, SD-16)**: "no recovery" to sending again with the motor latched off; start-up time 2 s. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-RZC-014 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies RZC CAN bus loss detection matching SSR-CVC-020 criteria, with RZC-specific safe action (motor disable: R_EN LOW, L_EN LOW, PWM = 0) and no recovery attempt. ASIL C is correct per TSR-038. The motor disable action is appropriate and matches SSR-RZC-001 disable sequence. The no-recovery decision is correct -- the RZC controls the drive motor and should remain disabled until power cycle. Traces to Swc_CanMonitor_Check() are consistent. No gaps identified.
@@ -1130,10 +1172,12 @@ The RZC RTOS scheduler shall configure safety-critical runnables:
 | Swc_MotorControl | 10 ms | High (2) | 400 us |
 | Swc_DirectionMonitor | 10 ms | High (2) | 200 us |
 | Swc_TempMonitor | 100 ms | Medium (3) | 300 us |
-| Swc_HeartbeatTransmit | 50 ms | Medium (3) | 200 us |
+| Swc_HeartbeatTransmit | 20 ms | Medium (3) | 200 us |
 | Swc_WatchdogFeed | 100 ms | Medium (3) | 100 us |
 
 The 1 kHz current monitor at highest priority ensures 10 ms overcurrent detection.
+
+**Changed 2026-12-25 (SD-02)**: heartbeat runnable 50 ms to 20 ms. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-RZC-017 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies RZC RTOS scheduling with the 1 kHz current monitor at highest priority. ASIL D is correct per TSR-046/TSR-047. The Swc_CurrentMonitor at 1 ms/highest priority is unique to the RZC (other ECUs don't have a 1 kHz task) and correctly ensures 10 ms overcurrent detection with 10-sample debounce. Total WCET budget sums to approximately 1.3 ms, well within the 1 ms cycle for the highest-priority task alone (100 us). Traces to Rte_Schedule() are consistent. No gaps identified.
@@ -1183,7 +1227,9 @@ The SC software shall configure DCAN1 message acceptance filters to accept only 
 - **Verified by**: TC-SC-004, TC-SC-005, TC-SC-006
 - **Status**: draft
 
-The SC software shall maintain three independent timeout counters, one per zone ECU (CVC, FZC, RZC). Each counter shall be reset to 0 upon reception of a valid heartbeat message (passing E2E check) from the corresponding ECU. The counters shall be incremented every 10 ms by the SC main loop. When any counter exceeds 15 (150 ms = 3 heartbeat periods), the SC shall declare a heartbeat timeout for that ECU.
+The SC software shall maintain three independent timeout counters, one per zone ECU (CVC, FZC, RZC). Each counter shall be reset to 0 upon reception of a valid heartbeat message (passing E2E check) from the corresponding ECU. The counters shall be incremented every 10 ms by the SC main loop. When any counter reaches 6 (60 ms = 3 heartbeat periods), the SC shall declare a heartbeat timeout for that ECU.
+
+**Changed 2026-12-25 (SD-02)**: 150 ms to 60 ms. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-SC-003 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies three independent timeout counters incremented every 10 ms, with 150 ms threshold (15 counts = 3 heartbeat periods). ASIL C is correct per TSR-027. The 150 ms timeout (3 missed heartbeats at 50 ms) provides adequate margin for single missed heartbeat due to CAN bus load while still detecting true failures. The E2E check on heartbeat reception prevents a corrupted heartbeat from resetting the counter. The 10 ms increment matches the SC main loop period (SSR-SC-014). Traces to SC_Heartbeat_Monitor() are consistent. No gaps identified.
@@ -1215,7 +1261,9 @@ Upon heartbeat timeout detection for a specific ECU, the SC software shall drive
 - **Verified by**: TC-SC-008, TC-SC-009, TC-SC-010
 - **Status**: draft
 
-After detecting a heartbeat timeout (SSR-SC-003), the SC software shall start a confirmation timer of 50 ms. During the confirmation period, the SC shall continue monitoring for the missing heartbeat. If the heartbeat is not received by the end of the confirmation period (total elapsed: 150 ms timeout + 50 ms confirmation = 200 ms), the software shall call the kill relay de-energize function (SSR-SC-006). If a valid heartbeat is received during the confirmation period, the software shall cancel the confirmation timer and clear the timeout condition.
+After detecting a heartbeat timeout (SSR-SC-003), the SC software shall start a confirmation timer of 20 ms. During the confirmation period, the SC shall continue monitoring for the missing heartbeat. If the heartbeat is not received by the end of the confirmation period (total elapsed: 60 ms timeout + 20 ms confirmation = 80 ms; the relay contacts open 5 ms later), the software shall call the kill relay de-energize function (SSR-SC-006). If a valid heartbeat is received during the confirmation period, the software shall cancel the confirmation timer and clear the timeout condition; its flag in SC_Status and the LED may stay until three heartbeats in a row were received.
+
+**Changed 2026-12-25 (SD-02)**: confirmation 50 ms to 20 ms, total 200 ms to 80 ms. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-SC-005 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies 50 ms confirmation period after heartbeat timeout before relay de-energize, with cancellation if heartbeat resumes. ASIL D is correct per TSR-028. The confirmation period prevents relay de-energize from a single transient CAN error. Total detection time of 200 ms (150 ms timeout + 50 ms confirmation) is consistent with TSR-028. As noted in the TSR-028 HITL review, the 205 ms total path (including relay dropout) exceeds SG-008 FTTI of 100 ms -- this requires safety case justification that the heartbeat path is a backup to zone ECU internal diagnostics. Traces to SC_Heartbeat_ConfirmAndRelay() are consistent.
@@ -1231,7 +1279,9 @@ After detecting a heartbeat timeout (SSR-SC-003), the SC software shall start a 
 - **Verified by**: TC-SC-011, TC-SC-012
 - **Status**: draft
 
-The SC software shall control the kill relay via GIO_A0: (a) to energize (close relay): write GIO_A0 = HIGH, read back GIO_A0 data-in register to confirm HIGH, (b) to de-energize (open relay): write GIO_A0 = LOW, read back to confirm LOW. The GIO_A0 shall be initialized to LOW (relay open, safe state) during startup. The relay shall only be energized after successful completion of the startup self-test sequence (SSR-SC-016). The software shall set a de-energize latch flag that, once set, prevents any code path from re-energizing the relay.
+The SC software shall control the kill relay via GIO_A0: (a) to energize (close relay): write GIO_A0 = HIGH, read back GIO_A0 data-in register to confirm HIGH, (b) to de-energize (open relay): write GIO_A0 = LOW, read back to confirm LOW. The GIO_A0 shall be initialized to LOW (relay open, safe state) during startup. The relay shall only be energized after successful completion of the startup self-test sequence (SSR-SC-016), when each of the three heartbeats was valid within its timeout and the motor current is at or below the creep threshold. A start that is not a power-on shall keep it open (reason 11). The relay supplies the motor driver and the steering servo, not the brake servo. The software shall set a de-energize latch flag that, once set, prevents any code path from re-energizing the relay.
+
+**Changed 2026-12-25 (SD-01, SD-17)**: self-test only to self-test, heartbeats, current and power-on; the brake servo is not on the relay. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-SC-006 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies kill relay GPIO control via GIO_A0 with readback verification, LOW initialization (safe state), and a de-energize latch flag preventing re-energize. ASIL D is correct per TSR-029. The readback verification detects GPIO output faults (stuck-at). The LOW initialization ensures the relay starts open (safe). The de-energize latch flag is a critical safety mechanism -- once the relay opens due to a fault, only a power cycle can re-energize it. This prevents software errors from inadvertently restoring power to a faulted system. Traces to SC_Relay_Control() are consistent. No gaps identified.
@@ -1247,7 +1297,9 @@ The SC software shall control the kill relay via GIO_A0: (a) to energize (close 
 - **Verified by**: TC-SC-013, TC-SC-014, TC-SC-015
 - **Status**: draft
 
-The SC software shall de-energize the kill relay when any of the following conditions is confirmed: (a) heartbeat timeout confirmed for any zone ECU (SSR-SC-005), (b) cross-plausibility fault detected (SSR-SC-012), (c) startup self-test failure (SSR-SC-016), (d) runtime self-test failure (SSR-SC-017), (e) lockstep CPU ESM interrupt received (immediate, no confirmation), (f) GPIO readback mismatch on GIO_A0 (relay state disagrees with commanded state). The de-energize latch flag shall be set immediately and shall not be clearable by software (only by power cycle).
+The SC software shall de-energize the kill relay when any of the following conditions is confirmed: (a) heartbeat timeout confirmed for any zone ECU (SSR-SC-005), (b) cross-plausibility fault detected (SSR-SC-012), (c) startup self-test failure (SSR-SC-016), (d) runtime self-test failure (SSR-SC-017), (e) lockstep CPU ESM interrupt received (immediate, no confirmation), (f) GPIO readback mismatch on GIO_A0 (relay state disagrees with commanded state), (g) creep guard (SSR-SC-018), (h) no valid `Motor_Current` frame for 100 ms while the relay is closed (reason 12). The de-energize latch flag shall be set immediately and shall not be clearable by software (only by power cycle).
+
+**Changed 2026-12-25 (SD-06)**: lost Motor_Current added as a reason. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-SC-007 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies six trigger conditions for kill relay de-energize, with immediate action for lockstep CPU errors (no confirmation) and latch flag not clearable by software. ASIL D is correct per TSR-030. The six triggers provide comprehensive coverage: heartbeat timeout, cross-plausibility, startup self-test, runtime self-test, lockstep CPU ESM, and GPIO readback mismatch. The immediate action for lockstep errors (no confirmation period) is correct -- lockstep errors indicate SC processor corruption, requiring immediate safe state. The latch flag design ensures only power cycle can restore the system. Traces to SC_Relay_CheckTriggers() are consistent. No gaps identified.
@@ -1279,7 +1331,9 @@ The SC software shall toggle the TPS3823 WDI pin once per main loop iteration, c
 - **Verified by**: TC-SC-017
 - **Status**: draft
 
-The SC software shall detect CAN bus loss by monitoring the DCAN1 error status register and the message reception timestamp. If no CAN messages are received for 200 ms, the SC shall treat this as equivalent to all heartbeats timing out simultaneously and initiate the confirmation-and-relay sequence (SSR-SC-005) for all three zone ECUs. The SC shall also detect CAN bus-off via the DCAN error passive/bus-off status bits.
+The SC software shall detect CAN bus loss by monitoring the DCAN1 error status register and the message reception timestamp. If no CAN messages are received for 200 ms (before the first frame: judged 2 s after start; HIL builds 10 s), the SC shall treat this as equivalent to all heartbeats timing out simultaneously and initiate the confirmation-and-relay sequence (SSR-SC-005) for all three zone ECUs. The SC shall also detect CAN bus-off via the DCAN error passive/bus-off status bits.
+
+**Changed 2026-12-25 (SD-16)**: 5 s start-up grace to 2 s. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-SC-009 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies SC CAN bus loss detection via 200 ms silence and bus-off status, treating bus loss as simultaneous heartbeat timeout for all three ECUs. ASIL C is correct per TSR-038. The 200 ms silence threshold is consistent with zone ECU CAN loss detection (SSR-CVC-020). Treating bus loss as all-ECU timeout is correct -- the SC cannot distinguish between bus failure and all ECUs failing simultaneously. The confirmation-and-relay sequence via SSR-SC-005 adds 50 ms before relay action. Traces to SC_CAN_MonitorBus() are consistent. No gaps identified.
@@ -1311,7 +1365,9 @@ The SC software shall maintain a 16-entry const lookup table mapping torque requ
 - **Verified by**: TC-SC-020, TC-SC-021, TC-SC-022
 - **Status**: draft
 
-The SC software shall compare the expected current (from lookup, SSR-SC-010) with the actual current (from RZC CAN message) every 10 ms. If |expected - actual| > 20% of expected value (or > 2000 mA absolute when expected is near zero), the software shall increment a debounce counter. The counter resets when the difference is within threshold. When the counter reaches 5 (50 ms continuous fault), the software shall declare a cross-plausibility fault and invoke relay de-energize (SSR-SC-007).
+The SC software shall compare the expected current (from lookup, SSR-SC-010) with the actual current (from RZC CAN message) every 10 ms. Each check has its own debounce counter, reset when its condition is false; when a counter reaches its limit the software shall invoke relay de-energize (SSR-SC-007): (a) actual > expected + max(20% of expected, 1000 mA), 5 cycles (50 ms); (b) actual < half of expected - 2000 mA, 50 cycles (500 ms); (c) request 0 and actual > 500 mA, 3 cycles (30 ms). With the relay closed and no valid `Motor_Current` for 10 cycles (100 ms) the relay opens (reason 12). With no valid `Vehicle_State` for 20 cycles (200 ms) the request counts as 0.
+
+**Changed 2026-12-25 (SD-03, SD-04, SD-06, SD-11)**: one band with 2000 mA near zero to the table of design section 3.3. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-SC-011 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies cross-plausibility debounce with 20% relative threshold (or 2000 mA absolute for near-zero torque) and 50 ms (5-count) debounce before fault declaration. ASIL C is correct per TSR-041. The dual threshold (relative + absolute) prevents false positives at low torque where percentage comparison is unreliable. The 50 ms debounce allows for transient motor current spikes during direction changes or load variations. The 10 ms check period matches the SC main loop. Traces to SC_Plausibility_Check() are consistent. No gaps identified.
@@ -1391,7 +1447,7 @@ The SC software shall monitor for the brake-fault-motor-cutoff scenario: if the 
 - **Verified by**: TC-SC-029, TC-SC-030, TC-SC-031
 - **Status**: draft
 
-The SC software shall execute the following self-test sequence at power-on before energizing the kill relay:
+The SC software shall execute the following self-test sequence at power-on before energizing the kill relay (the further close conditions are in SSR-SC-006):
 
 1. Trigger lockstep CPU built-in self-test via ESM and verify no error flag set.
 2. Execute PBIST (Programmable Built-In Self-Test) for RAM covering the full 256 KB.
@@ -1402,6 +1458,8 @@ The SC software shall execute the following self-test sequence at power-on befor
 7. Toggle TPS3823 WDI and verify RESET pin is de-asserted.
 
 If any test fails, set GIO_A4 to blink at the test step number (1 blink = step 1, etc.) and halt. Do not energize kill relay.
+
+**Changed 2026-12-25 (SD-17)**: the close conditions beyond the self-test added by reference. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SSR-SC-016 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies a 7-step startup self-test sequence before kill relay energize: lockstep BIST, PBIST (256 KB RAM), flash CRC-32, DCAN1 loopback, GPIO readback (GIO_A0-A4), lamp test (500 ms), and watchdog toggle. ASIL C is correct per TSR-050. The sequence order is logical: CPU first, then memory, then flash integrity, then peripherals, then visual confirmation. The DCAN1 loopback test verifies CAN functionality before switching to listen-only mode. The lamp test provides visual confirmation that all LEDs work. The blink-count error indication (step number) enables field diagnostics without serial debug. The halt-on-failure behavior (no relay energize) ensures the vehicle cannot start with a failed SC. Traces to SC_SelfTest_Startup() are consistent. No gaps identified.
@@ -1433,15 +1491,17 @@ The SC software shall execute a runtime self-test every 60 seconds: (a) recomput
 
 The SC software shall implement a standstill torque cross-plausibility check in the 10 ms main loop:
 
-1. **Input acquisition**: The SC shall use `TorquePct` (8-bit, CAN 0x100 Vehicle_State, byte 4) already received by SC_CAN_Receive() and `MotorCurrent_mA` (16-bit LE, CAN 0x301, bytes 2-3) from existing mailboxes. Both values are E2E-validated by the existing SC CAN pipeline — if either signal is stale (alive counter unchanged for > 100 ms), the check shall not trigger (SM-019 heartbeat monitoring handles CAN loss).
+1. **Input acquisition**: The SC shall use `TorquePct` (8-bit, CAN 0x100 Vehicle_State, byte 4) already received by SC_CAN_Receive() and `MotorCurrent_mA` (16-bit LE, CAN 0x301, bytes 2-3) from existing mailboxes. Both values are E2E-validated by the existing SC CAN pipeline — if either signal is stale (alive counter unchanged for > 100 ms), the check shall not judge it: a lost `Motor_Current` opens the relay after 100 ms (SSR-SC-011) and a lost `Vehicle_State` counts as request 0 after 200 ms.
 
-2. **Cross-plausibility logic**: In the SC main loop, if `TorquePct == 0` AND `MotorCurrent_mA > SC_CREEP_CURRENT_THRESH` (default 500 mA), increment a debounce counter `sc_creep_debounce`. If `sc_creep_debounce >= SC_CREEP_DEBOUNCE_CYCLES` (default 2, = 20 ms), set `sc_creep_fault = TRUE`.
+2. **Cross-plausibility logic**: In the SC main loop, if `TorquePct == 0` AND `MotorCurrent_mA > SC_CREEP_CURRENT_THRESH` (default 500 mA), increment a debounce counter `sc_creep_debounce`. If `sc_creep_debounce >= SC_CREEP_DEBOUNCE_CYCLES` (default 3, = 30 ms), set `sc_creep_fault = TRUE`.
 
 3. **Fault reaction**: When `sc_creep_fault == TRUE`, the SC shall de-energize the kill relay via `GIO_WritePin(GIO_A0, 0)` (same path as SSR-SC-007), log DTC 0xE312, and set `sc_creep_fault_latched = TRUE`. The latched flag prevents relay re-energize until a full power cycle.
 
 4. **Clear condition**: If `TorquePct > 0` OR `MotorCurrent_mA <= SC_CREEP_CURRENT_THRESH`, reset `sc_creep_debounce = 0`. The latched fault is NOT clearable by software — only a power cycle resets it.
 
-**Rationale**: The SC operates in CAN listen-only mode and has independent hardware authority over the kill relay. This makes it the only ECU that can detect and react to a fault where the motor driver hardware (BTS7960) activates despite zero torque command from the CVC. The 2-cycle debounce prevents false triggers from transient motor current during deceleration (back-EMF decay). The non-clearable latch ensures that a hardware fault cannot be masked by intermittent current drops.
+**Rationale**: The SC operates in CAN listen-only mode and has independent hardware authority over the kill relay. This makes it the only ECU that can detect and react to a fault where the motor driver hardware (BTS7960) activates despite zero torque command from the CVC. The 3-cycle debounce prevents false triggers from transient motor current during deceleration (back-EMF decay). The non-clearable latch ensures that a hardware fault cannot be masked by intermittent current drops.
+
+**Changed 2026-12-25 (SD-06, SD-11)**: debounce 20 ms to 30 ms; lost inputs have their own reaction. Review of the new text by the safety owner is open.
 
 ---
 

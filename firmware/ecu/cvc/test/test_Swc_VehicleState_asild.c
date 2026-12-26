@@ -86,7 +86,19 @@ typedef uint8 Std_ReturnType;
 #define CVC_EVT_THERMAL_LIMP      18u
 #define CVC_EVT_THERMAL_STOP      19u
 #define CVC_EVT_LIDAR_FAULT       20u
-#define CVC_EVT_COUNT             21u
+#define CVC_EVT_DRIVE_LOST        21u
+#define CVC_EVT_COUNT             22u
+
+/* SDP-03: inputs of the drive-lost check, the relay guard and the zone fault bits */
+#define CVC_SIG_MOTOR_CURRENT_MOTOR_ENABLE  36u
+#define CVC_COM_RX_FZC_HEARTBEAT      0u
+#define CVC_COM_RX_SC_STATUS          2u
+#define CVC_COM_RX_MOTOR_CURRENT     12u
+#define CVC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS          64u
+#define CVC_COM_SIG_STEERING_STATUS_STEER_FAULT_STATUS  98u
+#define CVC_DTC_DRIVE_LOST           28u
+#define CVC_FZC_HB_FAULT_STEER     0x01u
+#define CVC_FZC_HB_FAULT_BRAKE     0x02u
 
 #define CVC_COMM_OK                 0u
 #define CVC_COMM_TIMEOUT            1u
@@ -112,7 +124,8 @@ typedef uint8 Std_ReturnType;
 #define CVC_LATCH_IDX_BATTERY_CRIT      7u
 #define CVC_LATCH_IDX_CREEP             8u
 #define CVC_LATCH_IDX_THERMAL           9u
-#define CVC_LATCH_COUNT                10u
+#define CVC_LATCH_IDX_DRIVE_LOST       10u
+#define CVC_LATCH_COUNT                11u
 
 /* ECU IDs (from Cvc_Cfg.h) */
 #define CVC_ECU_ID_CVC              0x01u
@@ -288,6 +301,10 @@ Com_SignalQualityType Com_GetRxPduQuality(PduIdType RxPduId)
     return COM_SIGNAL_QUALITY_FRESH;
 }
 
+/* SD-31: the CvcCom report that the SC fell silent */
+static uint8 mock_sc_silent;
+uint8 Swc_CvcCom_IsScSilent(void) { return mock_sc_silent; }
+
 /* Stub: Swc_Heartbeat_ResetCommStatus (called by VSM on recovery) */
 void Swc_Heartbeat_ResetCommStatus(void) {}
 
@@ -320,6 +337,8 @@ void setUp(void)
     /* SC relay: 1=energized (OK), 0=killed.  Default to OK so relay-kill
      * logic does not interfere with unrelated tests. */
     mock_rte_signals[CVC_SIG_SC_RELAY_KILL] = 1u;
+    mock_rte_signals[CVC_SIG_MOTOR_CURRENT_MOTOR_ENABLE] = 1u;
+    mock_sc_silent          = 0u;
     mock_rte_read_return    = E_OK;
     mock_rte_write_return   = E_OK;
     mock_rte_write_last_id  = 0u;
@@ -409,6 +428,17 @@ void test_Derating_75_is_degraded(void)
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
 }
 
+/** @verifies FSR-019, SD-13 — critical battery and 50 % derating in one cycle: DEGRADED is told before LIMP */
+void test_Two_limp_causes_in_one_cycle_give_one_step(void)
+{
+    get_to_run();
+    mock_rte_signals[CVC_SIG_BATTERY_STATUS] = 0u;
+    run_derating(50u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    run_derating(50u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
+}
+
 /** @verifies TSR-009, FSR-019 — 50 % (80..99 degC) is LIMP, one step at a time, with no way back */
 void test_Derating_50_is_limp(void)
 {
@@ -425,19 +455,20 @@ void test_Derating_50_is_limp(void)
 void test_Derating_0_is_safe_stop(void)
 {
     get_to_run();
+    mock_rte_signals[CVC_SIG_MOTOR_SPEED] = 500u;   /* SD-12: a standstill would give SHUTDOWN */
     run_derating(0u, 1u);
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
     run_derating(0u, 500u);
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
 }
 
-/** @verifies TSR-009 — a value of a timed out message is not judged */
+/** @verifies TSR-009 - a value of a timed out message is not judged; SD-08: the loss itself is DEGRADED */
 void test_Derating_ignored_when_message_timed_out(void)
 {
     get_to_run();
     mock_com_rx_pdu_quality[CVC_COM_RX_MOTOR_TEMPERATURE] = COM_SIGNAL_QUALITY_TIMED_OUT;
     run_derating(0u, 20u);
-    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
 }
 
 /** @verifies TSR-009 — a lost Motor_Temperature keeps the last derating, the state does not improve */
@@ -696,6 +727,24 @@ void test_FAULT_CLEARED_blocked_by_brake_fault(void)
     TEST_ASSERT_TRUE(Swc_VehicleState_GetState() != CVC_STATE_RUN);
 }
 
+/** @verifies SWR-CVC-011 — FAULT_CLEARED blocked when steering_fault active */
+void test_FAULT_CLEARED_blocked_by_steering_fault(void)
+{
+    /* Get to DEGRADED via pedal fault, then set steering_fault active */
+    get_to_run();
+    Swc_VehicleState_OnEvent(CVC_EVT_PEDAL_FAULT_SINGLE);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+
+    /* pedal_fault = 0, steering_fault = 1 (not yet confirmed) → must NOT clear */
+    mock_rte_signals[CVC_SIG_PEDAL_FAULT] = 0u;
+    mock_rte_signals[CVC_SIG_STEERING_FAULT] = 1u;
+    mock_com_rx_values[CVC_COM_SIG_BRAKE_STATUS_BRAKE_FAULT_STATUS] = 1u;  /* 0x201 status shadow */
+    Swc_VehicleState_MainFunction();
+
+    /* Should NOT bounce to RUN with steering_fault pending */
+    TEST_ASSERT_TRUE(Swc_VehicleState_GetState() != CVC_STATE_RUN);
+}
+
 /** @verifies SWR-CVC-011 — FAULT_CLEARED fires when all DEGRADED faults zero */
 void test_FAULT_CLEARED_when_all_faults_zero(void)
 {
@@ -750,6 +799,7 @@ void test_LIMP_to_SAFE_STOP_on_estop(void)
     /* Get to LIMP: RUN -> BATTERY_CRIT (CAN timeout now goes SAFE_STOP) */
     get_to_run();
     Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);
+    Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);   /* SD-13: over DEGRADED */
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
 
     /* E-stop */
@@ -758,18 +808,18 @@ void test_LIMP_to_SAFE_STOP_on_estop(void)
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
 }
 
-/** @verifies SWR-CVC-012 — LIMP -> DEGRADED on CAN restored (no pedal fault) */
-void test_LIMP_to_DEGRADED_on_CAN_restored(void)
+/** @verifies SWR-CVC-012 - SD-13: LIMP holds until a restart, neither event leads out */
+void test_LIMP_has_no_way_back(void)
 {
-    /* Get to LIMP via battery-critical */
     get_to_run();
-    Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);
+    run_derating(50u, 2u);
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
 
-    /* CAN restored -> goes to DEGRADED (not directly RUN) */
     Swc_VehicleState_OnEvent(CVC_EVT_CAN_RESTORED);
+    Swc_VehicleState_OnEvent(CVC_EVT_FAULT_CLEARED);
+    run_derating(100u, 500u);
 
-    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
 }
 
 /* ==================================================================
@@ -907,6 +957,8 @@ void test_Steering_fault_reports_DTC(void)
 
     /* Set steering fault signal active (debounce only, no Com) */
     mock_rte_signals[CVC_SIG_STEERING_FAULT] = 1u;
+    /* SD-09: the confirmation reads Com fresh */
+    mock_com_rx_values[CVC_COM_SIG_STEERING_STATUS_STEER_FAULT_STATUS] = 1u;
     mock_dem_call_count = 0u;
 
     /* DTC reported after 3-cycle debounce */
@@ -977,6 +1029,7 @@ void test_Estop_from_LIMP_via_OnEvent(void)
     /* Get to LIMP via battery-critical */
     get_to_run();
     Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);
+    Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);   /* SD-13: over DEGRADED */
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
 
     /* E-stop */
@@ -1010,6 +1063,7 @@ void test_SC_KILL_from_LIMP(void)
     /* Get to LIMP via battery-critical */
     get_to_run();
     Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);
+    Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);   /* SD-13: over DEGRADED */
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
 
     Swc_VehicleState_OnEvent(CVC_EVT_SC_KILL);
@@ -1154,6 +1208,8 @@ void test_RUN_to_SAFE_STOP_on_steering_fault(void)
 
     /* Steering fault: debounce only (no Com, no E2E), 3 cycles */
     mock_rte_signals[CVC_SIG_STEERING_FAULT] = 1u;
+    /* SD-09: the confirmation reads Com fresh */
+    mock_com_rx_values[CVC_COM_SIG_STEERING_STATUS_STEER_FAULT_STATUS] = 1u;
     Swc_VehicleState_MainFunction();
     Swc_VehicleState_MainFunction();
     Swc_VehicleState_MainFunction();
@@ -1185,6 +1241,7 @@ void test_DEGRADED_to_SAFE_STOP_on_motor_cutoff(void)
  * SWR-CVC-013: SAFE_STOP Recovery
  * ================================================================== */
 
+#ifdef CVC_SAFE_STOP_AUTO_RECOVERY
 /** @verifies SWR-CVC-013 — SAFE_STOP recovery after all faults clear for 50 cycles */
 void test_SAFE_STOP_recovery_when_all_faults_clear(void)
 {
@@ -1304,6 +1361,8 @@ void test_SAFE_STOP_recovery_counter_resets_on_fault(void)
     Swc_VehicleState_MainFunction();
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_INIT, Swc_VehicleState_GetState());
 }
+
+#endif /* CVC_SAFE_STOP_AUTO_RECOVERY */
 
 /* ==================================================================
  * SWR-CVC-010: Confirmation-Read Pattern Tests (ISO 26262)
@@ -1457,6 +1516,8 @@ void test_steering_fault_debounce_only(void)
 
     /* Steering fault: no Com, no E2E — debounce only */
     mock_rte_signals[CVC_SIG_STEERING_FAULT] = 1u;
+    /* SD-09: the confirmation reads Com fresh */
+    mock_com_rx_values[CVC_COM_SIG_STEERING_STATUS_STEER_FAULT_STATUS] = 1u;
     Swc_VehicleState_MainFunction();
     Swc_VehicleState_MainFunction();
     Swc_VehicleState_MainFunction();
@@ -1622,6 +1683,276 @@ void test_real_fault_after_RUN_fresh_confirmation(void)
 }
 
 /* ==================================================================
+ * SDP-03: safety decisions SD-07 to SD-09, SD-12 to SD-14
+ * ================================================================== */
+
+#ifndef CVC_SAFE_STOP_AUTO_RECOVERY
+/** @verifies SD-12 - all faults gone, SAFE_STOP is never left towards INIT */
+void test_SAFE_STOP_never_returns_to_INIT(void)
+{
+    get_to_run();
+    Swc_VehicleState_OnEvent(CVC_EVT_CAN_TIMEOUT_DUAL);
+    mock_rte_signals[CVC_SIG_MOTOR_SPEED] = 500u;
+    run_vsm(2000u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+}
+
+/** @verifies SD-12 - below 30 rpm for 1 s in SAFE_STOP gives SHUTDOWN */
+void test_SAFE_STOP_to_SHUTDOWN_when_stopped_1s(void)
+{
+    get_to_run();
+    Swc_VehicleState_OnEvent(CVC_EVT_ESTOP);
+    mock_rte_signals[CVC_SIG_MOTOR_SPEED] = 29u;
+    run_vsm(99u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SHUTDOWN, Swc_VehicleState_GetState());
+}
+
+/** @verifies SD-12 - 30 rpm, or no valid Motor_Status, is not a standstill */
+void test_SAFE_STOP_stays_while_turning_or_speed_unknown(void)
+{
+    get_to_run();
+    Swc_VehicleState_OnEvent(CVC_EVT_ESTOP);
+    mock_rte_signals[CVC_SIG_MOTOR_SPEED] = 30u;
+    run_vsm(300u);
+    mock_rte_signals[CVC_SIG_MOTOR_SPEED] = 0u;
+    mock_com_rx_pdu_quality[CVC_COM_RX_MOTOR_STATUS] = COM_SIGNAL_QUALITY_TIMED_OUT;
+    run_vsm(300u);
+    mock_com_rx_pdu_quality[CVC_COM_RX_MOTOR_STATUS] = COM_SIGNAL_QUALITY_FRESH;
+    run_vsm(60u);
+    mock_rte_signals[CVC_SIG_MOTOR_SPEED] = 100u;
+    run_vsm(1u);
+    mock_rte_signals[CVC_SIG_MOTOR_SPEED] = 0u;
+    run_vsm(60u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+}
+#endif
+
+/** @verifies SD-13 - a critical battery goes over DEGRADED, LIMP one cycle later */
+void test_Battery_critical_from_RUN_is_DEGRADED_first(void)
+{
+    get_to_run();
+    Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    Swc_VehicleState_OnEvent(CVC_EVT_BATTERY_CRIT);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
+}
+
+/** @verifies SD-02, SD-13 - a lost FZC or RZC heartbeat in LIMP gives SAFE_STOP */
+void test_Heartbeat_loss_in_LIMP_is_SAFE_STOP(void)
+{
+    const uint16 comm[2] = { CVC_SIG_FZC_COMM_STATUS, CVC_SIG_RZC_COMM_STATUS };
+    uint8 i;
+
+    for (i = 0u; i < 2u; i++) {
+        setUp();
+        get_to_run();
+        run_derating(50u, 2u);
+        TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
+        mock_rte_signals[comm[i]] = CVC_COMM_TIMEOUT;
+        run_vsm(13u);
+        TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
+        run_vsm(1u);
+        TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+    }
+}
+
+/* Torque asked and the RZC reports the motor off */
+static void set_drive_lost(uint32 request)
+{
+    mock_rte_signals[CVC_SIG_TORQUE_REQUEST] = request;
+    mock_rte_signals[CVC_SIG_PEDAL_POSITION] = 500u;
+    mock_rte_signals[CVC_SIG_MOTOR_CURRENT_MOTOR_ENABLE] = 0u;
+}
+
+/** @verifies SD-07 - 5 cycles of torque asked and motor off give SAFE_STOP and a trouble code */
+void test_Drive_lost_after_5_cycles(void)
+{
+    get_to_run();
+    set_drive_lost(5u);
+    run_vsm(4u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+    TEST_ASSERT_EQUAL_UINT8(CVC_DTC_DRIVE_LOST, mock_dem_event_id);
+}
+
+/** @verifies SD-07 - also from DEGRADED and LIMP */
+void test_Drive_lost_from_DEGRADED_and_LIMP(void)
+{
+    get_to_run();
+    run_derating(75u, 1u);
+    set_drive_lost(40u);
+    run_vsm(5u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+
+    setUp();
+    get_to_run();
+    run_derating(50u, 2u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_LIMP, Swc_VehicleState_GetState());
+    set_drive_lost(30u);
+    run_vsm(5u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+}
+
+/** @verifies SD-07 - a small request, an interrupted run or a stale Motor_Current is no drive loss */
+void test_Drive_lost_needs_request_run_and_fresh_message(void)
+{
+    uint16 i;
+    get_to_run();
+    set_drive_lost(4u);
+    run_vsm(50u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+
+    set_drive_lost(50u);
+    for (i = 0u; i < 10u; i++) {
+        run_vsm(4u);
+        mock_rte_signals[CVC_SIG_MOTOR_CURRENT_MOTOR_ENABLE] = 1u;
+        run_vsm(1u);
+        mock_rte_signals[CVC_SIG_MOTOR_CURRENT_MOTOR_ENABLE] = 0u;
+    }
+    mock_com_rx_pdu_quality[CVC_COM_RX_MOTOR_CURRENT] = COM_SIGNAL_QUALITY_TIMED_OUT;
+    run_vsm(50u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/** @verifies SD-07 - cycles of the state before do not count */
+void test_Drive_lost_counts_anew_after_a_state_change(void)
+{
+    get_to_run();
+    set_drive_lost(50u);
+    run_vsm(4u);
+    run_derating(75u, 1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    run_vsm(3u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    run_vsm(2u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+}
+
+/** @verifies SD-08 - a lost Motor_Temperature is DEGRADED and holds it while lost */
+void test_Temperature_lost_is_degraded(void)
+{
+    get_to_run();
+    mock_com_rx_pdu_quality[CVC_COM_RX_MOTOR_TEMPERATURE] = COM_SIGNAL_QUALITY_TIMED_OUT;
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    run_vsm(100u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_DEGRADED, Swc_VehicleState_GetState());
+    mock_com_rx_pdu_quality[CVC_COM_RX_MOTOR_TEMPERATURE] = COM_SIGNAL_QUALITY_FRESH;
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/* Self-test passed, hold over and heartbeats OK, but one blocking input is set */
+static void expect_init_waits(uint16 rte_id, uint32 bad, uint32 good)
+{
+    setUp();
+    mock_rte_signals[rte_id] = bad;
+    get_to_run();
+    run_vsm(400u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_INIT, Swc_VehicleState_GetState());
+    mock_rte_signals[rte_id] = good;
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/** @verifies SD-14 - an active fault holds INIT, it does not become SAFE_STOP */
+void test_INIT_waits_while_a_fault_is_active(void)
+{
+    expect_init_waits(CVC_SIG_ESTOP_ACTIVE, 1u, 0u);
+    expect_init_waits(CVC_SIG_PEDAL_FAULT, 1u, 0u);
+    expect_init_waits(CVC_SIG_BRAKE_FAULT, 1u, 0u);
+    expect_init_waits(CVC_SIG_STEERING_FAULT, 1u, 0u);
+    expect_init_waits(CVC_SIG_MOTOR_FAULT_RZC, 1u, 0u);
+    expect_init_waits(CVC_SIG_MOTOR_CUTOFF, 1u, 0u);
+    expect_init_waits(CVC_SIG_BATTERY_STATUS, 0u, 2u);
+    expect_init_waits(CVC_SIG_BATTERY_STATUS, 4u, 2u);
+    expect_init_waits(CVC_SIG_MOTOR_TEMPERATURE_DERATING_PERCENT, 0u, 100u);
+    expect_init_waits(CVC_SIG_SC_RELAY_KILL, 0u, 1u);
+}
+
+/** @verifies SD-14 - the relay counts as closed only from a received SC_Status */
+void test_INIT_waits_for_a_received_SC_Status(void)
+{
+    mock_com_rx_pdu_quality[CVC_COM_RX_SC_STATUS] = COM_SIGNAL_QUALITY_TIMED_OUT;
+    get_to_run();
+    run_vsm(400u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_INIT, Swc_VehicleState_GetState());
+    mock_com_rx_pdu_quality[CVC_COM_RX_SC_STATUS] = COM_SIGNAL_QUALITY_FRESH;
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/** @verifies SD-14 - a zone fault bit of the FZC heartbeat also holds INIT */
+void test_INIT_waits_for_the_heartbeat_fault_bits(void)
+{
+    mock_com_rx_values[CVC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS] = 2u;
+    get_to_run();
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_INIT, Swc_VehicleState_GetState());
+    mock_com_rx_values[CVC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS] = 0u;
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/** @verifies SD-31 - a silent SC is SHUTDOWN in RUN, and a later "energised" does not open INIT */
+void test_Silent_SC(void)
+{
+    get_to_run();
+    mock_sc_silent = 1u;
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SHUTDOWN, Swc_VehicleState_GetState());
+
+    setUp();
+    mock_sc_silent = 1u;
+    get_to_run();
+    run_vsm(400u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_INIT, Swc_VehicleState_GetState());
+}
+
+static void expect_heartbeat_bit_stops(uint8 bits, uint8 dtc)
+{
+    setUp();
+    get_to_run();
+    mock_com_rx_values[CVC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS] = bits;
+    run_vsm(2u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+    TEST_ASSERT_EQUAL_UINT8(dtc, mock_dem_event_id);
+}
+
+/** @verifies SD-09 - steering bit 0 and brake bit 1 count like the status message */
+void test_Heartbeat_fault_bits_give_SAFE_STOP(void)
+{
+    expect_heartbeat_bit_stops(1u, CVC_DTC_STEERING_FAULT_RX);
+    expect_heartbeat_bit_stops(2u, CVC_DTC_BRAKE_FAULT_RX);
+}
+
+/** @verifies SD-09 - the bits of a lost heartbeat are not read */
+void test_Heartbeat_fault_bits_ignored_when_stale(void)
+{
+    get_to_run();
+    mock_com_rx_pdu_quality[CVC_COM_RX_FZC_HEARTBEAT] = COM_SIGNAL_QUALITY_TIMED_OUT;
+    mock_com_rx_values[CVC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS] = 3u;
+    run_vsm(20u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+}
+
+/** @verifies SWR-CVC-022 - one lost zone heartbeat: Com 60 ms plus 14 cycles make 200 ms */
+void test_Heartbeat_loss_total_200ms(void)
+{
+    get_to_run();
+    mock_rte_signals[CVC_SIG_FZC_COMM_STATUS] = CVC_COMM_TIMEOUT;
+    run_vsm(13u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN, Swc_VehicleState_GetState());
+    run_vsm(1u);
+    TEST_ASSERT_EQUAL_UINT8(CVC_STATE_SAFE_STOP, Swc_VehicleState_GetState());
+}
+
+
+/* ==================================================================
  * Test runner
  * ================================================================== */
 
@@ -1646,13 +1977,14 @@ int main(void)
     RUN_TEST(test_DEGRADED_to_RUN_on_fault_cleared);
     RUN_TEST(test_FAULT_CLEARED_blocked_by_motor_cutoff);
     RUN_TEST(test_FAULT_CLEARED_blocked_by_brake_fault);
+    RUN_TEST(test_FAULT_CLEARED_blocked_by_steering_fault);
     RUN_TEST(test_FAULT_CLEARED_when_all_faults_zero);
     RUN_TEST(test_DEGRADED_to_SAFE_STOP_on_estop);
     RUN_TEST(test_DEGRADED_to_SAFE_STOP_on_CAN_timeout);
 
     /* SWR-CVC-012: LIMP transitions */
     RUN_TEST(test_LIMP_to_SAFE_STOP_on_estop);
-    RUN_TEST(test_LIMP_to_DEGRADED_on_CAN_restored);
+    RUN_TEST(test_LIMP_has_no_way_back);
 
     /* SWR-CVC-013: SAFE_STOP and universal */
     RUN_TEST(test_SAFE_STOP_to_SHUTDOWN_on_vehicle_stopped);
@@ -1709,9 +2041,15 @@ int main(void)
     RUN_TEST(test_DEGRADED_to_SAFE_STOP_on_motor_cutoff);
 
     /* SWR-CVC-013: SAFE_STOP recovery */
+#ifdef CVC_SAFE_STOP_AUTO_RECOVERY
     RUN_TEST(test_SAFE_STOP_recovery_when_all_faults_clear);
     RUN_TEST(test_SAFE_STOP_no_recovery_when_fault_persists);
     RUN_TEST(test_SAFE_STOP_recovery_counter_resets_on_fault);
+#else
+    RUN_TEST(test_SAFE_STOP_never_returns_to_INIT);
+    RUN_TEST(test_SAFE_STOP_to_SHUTDOWN_when_stopped_1s);
+    RUN_TEST(test_SAFE_STOP_stays_while_turning_or_speed_unknown);
+#endif
 
     /* SWR-CVC-010: Confirmation-read pattern (ISO 26262) */
     RUN_TEST(test_brake_fault_no_immediate_safe_stop);
@@ -1732,6 +2070,7 @@ int main(void)
 
     /* TSR-009: motor derating */
     RUN_TEST(test_Derating_75_is_degraded);
+    RUN_TEST(test_Two_limp_causes_in_one_cycle_give_one_step);
     RUN_TEST(test_Derating_50_is_limp);
     RUN_TEST(test_Derating_0_is_safe_stop);
     RUN_TEST(test_Derating_ignored_when_message_timed_out);
@@ -1744,6 +2083,22 @@ int main(void)
     RUN_TEST(test_Lidar_message_lost_is_degraded);
     RUN_TEST(test_Lidar_message_corrupted_is_degraded);
     RUN_TEST(test_Cutoff_request_held_is_safe_stop);
+
+    /* SDP-03 */
+    RUN_TEST(test_Battery_critical_from_RUN_is_DEGRADED_first);
+    RUN_TEST(test_Drive_lost_after_5_cycles);
+    RUN_TEST(test_Drive_lost_from_DEGRADED_and_LIMP);
+    RUN_TEST(test_Drive_lost_needs_request_run_and_fresh_message);
+    RUN_TEST(test_Drive_lost_counts_anew_after_a_state_change);
+    RUN_TEST(test_Temperature_lost_is_degraded);
+    RUN_TEST(test_INIT_waits_while_a_fault_is_active);
+    RUN_TEST(test_INIT_waits_for_a_received_SC_Status);
+    RUN_TEST(test_INIT_waits_for_the_heartbeat_fault_bits);
+    RUN_TEST(test_Heartbeat_fault_bits_give_SAFE_STOP);
+    RUN_TEST(test_Heartbeat_fault_bits_ignored_when_stale);
+    RUN_TEST(test_Heartbeat_loss_total_200ms);
+    RUN_TEST(test_Heartbeat_loss_in_LIMP_is_SAFE_STOP);
+    RUN_TEST(test_Silent_SC);
 
     return UNITY_END();
 }

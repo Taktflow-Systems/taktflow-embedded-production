@@ -46,12 +46,12 @@ def test_inventory_is_repeatable_and_path_scrubbed():
     assert list(inventory["ecus"]) == ["BCM", "CVC", "FZC", "ICU", "RZC", "SC", "TCU"]
     assert inventory["summary"] == {
         "arxml_events": 71,
-        "arxml_ports": 848,
+        "arxml_ports": 861,
         "arxml_runnables": 71,
         "arxml_swcs": 48,
-        "arxml_interfaces": 182,
-        "dbc_required_routes": 386,
-        "dbc_provided_routes": 173,
+        "arxml_interfaces": 183,
+        "dbc_required_routes": 395,
+        "dbc_provided_routes": 174,
         "extracted_functions": 140,
         "extracted_swcs": 48,
     }
@@ -214,9 +214,9 @@ def test_project_strict_report_is_exact_repeatable_and_path_scrubbed(tmp_path: P
     assert report["summary"] == {
         "differences": 0,
         "events": 71,
-        "interfaces": 182,
-        "mapped_signal_identities": 374,
-        "ports": 848,
+        "interfaces": 183,
+        "mapped_signal_identities": 384,
+        "ports": 861,
         "runnables": 71,
         "swcs": 48,
         "unmapped_runnables": 69,
@@ -243,7 +243,7 @@ def test_project_mapping_has_exact_coverage_and_reviewed_shared_writers():
 
     assert len(mapping.ecus) == 7
     assert sum(len(ecu.swcs) for ecu in mapping.ecus) == 48
-    assert sum(len(swc.ports) for ecu in mapping.ecus for swc in ecu.swcs) == 848
+    assert sum(len(swc.ports) for ecu in mapping.ecus for swc in ecu.swcs) == 861
     assert sum(len(swc.runnables) for ecu in mapping.ecus for swc in ecu.swcs) == 71
     assert sum(len(ecu.unmapped_signals) for ecu in mapping.ecus) == 185
     assert sum(len(ecu.unmapped_runnables) for ecu in mapping.ecus) == 69
@@ -292,7 +292,7 @@ def test_project_mapping_has_exact_coverage_and_reviewed_shared_writers():
             assert actual == [expected]
             assert all(port.sharing_group for _, port in rows)
 
-    assert shared_provided == 147
+    assert shared_provided == 148
 
 
 def test_strict_validation_failure_does_not_replace_parity_report(tmp_path: Path):

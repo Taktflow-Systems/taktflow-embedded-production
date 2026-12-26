@@ -41,7 +41,7 @@ typedef uint8               Std_ReturnType;
 #define SC_MB_IDX_FZC_HB            2u
 
 #define SC_PLAUS_REL_THRESHOLD      20u
-#define SC_PLAUS_ABS_THRESHOLD_MA   2000u
+#define SC_PLAUS_OVER_FLOOR_MA      1000u  /* SD-03, was an absolute 2000 mA both ways */
 #define SC_PLAUS_DEBOUNCE_TICKS     5u
 
 #define SC_BACKUP_CUTOFF_CURRENT_MA 1000u
@@ -204,29 +204,65 @@ void test_Plaus_mid_torque_reasonable(void)
 /** @verifies SWR-SC-008 -- Large mismatch debounced for 5 ticks */
 void test_Plaus_mismatch_under_debounce(void)
 {
+    /* 100% and 0 mA is too little current: 500 ms since SD-04, not 50 ms */
     /* 100% torque but 0 mA current — large mismatch */
     set_torque_current(100u, 0u);
 
     uint8 i;
-    for (i = 0u; i < (SC_PLAUS_DEBOUNCE_TICKS - 1u); i++) {
+    for (i = 0u; i < (SC_PLAUS_UNDER_DEBOUNCE_TICKS - 1u); i++) {
         SC_Plausibility_Check();
     }
 
-    /* Should NOT be faulted yet (4 ticks, threshold is 5) */
+    /* Should NOT be faulted yet (one tick before the threshold) */
     TEST_ASSERT_FALSE(SC_Plausibility_IsFaulted());
 }
 
 /** @verifies SWR-SC-008 -- Fault declared at debounce threshold */
 void test_Plaus_fault_at_debounce(void)
 {
+    /* 100% and 0 mA is too little current: 500 ms since SD-04, not 50 ms */
     set_torque_current(100u, 0u);
 
     uint8 i;
-    for (i = 0u; i < SC_PLAUS_DEBOUNCE_TICKS; i++) {
+    for (i = 0u; i < SC_PLAUS_UNDER_DEBOUNCE_TICKS; i++) {
         SC_Plausibility_Check();
     }
 
     TEST_ASSERT_TRUE(SC_Plausibility_IsFaulted());
+}
+
+/** @verifies SWR-SC-008 -- a cycle without a value starts both debounces again: nothing was compared (SD-06) */
+void test_Plaus_missing_value_restarts_debounce(void)
+{
+    uint8 i;
+    uint8 mailbox;
+
+    for (mailbox = 0u; mailbox < 2u; mailbox++) {
+        uint8 lost = (mailbox == 0u) ? (uint8)SC_MB_IDX_MOTOR_CURRENT : (uint8)SC_MB_IDX_VEHICLE_STATE;
+
+        set_torque_current(10u, 20000u);
+        for (i = 0u; i < (SC_PLAUS_DEBOUNCE_TICKS - 1u); i++) {
+            SC_Plausibility_Check();
+        }
+        mock_can_valid[lost] = FALSE;
+        SC_Plausibility_Check();
+        set_torque_current(10u, 20000u);
+        for (i = 0u; i < (SC_PLAUS_DEBOUNCE_TICKS - 1u); i++) {
+            SC_Plausibility_Check();
+        }
+        TEST_ASSERT_FALSE(SC_Plausibility_IsFaulted());
+        set_torque_current(10u, 2500u);
+        SC_Plausibility_Check();
+    }
+    set_torque_current(100u, 0u);
+    for (i = 0u; i < (SC_PLAUS_UNDER_DEBOUNCE_TICKS - 1u); i++) {
+        SC_Plausibility_Check();
+    }
+    mock_can_valid[SC_MB_IDX_MOTOR_CURRENT] = FALSE;
+    SC_Plausibility_Check();
+    set_torque_current(100u, 0u);
+    SC_Plausibility_Check();
+    TEST_ASSERT_FALSE(SC_Plausibility_IsFaulted());
 }
 
 /** @verifies SWR-SC-008 -- Return to plausible resets debounce */
@@ -259,10 +295,11 @@ void test_Plaus_debounce_resets(void)
 /** @verifies SWR-SC-009 -- Fault latched once declared */
 void test_Plaus_fault_latched(void)
 {
+    /* 100% and 0 mA is too little current: 500 ms since SD-04, not 50 ms */
     /* Trigger fault */
     set_torque_current(100u, 0u);
     uint8 i;
-    for (i = 0u; i < SC_PLAUS_DEBOUNCE_TICKS; i++) {
+    for (i = 0u; i < SC_PLAUS_UNDER_DEBOUNCE_TICKS; i++) {
         SC_Plausibility_Check();
     }
     TEST_ASSERT_TRUE(SC_Plausibility_IsFaulted());
@@ -278,9 +315,10 @@ void test_Plaus_fault_latched(void)
 /** @verifies SWR-SC-009 -- System LED (GIO_B1) set HIGH on fault */
 void test_Plaus_sys_led_on_fault(void)
 {
+    /* 100% and 0 mA is too little current: 500 ms since SD-04, not 50 ms */
     set_torque_current(100u, 0u);
     uint8 i;
-    for (i = 0u; i < SC_PLAUS_DEBOUNCE_TICKS; i++) {
+    for (i = 0u; i < SC_PLAUS_UNDER_DEBOUNCE_TICKS; i++) {
         SC_Plausibility_Check();
     }
 
@@ -295,7 +333,8 @@ void test_Plaus_sys_led_on_fault(void)
 void test_Plaus_backup_cutoff(void)
 {
     mock_fzc_brake_fault = TRUE;
-    set_torque_current(0u, 1500u);  /* > 1000mA with brake fault */
+    /* 7% torque: 1500 mA without request is too much since SD-03 */
+    set_torque_current(7u, 1500u);  /* > 1000mA with brake fault */
 
     uint8 i;
     for (i = 0u; i < SC_BACKUP_CUTOFF_TICKS; i++) {
@@ -309,7 +348,8 @@ void test_Plaus_backup_cutoff(void)
 void test_Plaus_no_backup_cutoff_without_brake_fault(void)
 {
     mock_fzc_brake_fault = FALSE;
-    set_torque_current(0u, 1500u);
+    /* 7% torque: 1500 mA without request is too much since SD-03 */
+    set_torque_current(7u, 1500u);
 
     uint8 i;
     for (i = 0u; i < SC_BACKUP_CUTOFF_TICKS; i++) {
@@ -368,8 +408,8 @@ void test_plaus_debounce_at_4_no_fault(void)
  *  Equivalence class: Boundary — zero torque with current at absolute threshold boundary */
 void test_plaus_zero_torque_at_abs_threshold(void)
 {
-    /* Zero torque, current exactly at absolute threshold (2000mA) */
-    set_torque_current(0u, SC_PLAUS_ABS_THRESHOLD_MA);
+    /* Zero torque, current exactly at the floor of 1000 mA (SD-03) */
+    set_torque_current(0u, SC_PLAUS_OVER_FLOOR_MA);
 
     uint8 i;
     for (i = 0u; i < SC_PLAUS_DEBOUNCE_TICKS; i++) {
@@ -388,7 +428,8 @@ void test_plaus_zero_torque_at_abs_threshold(void)
 void test_plaus_backup_cutoff_at_9_no_fault(void)
 {
     mock_fzc_brake_fault = TRUE;
-    set_torque_current(0u, 1500u);
+    /* 7% torque: 1500 mA without request is too much since SD-03 */
+    set_torque_current(7u, 1500u);
 
     uint8 i;
     for (i = 0u; i < (SC_BACKUP_CUTOFF_TICKS - 1u); i++) {
@@ -421,10 +462,11 @@ void test_plaus_backup_cutoff_at_current_threshold(void)
  *  Equivalence class: Fault injection — fault latched even after Init re-call */
 void test_plaus_fault_survives_re_init(void)
 {
+    /* 100% and 0 mA is too little current: 500 ms since SD-04, not 50 ms */
     /* Trigger fault */
     set_torque_current(100u, 0u);
     uint8 i;
-    for (i = 0u; i < SC_PLAUS_DEBOUNCE_TICKS; i++) {
+    for (i = 0u; i < SC_PLAUS_UNDER_DEBOUNCE_TICKS; i++) {
         SC_Plausibility_Check();
     }
     TEST_ASSERT_TRUE(SC_Plausibility_IsFaulted());
@@ -468,10 +510,11 @@ void test_plaus_no_can_data(void)
  *  Equivalence class: Boundary — system LED stays HIGH after fault + plausible data */
 void test_plaus_sys_led_stays_after_recovery(void)
 {
+    /* 100% and 0 mA is too little current: 500 ms since SD-04, not 50 ms */
     /* Trigger fault to set LED */
     set_torque_current(100u, 0u);
     uint8 i;
-    for (i = 0u; i < SC_PLAUS_DEBOUNCE_TICKS; i++) {
+    for (i = 0u; i < SC_PLAUS_UNDER_DEBOUNCE_TICKS; i++) {
         SC_Plausibility_Check();
     }
     TEST_ASSERT_EQUAL_UINT8(1u, mock_gio_a_state[SC_PIN_LED_SYS]);
@@ -500,6 +543,7 @@ int main(void)
     /* SWR-SC-008: Plausibility fault with debounce */
     RUN_TEST(test_Plaus_mismatch_under_debounce);
     RUN_TEST(test_Plaus_fault_at_debounce);
+    RUN_TEST(test_Plaus_missing_value_restarts_debounce);
     RUN_TEST(test_Plaus_debounce_resets);
 
     /* SWR-SC-009: Fault latching and LED */

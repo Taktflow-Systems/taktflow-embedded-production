@@ -69,8 +69,8 @@ typedef uint8           boolean;
 
 #define RZC_ECU_ID                  0x03u
 
-#define RZC_RTE_PERIOD_MS           50u
-#define RZC_HB_TX_PERIOD_MS         50u
+#define RZC_RTE_PERIOD_MS           10u
+#define RZC_HB_TX_PERIOD_MS         20u
 #define RZC_HB_ALIVE_MAX            15u
 
 /** Derived: cycles per heartbeat TX period (used in run_cycles) */
@@ -436,7 +436,7 @@ void test_HB_bus_off_mid_sequence(void)
 void test_Heartbeat_Derived_period_value(void)
 {
     /* Derived cycle count should equal 50ms / 50ms = 1 cycle */
-    TEST_ASSERT_EQUAL(1u, RZC_HB_PERIOD_CYCLES);
+    TEST_ASSERT_EQUAL(2u, RZC_HB_PERIOD_CYCLES);  /* SD-02: 20 ms */
     TEST_ASSERT_EQUAL(RZC_HB_TX_PERIOD_MS / RZC_RTE_PERIOD_MS, RZC_HB_PERIOD_CYCLES);
 }
 

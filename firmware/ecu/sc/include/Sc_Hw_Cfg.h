@@ -94,9 +94,13 @@
  * Plausibility Thresholds
  * ================================================================== */
 
-#define SC_PLAUS_REL_THRESHOLD      20u    /* 20% relative difference */
-#define SC_PLAUS_ABS_THRESHOLD_MA   2000u  /* 2000 mA absolute (near-zero) */
-/* SC_PLAUS_DEBOUNCE_TICKS defined in Sc_Cfg_Platform.h */
+/* Design SD-03 and SD-04: too much current is unintended torque, too little is lost torque or a low sensor */
+#define SC_PLAUS_REL_THRESHOLD      20u    /* too much: 20% above the expected current */
+#define SC_PLAUS_OVER_FLOOR_MA      1000u  /* too much: at least this, noise 100 mA plus 500 mA of ramp delay, times two */
+#define SC_PLAUS_UNDER_DIVISOR      2u     /* too little: below half, the lowest derating that still drives is 50% */
+#define SC_PLAUS_UNDER_MARGIN_MA    2000u  /* too little: and this far below, low requests are never judged */
+#define SC_PLAUS_UNDER_DEBOUNCE_TICKS 50u  /* 500 ms, a motor that protects itself must not open the relay at once */
+/* SC_PLAUS_DEBOUNCE_TICKS (too much), SC_MOTORCUR_LOST_TICKS and SC_VEHSTATE_LOST_TICKS: Sc_Cfg_Platform.h */
 
 /* ==================================================================
  * Backup Cutoff (SWR-SC-024)
@@ -225,13 +229,13 @@
 /* ==================================================================
  * Heartbeat Content Validation Thresholds (SWR-SC-027, SWR-SC-028)
  *
- * Both counters count heartbeat receptions (~50ms each).
- * STUCK_DEGRADED: 100 × 50ms = 5 s stuck in DEGRADED/LIMP.
- * FAULT_ESCALATE:  20 × 50ms = 1 s with >=2 FaultStatus bits.
+ * Both counters count heartbeat receptions (20ms each, SD-02).
+ * STUCK_DEGRADED: 250 × 20ms = 5 s stuck in DEGRADED/LIMP.
+ * FAULT_ESCALATE:  50 × 20ms = 1 s with >=2 FaultStatus bits.
  * ================================================================== */
 
-#define SC_HB_STUCK_DEGRADED_MAX    100u   /* receptions in DEGRADED/LIMP -> content fault */
-#define SC_HB_FAULT_ESCALATE_MAX     20u   /* receptions with >=2 fault bits -> content fault */
+#define SC_HB_STUCK_DEGRADED_MAX    250u   /* receptions in DEGRADED/LIMP -> content fault */
+#define SC_HB_FAULT_ESCALATE_MAX     50u   /* receptions with >=2 fault bits -> content fault */
 
 /* ==================================================================
  * SC_Status TX Period (SWR-SC-030)
@@ -273,6 +277,7 @@
 #define SC_STATUS_REASON_E2E_FAIL    0x09u  /* = SC_KILL_REASON_E2E_FAIL */
 #define SC_STATUS_REASON_CREEP_GUARD 0x0Au  /* = SC_KILL_REASON_CREEP_GUARD */
 #define SC_STATUS_REASON_RESET       0x0Bu  /* = SC_KILL_REASON_RESET */
+#define SC_STATUS_REASON_CURRENT_LOST 0x0Cu /* = SC_KILL_REASON_CURRENT_LOST */
 
 /* ==================================================================
  * TX Mailbox for SC_Status (SWR-SC-029) — firmware-only TX mailbox
@@ -317,6 +322,7 @@
 #define SC_KILL_REASON_E2E_FAIL    9u
 #define SC_KILL_REASON_CREEP_GUARD 10u  /* SSR-SC-018: standstill torque cross-plausibility */
 #define SC_KILL_REASON_RESET       11u  /* SSR-SC-006/-007: reset without power cycle, latch kept */
+#define SC_KILL_REASON_CURRENT_LOST 12u /* SD-06: no valid Motor_Current with the relay closed */
 
 /* ==================================================================
  * Fault Source Enum (for relay status broadcast)

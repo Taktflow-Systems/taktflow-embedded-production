@@ -162,8 +162,6 @@ void Swc_Encoder_MainFunction(void)
                     /* Stall confirmed */
                     Enc_StallFault = 1u;
                     Enc_DisableMotor();
-                    Dem_ReportErrorStatus(RZC_DTC_STALL,
-                                          DEM_EVENT_STATUS_FAILED);
                 }
             } else if (delta > 0u) {
                 /* Movement detected — reset stall counter */
@@ -191,14 +189,20 @@ void Swc_Encoder_MainFunction(void)
                     /* Direction mismatch confirmed */
                     Enc_DirFault = 1u;
                     Enc_DisableMotor();
-                    Dem_ReportErrorStatus(RZC_DTC_DIRECTION,
-                                          DEM_EVENT_STATUS_FAILED);
                 }
             } else {
                 /* Directions match or motor is stopped — reset counter */
                 Enc_DirMismatchCounter = 0u;
             }
         }
+    }
+
+    /* The faults are latched, so present: Dem needs several reports */
+    if (Enc_StallFault != 0u) {
+        Dem_ReportErrorStatus(RZC_DTC_STALL, DEM_EVENT_STATUS_FAILED);
+    }
+    if (Enc_DirFault != 0u) {
+        Dem_ReportErrorStatus(RZC_DTC_DIRECTION, DEM_EVENT_STATUS_FAILED);
     }
 
     /* ---- Step 11: Write outputs to RTE --------------------------- */

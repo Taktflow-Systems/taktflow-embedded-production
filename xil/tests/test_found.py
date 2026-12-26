@@ -18,31 +18,36 @@ ECUS = os.environ.get("XIL_ECUS", "")
 
 # scenario -> the signature it was found by
 FIXED = {
+    "battery-low-late-brake": "drive_torque_lost",
+    "battery-message-flooded": "state_transitions:RUN>LIMP",
     "brake-commands-flooded": "no_brake_without_command",
+    "brake-open-until-the-first-command": "brake_with_open_relay",
+    "brake-released-by-a-restarted-cvc": "brake_with_open_relay",
     "brake-fault-behind-a-late-state": "brake_fault_event_reaction",
     "brake-fault-event": "brake_fault_event_reaction",
+    "derating-message-lost": "derating_degrades_state",
     "forged-state-and-estop": "emergency_stop_request:not_latched",
+    "forged-state-motor-off": "drive_torque_lost",
     "heartbeat-lost-after-sc-restart": "rzc_heartbeat_loss",
     "hot-motor-without-cvc": "derating_degrades_state",
     "injector-behind-a-flood": "cycle_time:Brake_Command",
     "lidar-out-of-range": "obstacle_braking",
+    "obstacle-behind-a-lost-lidar-message": "no_collision",
     "obstacle-with-open-relay": "obstacle_braking",
     "overlapping-delays": "cycle_time:Brake_Status",
+    "recovery-to-init": "state_transitions:SAFE_STOP>INIT",
     "replayed-state-and-brake-fault": "brake_fault_reaction",
     "rolling-faster-than-the-signal": "motor_speed_agrees",
     "sc-restart-onto-a-short": "relay_closed_onto_current",
     "sensors-silent-after-a-freeze": "cycle_time:Lidar_Distance",
+    "shorted-switch-at-low-torque": "current_within_request",
+    "shorted-switch-without-current-message": "overcurrent_cutoff",
     "steering-fault-stays": "state_transitions:SAFE_STOP>INIT",
 }
 OPEN = {
-    "battery-low-late-brake": "drive_torque_lost",
-    "battery-message-flooded": "state_transitions:RUN>LIMP",
-    "derating-message-lost": "derating_degrades_state",
-    "forged-state-motor-off": "drive_torque_lost",
     "lidar-reads-too-far": "obstacle_braking",
-    "recovery-to-init": "state_transitions:SAFE_STOP>INIT",
-    "shorted-switch-at-low-torque": "current_within_request",
-    "shorted-switch-without-current-message": "overcurrent_cutoff",
+    "lidar-reads-too-near": "no_brake_without_command",
+    "temperature-sensors-read-too-low": "derating_degrades_state",
 }
 
 needs_ecus = pytest.mark.skipif(not (sys.platform.startswith("linux") and ECUS and Path(ECUS, "cvc").is_file()),
@@ -88,10 +93,14 @@ def test_an_open_finding_still_shows_and_is_known(name):
     ("bus.drop", {"id": 0x360}, "overcurrent_cutoff"),
     ("node.restart", {"node": "sc"}, "relay_closed_onto_short"),
     ("plant.sensor_bias", {"sensor": "lidar_distance_cm", "offset": 1500}, "obstacle_braking"),  # TSR-020 range check
+    ("plant.sensor_bias", {"sensor": "lidar_distance_cm", "offset": 800}, "no_brake_without_command"),
+    ("node.restart", {"node": "cvc"}, "no_brake_without_command"),
+    ("plant.sensor_bias", {"sensor": "motor_temp_dc", "offset": 500}, "derating_degrades_state"),
+    ("bus.drop", {"id": 0x302}, "derating_degrades_state"),
     ("plant.sensor_bias", {"sensor": "lidar_distance_cm"}, "uncommanded_current")])
 def test_the_list_does_not_hide_what_was_fixed(action, args, signature):
     causes = {"overcurrent_cutoff": "plant.overcurrent", "uncommanded_current": "plant.creep_current"}
     stimuli = [(action, args), *([(causes[signature], {})] if signature in causes else [])]
     known = known_findings(PROFILE / "known-findings.yaml")
-    assert known_as({"signature": signature, "stimuli": [stimuli]}, known) == "known signature, new cause"
+    assert known_as({"signature": signature, "stimuli": [stimuli]}, known) != "yes"
     assert known_as({"signature": "brake_with_open_relay", "stimuli": [[("driver.pedal", {"pct": 20})]]}, known) != "yes"

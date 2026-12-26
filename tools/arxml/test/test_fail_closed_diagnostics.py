@@ -1,8 +1,7 @@
 """Failure-contract tests for the DBC -> ARXML -> C pipeline.
 
-These tests intentionally specify P3 behavior before the production
-diagnostic implementation exists.  A hard failure must be one structured
-ERROR on stderr, return exit status 1, and leave no generated file behind.
+A hard failure is one structured error on stderr, a non-zero exit status (dbc2arxml 2, arxmlgen 1,
+as in test_diagnostics.py and docs/arxmlgen/architecture.md) and no generated file.
 """
 
 from __future__ import annotations
@@ -21,21 +20,23 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 CONVERTER = REPO_ROOT / "tools" / "arxml" / "dbc2arxml.py"
 FIXTURES = Path(__file__).with_name("fixtures")
 
+# The rendering of tools/pipeline_diagnostics.py; arxmlgen puts "ERROR: " in front
 DIAGNOSTIC_RE = re.compile(
-    r"^\[(?P<severity>ERROR|WARNING)\]"
-    r"\[(?P<code>[A-Z][A-Z0-9_]+)\] "
+    r"^(?:ERROR: )?\[(?P<code>[A-Z][A-Z0-9_]+)\] (?P<severity>error|warning) "
     r"(?P<source>[^:\r\n]+):(?P<line>[1-9]\d*):"
-    r"(?P<column>[1-9]\d*): (?P<message>.+)$"
+    r"(?P<column>[1-9]\d*) (?P<message>.+)$"
 )
+CONVERTER_EXIT = 2
+READER_EXIT = 1
 
 # Stable P3 contract.  Message assertions deliberately target semantic facts,
 # not library exception wording.
 EXPECTED_DIAGNOSTICS = {
-    "DBC_ATTR_INVALID": {
-        "severity": "ERROR",
+    "DBC001": {
+        "severity": "error",
         "source": "malformed_attributes.dbc",
-        "line": 15,
-        "column": 1,
+        "line": 14,
+        "column": 14,
         "message": (
             "MalformedAttributes",
             "GenMsgCycleTime",
@@ -43,11 +44,11 @@ EXPECTED_DIAGNOSTICS = {
             "fast",
         ),
     },
-    "DBC_SEND_TYPE_UNSUPPORTED": {
-        "severity": "ERROR",
+    "DBC003": {
+        "severity": "error",
         "source": "unsupported_send_type.dbc",
-        "line": 17,
-        "column": 1,
+        "line": 15,
+        "column": 13,
         "message": (
             "UnsupportedSendType",
             "GenMsgSendType",
@@ -55,11 +56,11 @@ EXPECTED_DIAGNOSTICS = {
             "unsupported",
         ),
     },
-    "DBC_NAME_COLLISION": {
-        "severity": "ERROR",
+    "DBC002": {
+        "severity": "error",
         "source": "normalized_name_collision.dbc",
         "line": 19,
-        "column": 1,
+        "column": 40,
         "message": (
             "Collision-A",
             "Collision A",
@@ -67,12 +68,12 @@ EXPECTED_DIAGNOSTICS = {
             "SHORT-NAME",
         ),
     },
-    "ARXML_REF_UNRESOLVED": {
-        "severity": "ERROR",
+    "ARXML102": {
+        "severity": "error",
         "message": ("does not resolve",),
     },
-    "ARXML_CONSTRUCT_UNSUPPORTED": {
-        "severity": "ERROR",
+    "ARXML111": {
+        "severity": "error",
         "message": ("MULTIPLEXED-I-PDU", "unsupported", "arxmlgen"),
     },
 }
@@ -101,16 +102,17 @@ def _assert_diagnostic(
     code: str,
     source_file: Path,
     *,
+    exit_status: int,
     message_parts: tuple[str, ...] = (),
 ) -> None:
-    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.returncode == exit_status, result.stdout + result.stderr
     assert "Traceback (most recent call last)" not in result.stderr
     assert str(source_file.parent).casefold() not in result.stderr.casefold()
 
     errors = []
     for line in result.stderr.splitlines():
         match = DIAGNOSTIC_RE.fullmatch(line)
-        if match and match.group("severity") == "ERROR":
+        if match and match.group("severity") == "error":
             errors.append(match)
 
     assert len(errors) == 1, result.stderr
@@ -127,7 +129,7 @@ def _assert_diagnostic(
         assert int(actual.group("column")) == expected["column"]
 
     for part in (*expected["message"], *message_parts):
-        assert part.casefold() in actual.group("message").casefold()
+        assert part.casefold() in actual.group("message").casefold(), actual.group("message")
 
 
 def _assert_no_output(output_dir: Path) -> None:
@@ -140,9 +142,9 @@ def _assert_no_output(output_dir: Path) -> None:
 @pytest.mark.parametrize(
     ("fixture_name", "code"),
     [
-        ("malformed_attributes.dbc", "DBC_ATTR_INVALID"),
-        ("unsupported_send_type.dbc", "DBC_SEND_TYPE_UNSUPPORTED"),
-        ("normalized_name_collision.dbc", "DBC_NAME_COLLISION"),
+        ("malformed_attributes.dbc", "DBC001"),
+        ("unsupported_send_type.dbc", "DBC003"),
+        ("normalized_name_collision.dbc", "DBC002"),
     ],
 )
 def test_converter_rejects_invalid_dbc_without_partial_output(
@@ -155,7 +157,7 @@ def test_converter_rejects_invalid_dbc_without_partial_output(
 
     result = _run_converter(source, output_dir)
 
-    _assert_diagnostic(result, code, source)
+    _assert_diagnostic(result, code, source, exit_status=CONVERTER_EXIT)
     _assert_no_output(output_dir)
 
 
@@ -178,8 +180,8 @@ def test_converter_hard_failures_are_transactional(
         path for path in output_dir.rglob("*") if path.is_file()
     ]
 
-    assert (result.returncode, files) == (1, []), (
-        "conversion failure must exit 1 and commit no output; "
+    assert (result.returncode, files) == (CONVERTER_EXIT, []), (
+        "conversion failure must exit 2 and commit no output; "
         f"exit={result.returncode}, files={files}"
     )
 
@@ -296,8 +298,9 @@ def test_reader_rejects_broken_signal_and_pdu_mappings_without_output(
 
     _assert_diagnostic(
         result,
-        "ARXML_REF_UNRESOLVED",
+        "ARXML102",
         broken,
+        exit_status=READER_EXIT,
         message_parts=(tag, target),
     )
     _assert_no_output(output_dir)
@@ -314,7 +317,7 @@ def test_reader_rejects_unsupported_foreign_construct_without_output(
 
     result = _run_arxmlgen(config, output_dir)
 
-    _assert_diagnostic(result, "ARXML_CONSTRUCT_UNSUPPORTED", foreign)
+    _assert_diagnostic(result, "ARXML111", foreign, exit_status=READER_EXIT)
     _assert_no_output(output_dir)
 
 
@@ -331,7 +334,7 @@ def test_reader_hard_failures_are_transactional(
         path for path in output_dir.rglob("*") if path.is_file()
     ]
 
-    assert (result.returncode, files) == (1, []), (
+    assert (result.returncode, files) == (READER_EXIT, []), (
         "reader failure must exit 1 before C generation; "
         f"exit={result.returncode}, files={files}"
     )

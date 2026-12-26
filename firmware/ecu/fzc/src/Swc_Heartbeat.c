@@ -83,10 +83,23 @@ void Swc_Heartbeat_MainFunction(void)
 {
     uint32 vehicle_state;
     uint32 fault_mask;
+    uint32 steer_fault = 0u;
+    uint32 brake_fault = 0u;
+    uint32 fault_status;
 
     if (Hb_Initialized != TRUE) {
         return;
     }
+
+    /* SD-09: the CVC relies on these bits, so they are written every cycle, also while commands are lost */
+    fault_mask = 0u;
+    (void)Rte_Read(FZC_SIG_FAULT_MASK, &fault_mask);
+    (void)Rte_Read(FZC_SIG_STEER_FAULT, &steer_fault);
+    (void)Rte_Read(FZC_SIG_BRAKE_FAULT, &brake_fault);
+    fault_status  = fault_mask & 0x0Fu;
+    fault_status |= (steer_fault != 0u) ? (uint32)FZC_FAULT_STEER : 0u;
+    fault_status |= (brake_fault != 0u) ? (uint32)FZC_FAULT_BRAKE : 0u;
+    (void)Rte_Write(FZC_SIG_FZC_HEARTBEAT_FAULT_STATUS, fault_status);
 
     /* Increment cycle counter */
     Hb_CycleCounter++;
@@ -102,9 +115,6 @@ void Swc_Heartbeat_MainFunction(void)
     vehicle_state = FZC_STATE_INIT;
     (void)Rte_Read(FZC_SIG_VEHICLE_STATE, &vehicle_state);
 
-    fault_mask = 0u;
-    (void)Rte_Read(FZC_SIG_FAULT_MASK, &fault_mask);
-
     /* Suppress TX during bus-off (indicated by CAN bus-off bit in mask) */
     if ((fault_mask & (uint32)FZC_FAULT_CAN_BUS_OFF) != 0u) {
         return;
@@ -112,7 +122,6 @@ void Swc_Heartbeat_MainFunction(void)
 
     /* Write heartbeat TX signals to RTE — auto-pulled by Com_MainFunction_Tx */
     (void)Rte_Write(FZC_SIG_FZC_HEARTBEAT_OPERATING_MODE, vehicle_state & 0x0Fu);
-    (void)Rte_Write(FZC_SIG_FZC_HEARTBEAT_FAULT_STATUS, fault_mask & 0x0Fu);
     (void)Rte_Write(FZC_SIG_HEARTBEAT_ALIVE, (uint32)Hb_AliveCounter);
 
     /* Increment alive counter with wrap */

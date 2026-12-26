@@ -45,8 +45,9 @@ typedef uint8          boolean;
  * Signal IDs (must match Icu_Cfg.h)
  * ==================================================================== */
 
-#define ICU_SIG_DTC_BROADCAST     28u
-#define ICU_SIG_COUNT             29u
+#define ICU_SIG_DTC_BROADCAST_NUMBER  28u
+#define ICU_SIG_DTC_BROADCAST_STATUS  29u
+#define ICU_SIG_COUNT                 30u
 
 /* DTC buffer size */
 #define DTC_MAX_ENTRIES           16u
@@ -88,13 +89,13 @@ Std_ReturnType Rte_Read(uint16 SignalId, uint32* DataPtr)
 #include "../src/Swc_DtcDisplay.c"
 
 /* ====================================================================
- * Helper: encode DTC broadcast value
- * Format: bits 31..8 = 24-bit DTC code, bits 7..0 = status byte
+ * Helper: receive a DTC broadcast, number and status are two signals (SD-26)
  * ==================================================================== */
 
-static uint32 encode_dtc_broadcast(uint32 dtc_code, uint8 status)
+static void receive_dtc(uint32 dtc_code, uint8 status)
 {
-    return ((dtc_code & 0x00FFFFFFu) << 8u) | (uint32)status;
+    mock_rte_signals[ICU_SIG_DTC_BROADCAST_NUMBER] = dtc_code;
+    mock_rte_signals[ICU_SIG_DTC_BROADCAST_STATUS] = status;
 }
 
 /* ====================================================================
@@ -137,7 +138,7 @@ void test_DtcDisplay_add_dtc_from_broadcast(void)
     const DtcEntry_t* entry;
 
     /* Broadcast a DTC: code 0xC00100, status = 0x09 (testFailed + confirmedDTC) */
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xC00100u, 0x09u);
+    receive_dtc(0xC00100u, 0x09u);
 
     Swc_DtcDisplay_50ms();
 
@@ -159,12 +160,12 @@ void test_DtcDisplay_duplicate_updates_status(void)
     const DtcEntry_t* entry;
 
     /* First broadcast: active */
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xC00100u, 0x01u);
+    receive_dtc(0xC00100u, 0x01u);
     Swc_DtcDisplay_50ms();
     TEST_ASSERT_EQUAL_UINT8(1u, Swc_DtcDisplay_GetCount());
 
     /* Second broadcast: same DTC, now confirmed */
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xC00100u, 0x09u);
+    receive_dtc(0xC00100u, 0x09u);
     Swc_DtcDisplay_50ms();
 
     /* Count should still be 1 (updated, not added) */
@@ -187,20 +188,18 @@ void test_DtcDisplay_max_16_dtcs(void)
 
     /* Fill all 16 slots with unique DTCs */
     for (i = 0u; i < DTC_MAX_ENTRIES; i++) {
-        mock_rte_signals[ICU_SIG_DTC_BROADCAST] =
-            encode_dtc_broadcast((uint32)(0xD00000u + i), 0x01u);
+        receive_dtc((uint32)(0xD00000u + i), 0x01u);
         Swc_DtcDisplay_50ms();
 
         /* Clear broadcast so next cycle doesn't re-add */
-        mock_rte_signals[ICU_SIG_DTC_BROADCAST] = 0u;
+        receive_dtc(0u, 0u);
         Swc_DtcDisplay_50ms();
     }
 
     TEST_ASSERT_EQUAL_UINT8(DTC_MAX_ENTRIES, Swc_DtcDisplay_GetCount());
 
     /* Add 17th DTC — should replace oldest (index 0) */
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] =
-        encode_dtc_broadcast(0xE00000u, 0x09u);
+    receive_dtc(0xE00000u, 0x09u);
     Swc_DtcDisplay_50ms();
 
     TEST_ASSERT_EQUAL_UINT8(DTC_MAX_ENTRIES, Swc_DtcDisplay_GetCount());
@@ -229,7 +228,7 @@ void test_DtcDisplay_active_status_flag(void)
     const DtcEntry_t* entry;
 
     /* Status byte with bit 0 set = testFailed (active) */
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xC10100u, 0x01u);
+    receive_dtc(0xC10100u, 0x01u);
     Swc_DtcDisplay_50ms();
 
     entry = Swc_DtcDisplay_GetEntry(0u);
@@ -249,7 +248,7 @@ void test_DtcDisplay_pending_status_flag(void)
     const DtcEntry_t* entry;
 
     /* Status byte with bit 2 set = pendingDTC */
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xC20100u, 0x04u);
+    receive_dtc(0xC20100u, 0x04u);
     Swc_DtcDisplay_50ms();
 
     entry = Swc_DtcDisplay_GetEntry(0u);
@@ -267,9 +266,9 @@ void test_DtcDisplay_pending_status_flag(void)
 void test_DtcDisplay_clear_all(void)
 {
     /* Add a few DTCs */
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xC00100u, 0x01u);
+    receive_dtc(0xC00100u, 0x01u);
     Swc_DtcDisplay_50ms();
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xC00200u, 0x04u);
+    receive_dtc(0xC00200u, 0x04u);
     Swc_DtcDisplay_50ms();
 
     TEST_ASSERT_EQUAL_UINT8(2u, Swc_DtcDisplay_GetCount());
@@ -296,7 +295,7 @@ void test_DtcDisplay_get_entry_out_of_range(void)
     TEST_ASSERT_TRUE(Swc_DtcDisplay_GetEntry(255u) == NULL_PTR);
 
     /* Add 1 entry, check boundary */
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xC00100u, 0x01u);
+    receive_dtc(0xC00100u, 0x01u);
     Swc_DtcDisplay_50ms();
     TEST_ASSERT_NOT_NULL(Swc_DtcDisplay_GetEntry(0u));
     TEST_ASSERT_TRUE(Swc_DtcDisplay_GetEntry(1u) == NULL_PTR);
@@ -310,18 +309,18 @@ void test_DtcDisplay_boundary_dtc_codes(void)
     const DtcEntry_t* entry;
 
     /* Minimum non-zero 24-bit code */
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0x000001u, 0x01u);
+    receive_dtc(0x000001u, 0x01u);
     Swc_DtcDisplay_50ms();
     entry = Swc_DtcDisplay_GetEntry(0u);
     TEST_ASSERT_NOT_NULL(entry);
     TEST_ASSERT_EQUAL_UINT32(0x000001u, entry->code);
 
     /* Clear and reset for next test */
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = 0u;
+    receive_dtc(0u, 0u);
     Swc_DtcDisplay_50ms();
 
     /* Maximum 24-bit code */
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xFFFFFFu, 0x09u);
+    receive_dtc(0xFFFFFFu, 0x09u);
     Swc_DtcDisplay_50ms();
     entry = Swc_DtcDisplay_GetEntry(1u);
     TEST_ASSERT_NOT_NULL(entry);
@@ -335,7 +334,7 @@ void test_DtcDisplay_max_status_byte(void)
 {
     const DtcEntry_t* entry;
 
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xABCDEFu, 0xFFu);
+    receive_dtc(0xABCDEFu, 0xFFu);
     Swc_DtcDisplay_50ms();
 
     entry = Swc_DtcDisplay_GetEntry(0u);
@@ -352,7 +351,7 @@ void test_DtcDisplay_max_status_byte(void)
  *  Verify no DTC is added for zero broadcast value */
 void test_DtcDisplay_zero_broadcast_ignored(void)
 {
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = 0u;
+    receive_dtc(0u, 0u);
     Swc_DtcDisplay_50ms();
     Swc_DtcDisplay_50ms();
     Swc_DtcDisplay_50ms();
@@ -365,7 +364,7 @@ void test_DtcDisplay_zero_broadcast_ignored(void)
  *  Verify identical consecutive broadcasts do not create duplicates */
 void test_DtcDisplay_same_broadcast_deduplicated(void)
 {
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xC00100u, 0x01u);
+    receive_dtc(0xC00100u, 0x01u);
 
     /* Send same broadcast 3 times — should only add once due to last_broadcast check */
     Swc_DtcDisplay_50ms();
@@ -389,18 +388,17 @@ void test_DtcDisplay_circular_replaces_oldest_by_timestamp(void)
 
     /* Fill all 16 slots */
     for (i = 0u; i < DTC_MAX_ENTRIES; i++) {
-        mock_rte_signals[ICU_SIG_DTC_BROADCAST] =
-            encode_dtc_broadcast((uint32)(0xA00000u + i), 0x01u);
+        receive_dtc((uint32)(0xA00000u + i), 0x01u);
         Swc_DtcDisplay_50ms();
 
         /* Clear broadcast to allow next unique broadcast */
-        mock_rte_signals[ICU_SIG_DTC_BROADCAST] = 0u;
+        receive_dtc(0u, 0u);
         Swc_DtcDisplay_50ms();
     }
     TEST_ASSERT_EQUAL_UINT8(DTC_MAX_ENTRIES, Swc_DtcDisplay_GetCount());
 
     /* Entry 0 has the oldest timestamp — add a new DTC */
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xBEEF01u, 0x09u);
+    receive_dtc(0xBEEF01u, 0x09u);
     Swc_DtcDisplay_50ms();
 
     /* The original DTC at index 0 (0xA00000) should have been replaced */
@@ -426,7 +424,7 @@ void test_DtcDisplay_circular_replaces_oldest_by_timestamp(void)
 void test_DtcDisplay_not_init_does_nothing(void)
 {
     initialized = FALSE;
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xC00100u, 0x01u);
+    receive_dtc(0xC00100u, 0x01u);
 
     Swc_DtcDisplay_50ms();
 
@@ -438,9 +436,9 @@ void test_DtcDisplay_not_init_does_nothing(void)
 void test_DtcDisplay_clear_then_readd(void)
 {
     /* Add 2 DTCs */
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xC00100u, 0x01u);
+    receive_dtc(0xC00100u, 0x01u);
     Swc_DtcDisplay_50ms();
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xC00200u, 0x04u);
+    receive_dtc(0xC00200u, 0x04u);
     Swc_DtcDisplay_50ms();
     TEST_ASSERT_EQUAL_UINT8(2u, Swc_DtcDisplay_GetCount());
 
@@ -449,10 +447,10 @@ void test_DtcDisplay_clear_then_readd(void)
     TEST_ASSERT_EQUAL_UINT8(0u, Swc_DtcDisplay_GetCount());
 
     /* Re-add — should work from clean state */
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = 0u;
+    receive_dtc(0u, 0u);
     Swc_DtcDisplay_50ms();  /* reset last_broadcast */
 
-    mock_rte_signals[ICU_SIG_DTC_BROADCAST] = encode_dtc_broadcast(0xD00100u, 0x09u);
+    receive_dtc(0xD00100u, 0x09u);
     Swc_DtcDisplay_50ms();
     TEST_ASSERT_EQUAL_UINT8(1u, Swc_DtcDisplay_GetCount());
 

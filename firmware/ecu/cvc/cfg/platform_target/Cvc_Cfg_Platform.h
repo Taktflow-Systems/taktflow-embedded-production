@@ -64,4 +64,9 @@
 /** @brief  Creep guard debounce: 20 × 10ms = 200ms HW */
 #define CVC_CREEP_DEBOUNCE_TICKS         20u
 
+/* SD-12: with production timing the only way out of SAFE_STOP is a power cycle */
+#ifdef CVC_SAFE_STOP_AUTO_RECOVERY
+  #error "CVC_SAFE_STOP_AUTO_RECOVERY is not allowed with production timing"
+#endif
+
 #endif /* CVC_CFG_PLATFORM_H */

@@ -47,10 +47,14 @@ typedef uint8           Std_ReturnType;
 #define FZC_SIG_FAULT_MASK                   204u
 #define FZC_SIG_COUNT                        205u
 
+#define FZC_FAULT_STEER                     0x01u
+#define FZC_FAULT_BRAKE                     0x02u
+#define FZC_SIG_BRAKE_FAULT                   44u
+#define FZC_SIG_STEER_FAULT                  160u
 #define FZC_ECU_ID                  0x02u
 
 #define FZC_RTE_PERIOD_MS           10u
-#define FZC_HB_TX_PERIOD_MS         50u
+#define FZC_HB_TX_PERIOD_MS         20u
 #define FZC_HB_ALIVE_MAX            15u
 
 /** Derived: cycles per heartbeat TX period (used in run_cycles) */
@@ -492,7 +496,7 @@ void test_All_vehicle_states_heartbeat(void)
 void test_Heartbeat_Derived_period_value(void)
 {
     /* Derived cycle count should equal 50ms / 10ms = 5 cycles */
-    TEST_ASSERT_EQUAL(5u, FZC_HB_PERIOD_CYCLES);
+    TEST_ASSERT_EQUAL(2u, FZC_HB_PERIOD_CYCLES);  /* SD-02: 20 ms */
     TEST_ASSERT_EQUAL(FZC_HB_TX_PERIOD_MS / FZC_RTE_PERIOD_MS, FZC_HB_PERIOD_CYCLES);
 }
 
@@ -578,6 +582,34 @@ void test_HB_init_state_in_heartbeat(void)
  * Test runner
  * ================================================================== */
 
+/** @verifies SWR-FZC-022 -- SD-09: a steering or brake fault is in FaultStatus in the same 10 ms cycle */
+void test_HB_fault_status_at_once_and_while_it_lasts(void)
+{
+    static const uint16 signals[] = { FZC_SIG_STEER_FAULT, FZC_SIG_BRAKE_FAULT };
+    uint8 k;
+    uint8 i;
+
+    for (k = 0u; k < 2u; k++) {
+        mock_rte_signals[signals[k]] = 2u;
+        for (i = 0u; i < 5u; i++) {
+            run_cycles(1u);
+            TEST_ASSERT_EQUAL_UINT32(1u << k, mock_rte_signals[FZC_SIG_FZC_HEARTBEAT_FAULT_STATUS]);
+        }
+        mock_rte_signals[signals[k]] = 0u;
+        run_cycles(1u);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[FZC_SIG_FZC_HEARTBEAT_FAULT_STATUS]);
+    }
+}
+
+/** @verifies SWR-FZC-022 -- SD-09: lost commands must not freeze the fault bits */
+void test_HB_fault_status_while_commands_are_lost(void)
+{
+    mock_fault_mask = FZC_FAULT_CAN_BUS_OFF;
+    mock_rte_signals[FZC_SIG_BRAKE_FAULT] = 2u;
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT32(2u, mock_rte_signals[FZC_SIG_FZC_HEARTBEAT_FAULT_STATUS]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -622,5 +654,7 @@ int main(void)
     RUN_TEST(test_HB_bus_off_timer_resets_on_clear);
     RUN_TEST(test_HB_init_state_in_heartbeat);
 
+    RUN_TEST(test_HB_fault_status_at_once_and_while_it_lasts);
+    RUN_TEST(test_HB_fault_status_while_commands_are_lost);
     return UNITY_END();
 }

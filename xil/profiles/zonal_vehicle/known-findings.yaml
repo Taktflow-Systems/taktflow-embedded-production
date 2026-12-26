@@ -3,180 +3,38 @@
 #     reason: "why it is accepted for now, with the issue that tracks it"
 schema: xil.known-findings/1
 findings:
-  - signature: "cvc_heartbeat_loss:late"
-    with_actions: [driver.pedal, node.kill, node.freeze, node.restart, bus.drop, bus.delay, bus.corrupt]
-    reason: >-
-      The relay opens after about 130 ms. SG-008 (safety-goals.md 5.1) asks 100 ms, TSR-027 and TSR-028 design 150 ms
-      plus 50 ms. A requirement conflict for the safety owner; a relay that never opens has another signature.
-  - signature: "fzc_heartbeat_loss:late"
-    with_actions: [driver.pedal, node.kill, node.freeze, node.restart, bus.drop, bus.delay, bus.corrupt]
-    reason: >-
-      The relay opens after about 130 ms. SG-008 (safety-goals.md 5.1) asks 100 ms, TSR-027 and TSR-028 design 150 ms
-      plus 50 ms. A requirement conflict for the safety owner; a relay that never opens has another signature.
-  - signature: "rzc_heartbeat_loss:late"
-    with_actions: [driver.pedal, node.kill, node.freeze, node.restart, bus.drop, bus.delay, bus.corrupt]
-    reason: >-
-      The relay opens after about 130 ms. SG-008 (safety-goals.md 5.1) asks 100 ms, TSR-027 and TSR-028 design 150 ms
-      plus 50 ms. A requirement conflict for the safety owner; a relay that never opens has another signature.
-  - signature: "brake_with_open_relay"
-    # Whatever opens the relay takes the supply of the brake. Driving alone must not open it.
-    with_actions: [driver.pedal, driver.estop, env.grade, plant.overcurrent, plant.creep_current, plant.motor_temp,
-                   plant.sensor_bias, plant.battery, node.kill, node.freeze, node.restart, bus.drop, bus.delay,
-                   bus.corrupt, bus.flood, bus.inject, bus.replay]
-    needs_one_of: [driver.estop, plant.overcurrent, plant.creep_current, plant.motor_temp, plant.sensor_bias,
-                   plant.battery, node.kill, node.freeze, node.restart, bus.drop, bus.delay, bus.corrupt, bus.flood,
-                   bus.inject, bus.replay]
-    reason: >-
-      TSR-029 cuts the supply of the brake servo with the motor, SS-MOTOR-OFF and FSR-018 ask for brakes. The plant
-      assumes no holding torque without supply. Open question to the safety owner: what stops the vehicle then.
-  - signature: "state_transitions:RUN>LIMP"
-    with_actions: [driver.pedal, plant.battery]
-    reason: >-
-      Critical battery voltage takes the CVC from RUN to LIMP (Swc_VehicleState.c table, and
-      docs/safety/design/vsm-state-machine.md, BATTERY_CRIT: RUN/DEGRADED to LIMP). FSR-019 rule 1, the table of
-      TSR-035 and SSR-CVC-016 allow LIMP only from DEGRADED. Contradiction for the safety owner: change the
-      requirements or the code.
-  - signature: "derating_opens_relay"
-    with_actions: [driver.pedal, env.grade, plant.motor_temp]
-    reason: >-
-      drive-chain.md R17: a motor derating under load makes the SC plausibility check open the relay. Open question
-      to the safety owner: the SC has to know the derating, or the CVC has to lower its request first.
-  - signature: "state_transitions:RUN>LIMP"
-    with_actions: [driver.pedal, bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject, bus.flood]
-    needs_one_of:
-      - {do: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject], with: {id: 771}}
-      - {do: bus.flood, at_most: {id: 771}}
-    reason: >-
-      The same edge from a Battery_Status (0x303) that is lost or invalid: Com hands over 0, which means critical.
-  - signature: "state_transitions:SAFE_STOP>INIT"
-    # Not plant.steer_stuck: a steering fault stays until a restart (drive-chain.md R30).
-    with_actions: [driver.pedal, driver.estop, env.grade, env.obstacle, plant.brake_stuck, plant.battery,
-                   plant.motor_temp, plant.stall, node.kill, node.freeze, node.restart, bus.drop, bus.delay,
-                   bus.corrupt, bus.replay, bus.inject,
-                   bus.flood]
-    reason: >-
-      drive-chain.md R31: five seconds after the faults are gone the CVC goes to INIT and RUN (vsm-state-machine.md,
-      decision 4). FSR-019 and TSR-035 allow only SHUTDOWN. Contradiction for the safety owner.
-  - signature: "uncommanded_current"
-    with_actions: [driver.pedal, plant.overcurrent, plant.creep_current, bus.drop, bus.delay, bus.corrupt, bus.replay,
-                   bus.inject,
-                   bus.flood]
-    needs_one_of:
-      - {do: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject], with: {id: 769}}
-      - {do: bus.flood, at_most: {id: 769}}
-    reason: &no_current_message >-
-      drive-chain.md R23: with Motor_Current (0x301) lost or flooded off the bus the SC does not judge it (SSR-SC-018),
-      and a shorted bridge keeps the relay closed. Open question to the safety owner: is a lost 0x301 a fault.
-  - signature: "uncommanded_current"
-    with_actions: [driver.pedal, plant.overcurrent, plant.creep_current, node.kill, node.freeze, node.restart]
-    needs_one_of:
-      - {do: [node.kill, node.freeze, node.restart], with: {node: rzc}}
-    reason: >-
-      drive-chain.md R23: with the RZC down there is no Motor_Current either; the relay opens for the lost heartbeat
-      after about 130 ms, not after the 25 ms of TSR-052.
   - signature: "uncommanded_current"
     with_actions: [driver.pedal, plant.creep_current, plant.sensor_bias]
     needs_one_of:
       - {do: plant.sensor_bias, with: {sensor: motor_current_ma}}
     reason: >-
-      drive-chain.md R23: two faults, a current sensor that reads low and a creep current. There is no second current
-      measurement.
-  - signature: "overcurrent_cutoff"
-    with_actions: [driver.pedal, plant.overcurrent, bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject, bus.flood]
-    needs_one_of:
-      - {do: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject], with: {id: 769}}
-      - {do: bus.flood, at_most: {id: 769}}
-    reason: *no_current_message
-  - signature: "overcurrent_cutoff:not_latched"
-    with_actions: [driver.pedal, plant.overcurrent, plant.creep_current, bus.drop, bus.delay, bus.corrupt, bus.replay,
-                   bus.inject,
-                   bus.flood]
-    needs_one_of:
-      - {do: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject], with: {id: 769}}
-      - {do: bus.flood, at_most: {id: 769}}
-    reason: >-
-      drive-chain.md R23: a short circuit that ended and a second current later,
-                   both unseen by the SC. The RZC keeps its
-      bridge off (test_Swc_CurrentMonitor_asila); the second current is a shorted switch, which only the relay can stop.
-  - signature: "current_within_request"
-    with_actions: [driver.pedal, plant.overcurrent, bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject, bus.flood]
-    needs_one_of:
-      - {do: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject], with: {id: 769}}
-      - {do: bus.flood, at_most: {id: 769}}
-    reason: *no_current_message
-  - signature: "relay_closed_onto_current"
-    with_actions: [driver.pedal, plant.overcurrent, plant.creep_current, node.kill, node.restart, bus.drop, bus.delay,
-                   bus.corrupt, bus.replay, bus.inject, bus.flood]
-    needs_one_of:
-      - {do: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject], with: {id: 769}}
-      - {do: bus.flood, at_most: {id: 769}}
-    reason: *no_current_message
-  - signature: "relay_closed_onto_short"
-    with_actions: [driver.pedal, plant.overcurrent, plant.creep_current, node.kill, node.restart, bus.drop, bus.delay,
-                   bus.corrupt, bus.replay, bus.inject, bus.flood]
-    needs_one_of:
-      - {do: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject], with: {id: 769}}
-      - {do: bus.flood, at_most: {id: 769}}
-    reason: *no_current_message
-  - signature: "current_within_request"
-    with_actions: [driver.pedal, plant.creep_current]
-    needs_one_of:
-      - {do: plant.creep_current, at_least: {current_ma: 2000}}
-    reason: >-
-      drive-chain.md R37: the SC compares the current with the request by 20 percent, but never by less than 2000 mA. A
-      shorted switch with 2.6 A at a request of 5 percent (1.25 A) stays below that. SSR-SC-011 gives the 2000 mA only
-      for an expected value near zero. Open question to the safety owner.
-  - signature: "drive_torque_lost"
-    with_actions: [driver.pedal, plant.brake_stuck, bus.corrupt, bus.replay, bus.inject, bus.flood]
-    needs_one_of:
-      - {do: [bus.corrupt, bus.replay, bus.inject], with: {id: 256}}
-      - {do: bus.flood, at_most: {id: 256}}
-    reason: >-
-      drive-chain.md R32: the RZC switches the motor off for an invalid Vehicle_State (0x100) and the CVC is not told,
-                   so
-      nothing brakes. SG-002 asks for a controlled stop, SWR-RZC-016 only for motor off. Open question to the safety
-      owner. A flood on 0x100 takes Brake_Command too: then the FZC brakes on its own, except with a stuck brake.
-  - signature: "drive_torque_lost"
-    with_actions: [driver.pedal, plant.battery]
-    needs_one_of: [plant.battery]
-    reason: >-
-      drive-chain.md R33: at critical voltage the RZC stops the motor at once, the CVC learns it from Battery_Status,
-      up to 1 s later. Open question to the safety owner.
+      Accepted risk of safety-decisions.md section 5: two faults, a current sensor that reads low and a creep current.
+      Ends with a second current sensor.
   - signature: "derating_degrades_state"
-    with_actions: [driver.pedal, env.grade, plant.motor_temp, plant.stall, bus.drop, bus.delay, bus.corrupt,
-                   bus.replay, bus.inject,
-                   bus.flood]
+    with_actions: &cold_actions [driver.pedal, plant.motor_temp, plant.sensor_bias]
+    needs_one_of: &cold_sensors
+      - {do: plant.sensor_bias, with: {sensor: motor_temp_dc}, at_most: {offset: -10}}
+    reason: &cold_reason >-
+      Accepted risk of safety-decisions.md section 5: the simulation gives both temperature sensors of the motor one
+      value, so this bias is both of them wrong in the same way. The comparison in the RZC cannot see that.
+  - signature: "overtemperature_cutoff"
+    with_actions: *cold_actions
+    needs_one_of: *cold_sensors
+    reason: *cold_reason
+  - signature: "no_brake_without_command"
+    with_actions: [driver.pedal, env.grade, env.obstacle, plant.sensor_bias]
     needs_one_of:
-      - {do: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.inject], with: {id: 770}}
-      - {do: bus.flood, at_most: {id: 770}}
+      - {do: plant.sensor_bias, with: {sensor: lidar_distance_cm}, at_most: {offset: -5}}
     reason: >-
-      drive-chain.md R34: with Motor_Temperature (0x302) lost the CVC keeps the last derating and stays in RUN. No
-      document says what it has to do. Open question to the safety owner.
-  - signature: "steering_fault_reaction"
-    with_actions: [driver.pedal, plant.steer_stuck, plant.sensor_bias, bus.replay, bus.inject, bus.flood]
-    needs_one_of:
-      - {do: [bus.replay, bus.inject], with: {id: 512}}
-      - {do: bus.flood, at_most: {id: 512}}
-    reason: >-
-      drive-chain.md R35: with forged frames on Steering_Status (0x200) and 0x211 held back the CVC cannot learn of the
-      fault, and it has no reaction to a lost Steering_Status while the heartbeats pass. Open question to the safety
-      owner.
-  - signature: "steering_follows_command"
-    with_actions: [driver.pedal, plant.steer_stuck, plant.brake_stuck, plant.creep_current, plant.overcurrent,
-                   bus.flood]
-    needs_one_of:
-      - {do: bus.flood, at_most: {id: 512}}
-    reason: >-
-      drive-chain.md R35: a flood on Steering_Status (0x200) hides a stuck servo from the CVC. Brake_Command still
-      passes, so the FZC does not brake on its own either. With a lower flood it does, unless the brake is stuck as well,
-      but Motor_Current is lost too and a shorted bridge still drives (R23). Both questions are open to the safety owner.
+      Accepted risk of safety-decisions.md section 5 (SD-05): a lidar that reads too near but inside its range brakes
+      for an obstacle that is not there. The vehicle stops, which is the safe side. Ends with a second distance sensor.
   - signature: "obstacle_braking"
     with_actions: &far_lidar_actions [driver.pedal, env.obstacle, plant.sensor_bias]
     needs_one_of: &far_lidar
-      - {do: plant.sensor_bias, with: {sensor: lidar_distance_cm}, at_least: {offset: 1}, at_most: {offset: 1150}}
+      - {do: plant.sensor_bias, with: {sensor: lidar_distance_cm}, at_least: {offset: 5}, at_most: {offset: 1150}}
     reason: &far_lidar_reason >-
-      drive-chain.md R36: a lidar that reads too far but inside its range hides the obstacle. TSR-020 checks range,
-      signal strength and a stuck value; there is no second distance measurement. Open question to the safety owner.
+      Accepted risk of safety-decisions.md section 5 (SD-05, drive-chain.md R36): a lidar that reads too far but inside
+      its range hides the obstacle. Ends with a second distance sensor.
   - signature: "obstacle_braking_force"
     with_actions: *far_lidar_actions
     needs_one_of: *far_lidar
@@ -188,4 +46,9 @@ findings:
   - signature: "obstacle_emergency_force"
     with_actions: *far_lidar_actions
     needs_one_of: *far_lidar
+    reason: *far_lidar_reason
+  - signature: "no_collision"
+    with_actions: [driver.pedal, env.obstacle, plant.sensor_bias, plant.brake_stuck]
+    needs_one_of:
+      - {do: plant.sensor_bias, with: {sensor: lidar_distance_cm}, at_least: {offset: 25}, at_most: {offset: 1150}}
     reason: *far_lidar_reason

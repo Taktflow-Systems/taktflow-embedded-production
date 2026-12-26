@@ -89,8 +89,15 @@
  * Lidar Constants (ASIL C)
  * ==================================================================== */
 
-#define FZC_LIDAR_WARN_CM              100u    /* Warning zone: <= 100cm */
-#define FZC_LIDAR_BRAKE_CM              50u    /* Braking zone: <= 50cm */
+#define FZC_LIDAR_WARN_CM              100u    /* Warning zone: at least up to 100cm */
+#define FZC_LIDAR_BRAKE_CM              50u    /* Braking zone: at least up to 50cm */
+#define FZC_LIDAR_BRAKE_MAX_CM         400u    /* SD-18: longest braking distance, also with the speed unknown */
+#define FZC_LIDAR_WARN_LEAD_CM          50u    /* SD-18: warning zone starts this far before the braking zone */
+#define FZC_LIDAR_SPEED_LOST_CYCLES     30u    /* SD-18: 300ms of Motor_Status failing E2E, then the speed is unknown */
+
+/* Simulated vehicle, assumptions to be measured: wheel radius 0.08 m, gear 10, so cm/s = rpm * 838 / 10000 */
+#define FZC_VEHICLE_CM_S_PER_10000_RPM 838u
+#define FZC_VEHICLE_STANDSTILL_RPM      30u    /* Below this motor speed the vehicle stands (2.5 cm/s) */
 #define FZC_LIDAR_EMERGENCY_CM          20u    /* Emergency zone: <= 20cm */
 #define FZC_LIDAR_TIMEOUT_MS           100u    /* 100ms frame timeout */
 #define FZC_LIDAR_STUCK_CYCLES          50u    /* 50 identical readings = stuck */
@@ -123,8 +130,8 @@
  * Heartbeat Constants
  * ==================================================================== */
 
-#define FZC_HB_TX_PERIOD_MS            50u    /* TX every 50ms */
-#define FZC_HB_TIMEOUT_MS             150u    /* 3x TX period */
+#define FZC_HB_TX_PERIOD_MS            20u    /* SG-008, SD-02 */
+#define FZC_HB_TIMEOUT_MS              60u    /* 3x TX period */
 #define FZC_HB_MAX_MISS                 3u    /* Consecutive misses before timeout */
 #define FZC_HB_ALIVE_MAX               15u    /* 4-bit alive counter wraps at 15 */
 

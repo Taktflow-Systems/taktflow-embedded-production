@@ -109,9 +109,9 @@ CAN IDs are assigned by safety priority. Lower CAN ID wins arbitration (higher p
 | CAN ID | Message Name | Sender | Receiver(s) | DLC | Cycle (ms) | E2E | ASIL | Data ID |
 |--------|-------------|--------|-------------|-----|-----------|-----|------|---------|
 | 0x001 | EStop_Broadcast | CVC | ALL | 4 | Event (10 ms repeat) | Yes | B | 0x01 |
-| 0x010 | CVC_Heartbeat | CVC | SC, FZC, RZC, ICU | 4 | 50 | Yes | C | 0x02 |
-| 0x011 | FZC_Heartbeat | FZC | SC, CVC, ICU | 4 | 50 | Yes | C | 0x03 |
-| 0x012 | RZC_Heartbeat | RZC | SC, CVC, ICU | 4 | 50 | Yes | C | 0x04 |
+| 0x010 | CVC_Heartbeat | CVC | SC, FZC, RZC, ICU | 4 | 20 | Yes | C | 0x02 |
+| 0x011 | FZC_Heartbeat | FZC | SC, CVC, ICU | 4 | 20 | Yes | C | 0x03 |
+| 0x012 | RZC_Heartbeat | RZC | SC, CVC, ICU | 4 | 20 | Yes | C | 0x04 |
 | 0x013 | SC_Status | SC | ALL (ICU, GW — passive) | 4 | 500 | Simplified* | C | — |
 | 0x100 | Vehicle_State | CVC | FZC, RZC, BCM, ICU | 6 | 10 | Yes | D | 0x05 |
 | 0x101 | Torque_Request | CVC | RZC | 8 | 10 | Yes | D | 0x06 |
@@ -122,7 +122,7 @@ CAN IDs are assigned by safety priority. Lower CAN ID wins arbitration (higher p
 | 0x210 | Brake_Fault | FZC | CVC, SC | 4 | Event | Yes | D | 0x0B |
 | 0x211 | Motor_Cutoff_Req | FZC | CVC | 4 | Event (10 ms repeat) | Yes | D | 0x0C |
 | 0x220 | Lidar_Distance | FZC | CVC, ICU | 8 | 10 | Yes | C | 0x0D |
-| 0x300 | Motor_Status | RZC | CVC, SC, ICU | 8 | 20 | Yes | D | 0x0E |
+| 0x300 | Motor_Status | RZC | CVC, FZC, SC, ICU | 8 | 20 | Yes | D | 0x0E |
 | 0x301 | Motor_Current | RZC | SC, CVC, ICU | 8 | 10 | Yes | C | 0x0F |
 | 0x302 | Motor_Temperature | RZC | CVC, ICU | 6 | 100 | Yes | A | 0x00 |
 | 0x303 | Battery_Status | RZC | CVC, ICU | 4 | 1000 | No | QM | -- |
@@ -230,7 +230,7 @@ All signals use **little-endian** (Intel) byte order. Bit numbering follows the 
 | E2E_CRC8 | 8 | 8 | 1 | 0 | -- | 0 | 255 | 0xFF | CRC-8 |
 | VehicleState | 16 | 4 | 1 | 0 | enum | 0 | 5 | 0 | 0=INIT..5=SHUTDOWN |
 | FaultMask | 20 | 12 | 1 | 0 | bitmask | 0 | 4095 | 0 | Active fault bitmask (12-bit) |
-| TorqueLimit | 32 | 8 | 1 | 0 | % | 0 | 100 | 0 | Max torque allowed |
+| TorqueRequest | 32 | 8 | 1 | 0 | % | 0 | 100 | 0 | Torque request |
 | SpeedLimit | 40 | 8 | 1 | 0 | % | 0 | 100 | 0 | Max speed allowed |
 
 ### 6.6 Torque_Request (0x101) -- DLC 8
@@ -454,13 +454,15 @@ All signals use **little-endian** (Intel) byte order. Bit numbering follows the 
 
 | Signal | Start Bit | Length | Factor | Offset | Unit | Min | Max | Init | Description |
 |--------|-----------|--------|--------|--------|------|-----|-----|------|-------------|
-| DTC_Number | 0 | 16 | 1 | 0 | -- | 0 | 65535 | 0 | DTC code per SAE J2012 |
-| DTC_Status | 16 | 8 | 1 | 0 | -- | 0 | 255 | 0 | ISO 14229 status byte |
-| ECU_Source | 24 | 8 | 1 | 0 | -- | 0 | 7 | 0 | 1=CVC,2=FZC,3=RZC,4=SC,5=BCM,6=ICU,7=TCU |
-| OccurrenceCount | 32 | 8 | 1 | 0 | -- | 0 | 255 | 0 | Occurrence counter |
-| FreezeFrame0 | 40 | 8 | 1 | 0 | -- | 0 | 255 | 0 | Freeze-frame byte 0 (context-dependent) |
-| FreezeFrame1 | 48 | 8 | 1 | 0 | -- | 0 | 255 | 0 | Freeze-frame byte 1 |
-| FreezeFrame2 | 56 | 8 | 1 | 0 | -- | 0 | 255 | 0 | Freeze-frame byte 2 |
+| DTC_Number | 0 | 24 | 1 | 0 | -- | 0 | 16777215 | 0 | DTC code per SAE J2012, bytes 0 to 2, high byte first |
+| DTC_Status | 24 | 8 | 1 | 0 | -- | 0 | 255 | 0 | ISO 14229 status byte |
+| ECU_Source | 32 | 8 | 1 | 0 | -- | 0 | 7 | 0 | 1=CVC,2=FZC,3=RZC,4=SC,5=BCM,6=ICU,7=TCU |
+| OccurrenceCount | 40 | 8 | 1 | 0 | -- | 0 | 255 | 0 | Occurrence counter |
+| FreezeFrame0 | 48 | 8 | 1 | 0 | -- | 0 | 255 | 0 | Freeze-frame byte 0 (context-dependent) |
+| FreezeFrame1 | 56 | 8 | 1 | 0 | -- | 0 | 255 | 0 | Freeze-frame byte 1 |
+
+**Changed 2026-12-25 (SD-26)**: 16 bit codes to 24 bit; the other signals moved up by one byte as in the DBC. Review
+of the new text by the safety owner is open.
 
 ### 6.24 UDS Messages (0x7DF, 0x7E0-0x7EA)
 
@@ -550,12 +552,15 @@ payload[1] = crc;
 | 0x103 | 0x08 | 100 | 1 | Max braking (100%) |
 | 0x200 | 0x09 | 60 | 1 | Last valid angle, then center |
 | 0x201 | 0x0A | 60 | 1 | Last valid position, then 100% brake |
-| 0x210 | 0x0B | Event | 1 | No safe default (event msg) |
-| 0x211 | 0x0C | Event | 1 | No safe default (event msg) |
+| 0x210 | 0x0B | Event | 3 | No safe default (event msg) |
+| 0x211 | 0x0C | Event | 3 | No safe default (event msg) |
 | 0x220 | 0x0D | 30 | 1 | Distance = 0 cm (emergency assumed) |
 | 0x300 | 0x0E | 60 | 1 | Motor assumed disabled |
 | 0x301 | 0x0F | 30 | 1 | Current = 0 (motor assumed disabled) |
-| 0x302 | 0x00 | 300 | 1 | Last valid temp, then max derating |
+| 0x302 | 0x00 | 300 | 1 | CVC goes to DEGRADED |
+
+**Changed 2026-12-25 (SD-08, SD-22)**: event windows of 3 for 0x210 and 0x211; a lost 0x302 gives DEGRADED. Review of
+the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-CAN-011 -->
 **HITL Review (An Dao) -- Reviewed: 2026-02-26:** E2E timeout values are well-calibrated to each message's cycle time: 3x cycle for 10 ms messages (30 ms timeout), 3x for 20 ms messages (60 ms), 4x for 50 ms heartbeats (200 ms), 3x for 100 ms temperature (300 ms). The 50 ms E-stop timeout is tight (5x the 10 ms repeat cycle) which is correct for an emergency message. Safe default values are well-chosen and fail-safe: E-stop assumed active (safest), zero torque, return-to-center steering, max braking, distance=0 (emergency assumed), motor disabled. The Max Alive Delta of 1 across all messages means any single missed or repeated alive counter increment triggers E2E failure -- this is the strictest possible setting. Per SYS-032. **Why:** Safe default values must always drive the system toward the defined safe state (motor off, brakes applied, steering centered). The choices here are consistent with the system safety concept. **Tradeoff:** Max Alive Delta of 1 provides the fastest detection of message loss/repetition but is intolerant of any timing jitter -- a single late message triggers E2E warning. Delta of 2 would provide more jitter tolerance at the cost of slower detection. **Alternative:** Adaptive timeout (shorter timeout at higher vehicle speed) would provide tighter safety response when it matters most, but adds complexity to the E2E configuration.
@@ -606,9 +611,9 @@ Total bits per frame = 47 + (8 * DLC). Including worst-case bit stuffing (1 stuf
 | CAN ID | Name | DLC | Cycle (ms) | Bits/frame | Frames/s | Bits/s |
 |--------|------|-----|-----------|------------|----------|--------|
 | 0x001 | EStop (event, worst-case assume active) | 4 | 10 | 95 | 100 | 9,500 |
-| 0x010 | CVC Heartbeat | 4 | 50 | 95 | 20 | 1,900 |
-| 0x011 | FZC Heartbeat | 4 | 50 | 95 | 20 | 1,900 |
-| 0x012 | RZC Heartbeat | 4 | 50 | 95 | 20 | 1,900 |
+| 0x010 | CVC Heartbeat | 4 | 20 | 95 | 50 | 4,750 |
+| 0x011 | FZC Heartbeat | 4 | 20 | 95 | 50 | 4,750 |
+| 0x012 | RZC Heartbeat | 4 | 20 | 95 | 50 | 4,750 |
 | 0x100 | Vehicle State | 6 | 10 | 115 | 100 | 11,500 |
 | 0x101 | Torque Request | 8 | 10 | 135 | 100 | 13,500 |
 | 0x102 | Steer Command | 8 | 10 | 135 | 100 | 13,500 |
@@ -629,20 +634,23 @@ Total bits per frame = 47 + (8 * DLC). Including worst-case bit stuffing (1 stuf
 | 0x402 | Door Lock (event, 1/s) | 2 | 1000 | 75 | 1 | 75 |
 | 0x500 | DTC Broadcast (event, 1/s) | 8 | 1000 | 135 | 1 | 135 |
 | | | | | | | |
-| | **Total (worst-case)** | | | | | **119,895** |
+| | **Total (worst-case)** | | | | | **128,445** |
+
+**Changed 2026-12-25 (SD-02)**: heartbeats 50 ms to 20 ms, total 119,895 to 128,445 bits/s. Review of the new text by
+the safety owner is open.
 
 ### 8.3 Bus Utilization Summary
 
 | Metric | Value |
 |--------|-------|
 | Total bus bandwidth | 500,000 bits/s |
-| Worst-case bus load (all messages, E-stop active) | 119,895 bits/s |
-| **Worst-case utilization** | **24.0%** |
-| Typical bus load (E-stop inactive, events rare) | ~110,000 bits/s |
-| **Typical utilization** | **22.0%** |
+| Worst-case bus load (all messages, E-stop active) | 128,445 bits/s |
+| **Worst-case utilization** | **25.7%** |
+| Typical bus load (E-stop inactive, events rare) | ~118,500 bits/s |
+| **Typical utilization** | **23.7%** |
 | Design target | < 50% |
 | ASIL D budget (safety messages only) | < 30% |
-| Safety message load only (0x001-0x302) | ~117,400 bits/s = 23.5% |
+| Safety message load only (0x001-0x302) | ~125,950 bits/s = 25.2% |
 | Remaining capacity for expansion | ~380,000 bits/s (76%) |
 
 **Assessment**: Bus load is well within the 50% design target and the 30% ASIL D safety budget. Significant headroom exists for adding messages during development.
@@ -662,9 +670,9 @@ Time (ms)   0    10   20   30   40   50   60   70   80   90   100
             |    |    |    |    |    |    |    |    |    |    |
 0x001 E-stp [----only when active, 10ms repeat-----------------]
             |    |    |    |    |    |    |    |    |    |    |
-0x010 CVC-HB     .    .    .    .   X    .    .    .    .   X
-0x011 FZC-HB     .    .    .    .   X    .    .    .    .   X
-0x012 RZC-HB     .    .    .    .   X    .    .    .    .   X
+0x010 CVC-HB     .    X    .    X    .    X    .    X    .    X
+0x011 FZC-HB     .    X    .    X    .    X    .    X    .    X
+0x012 RZC-HB     .    X    .    X    .    X    .    X    .    X
             |    |    |    |    |    |    |    |    |    |    |
 0x100 State X    X    X    X    X    X    X    X    X    X    X
 0x101 Torq  X    X    X    X    X    X    X    X    X    X    X
@@ -712,7 +720,7 @@ Time within 10ms slot:
 | Message | Cycle | Max frames ahead | Max latency | Budget |
 |---------|-------|-----------------|-------------|--------|
 | 0x001 E-Stop | Event | 0 (highest priority) | 0.27 ms (1 frame) | 1 ms |
-| 0x010-0x012 Heartbeat | 50 ms | 4 (control msgs) | 1.4 ms | 5 ms |
+| 0x010-0x012 Heartbeat | 20 ms | 4 (control msgs) | 1.4 ms | 5 ms |
 | 0x100-0x103 Control | 10 ms | 0-3 (same group) | 1.1 ms | 1 ms |
 | 0x200-0x201 Status | 20 ms | 7 | 2.0 ms | 5 ms |
 | 0x301 Current | 10 ms | 6 | 1.7 ms | 5 ms |
@@ -755,7 +763,7 @@ All worst-case latencies are well within their respective budgets.
 | CAN ID | Name | DLC | Cycle | E2E | Data ID |
 |--------|------|-----|-------|-----|---------|
 | 0x001 | EStop_Broadcast | 4 | Event/10 ms | Yes | 0x01 |
-| 0x010 | CVC_Heartbeat | 4 | 50 ms | Yes | 0x02 |
+| 0x010 | CVC_Heartbeat | 4 | 20 ms | Yes | 0x02 |
 | 0x100 | Vehicle_State | 6 | 10 ms | Yes | 0x05 |
 | 0x101 | Torque_Request | 8 | 10 ms | Yes | 0x06 |
 | 0x102 | Steer_Command | 8 | 10 ms | Yes | 0x07 |
@@ -767,7 +775,7 @@ All worst-case latencies are well within their respective budgets.
 
 | CAN ID | Name | DLC | Cycle | E2E | Data ID |
 |--------|------|-----|-------|-----|---------|
-| 0x011 | FZC_Heartbeat | 4 | 50 ms | Yes | 0x03 |
+| 0x011 | FZC_Heartbeat | 4 | 20 ms | Yes | 0x03 |
 | 0x200 | Steering_Status | 8 | 20 ms | Yes | 0x09 |
 | 0x201 | Brake_Status | 8 | 20 ms | Yes | 0x0A |
 | 0x210 | Brake_Fault | 4 | Event | Yes | 0x0B |
@@ -779,7 +787,7 @@ All worst-case latencies are well within their respective budgets.
 
 | CAN ID | Name | DLC | Cycle | E2E | Data ID |
 |--------|------|-----|-------|-----|---------|
-| 0x012 | RZC_Heartbeat | 4 | 50 ms | Yes | 0x04 |
+| 0x012 | RZC_Heartbeat | 4 | 20 ms | Yes | 0x04 |
 | 0x300 | Motor_Status | 8 | 20 ms | Yes | 0x0E |
 | 0x301 | Motor_Current | 8 | 10 ms | Yes | 0x0F |
 | 0x302 | Motor_Temperature | 6 | 100 ms | Yes | 0x00 |
@@ -828,7 +836,7 @@ The ICU listens to all messages on the bus for dashboard display purposes. No CA
 | SYS Requirement | CAN Messages |
 |----------------|-------------|
 | SYS-001 (Dual pedal sensing) | 0x101 (TorqueRequest.PedalPosition1/2) |
-| SYS-004 (Motor torque control) | 0x101 (TorqueRequest), 0x100 (VehicleState.TorqueLimit) |
+| SYS-004 (Motor torque control) | 0x101 (TorqueRequest), 0x100 (VehicleState.TorqueRequest) |
 | SYS-010 (Steering command) | 0x102 (SteerCommand) |
 | SYS-011 (Steering feedback) | 0x200 (SteeringStatus) |
 | SYS-014 (Brake command) | 0x103 (BrakeCommand) |

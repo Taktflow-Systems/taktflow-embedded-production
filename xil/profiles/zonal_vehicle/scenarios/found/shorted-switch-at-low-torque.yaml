@@ -3,6 +3,7 @@ name: found-shorted-switch-at-low-torque
 notes: >-
   Campaign 005, faa656025cc1d29c. At a request of 5 percent (1.25 A) a shorted switch drives 2.6 A. The Safety
   Controller allows 2 A of difference and does not open the relay (drive-chain.md R37).
+  Solved by SD-03.
 verifies: [FSR-022]
 duration_ms: 9000
 steps:

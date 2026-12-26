@@ -51,9 +51,6 @@
 /** Alive counter mask (4-bit, bits [3:0] of byte[1]) */
 #define FZC_COM_ALIVE_MASK         0x0Fu
 
-/** Heartbeat TX period in 10ms cycles: 50ms / 10ms = 5 */
-#define FZC_COM_HB_PERIOD_CYCLES   5u
-
 /** Safe default: brake 100% on E2E failure */
 #define FZC_COM_SAFE_BRAKE_PCT     100u
 
@@ -77,9 +74,6 @@ static uint8  FzcCom_RxAliveEstop;
 static uint8  FzcCom_RxAliveVehState;
 static uint8  FzcCom_RxAliveBrakeCmd;
 static uint8  FzcCom_RxAliveSteerCmd;
-
-/** Heartbeat TX cycle counter */
-static uint8  FzcCom_HbCycleCount;
 
 /** Event-driven TX pending flag (lidar only — brake/motor are cyclic) */
 static uint8  FzcCom_TxPendLidarWarn;
@@ -137,7 +131,6 @@ void Swc_FzcCom_Init(void)
     FzcCom_RxAliveVehState  = 0xFFu;
     FzcCom_RxAliveBrakeCmd  = 0xFFu;
     FzcCom_RxAliveSteerCmd  = 0xFFu;
-    FzcCom_HbCycleCount     = 0u;
     FzcCom_TxPendLidarWarn  = FALSE;
     /* A brake fault sent before a reset is still held by the CVC: 0x210 has no reception timeout */
     FzcCom_FaultRelease     = FZC_COM_RELEASE_CYCLES;

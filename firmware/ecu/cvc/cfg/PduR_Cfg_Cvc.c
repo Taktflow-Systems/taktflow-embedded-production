@@ -42,7 +42,6 @@ static const PduR_RoutingTableType cvc_pdur_routing[] = {
     { CVC_COM_RX_XCP_RESP_RZC,  PDUR_DEST_COM,  CVC_COM_RX_XCP_RESP_RZC },   /* 0x555 XCP_Resp_RZC */
     { CVC_COM_RX_XCP_REQ_SC,  PDUR_DEST_XCP,  CVC_COM_RX_XCP_REQ_SC },   /* 0x556 XCP_Req_SC → XCP */
     { CVC_COM_RX_XCP_RESP_SC,  PDUR_DEST_COM,  CVC_COM_RX_XCP_RESP_SC },   /* 0x557 XCP_Resp_SC */
-    { CVC_COM_RX_UDS_RESP_TCU,  PDUR_DEST_COM,  CVC_COM_RX_UDS_RESP_TCU },   /* 0x644 UDS_Resp_TCU */
     { CVC_COM_RX_UDS_FUNC_REQUEST,  PDUR_DEST_CANTP,  CVC_COM_RX_UDS_FUNC_REQUEST },   /* 0x7DF UDS_Func_Request → CanTp (UDS functional) */
     { CVC_COM_RX_UDS_PHYS_REQ_CVC,  PDUR_DEST_CANTP,  CVC_COM_RX_UDS_PHYS_REQ_CVC },   /* 0x7E0 UDS_Phys_Req_CVC → CanTp (UDS) */
     { CVC_COM_RX_UDS_PHYS_REQ_FZC,  PDUR_DEST_COM,  CVC_COM_RX_UDS_PHYS_REQ_FZC },   /* 0x7E1 UDS_Phys_Req_FZC */
@@ -50,6 +49,7 @@ static const PduR_RoutingTableType cvc_pdur_routing[] = {
     { CVC_COM_RX_UDS_PHYS_REQ_TCU,  PDUR_DEST_COM,  CVC_COM_RX_UDS_PHYS_REQ_TCU },   /* 0x7E3 UDS_Phys_Req_TCU */
     { CVC_COM_RX_UDS_RESP_FZC,  PDUR_DEST_COM,  CVC_COM_RX_UDS_RESP_FZC },   /* 0x7E9 UDS_Resp_FZC */
     { CVC_COM_RX_UDS_RESP_RZC,  PDUR_DEST_COM,  CVC_COM_RX_UDS_RESP_RZC },   /* 0x7EA UDS_Resp_RZC */
+    { CVC_COM_RX_UDS_RESP_TCU,  PDUR_DEST_COM,  CVC_COM_RX_UDS_RESP_TCU },   /* 0x7EB UDS_Resp_TCU */
 };
 
 /* ==================================================================

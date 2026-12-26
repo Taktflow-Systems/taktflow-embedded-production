@@ -709,7 +709,7 @@ class Dbc2Arxml:
             except (TypeError, ValueError) as exc:
                 self._fail(
                     "DBC001", "DBC message '%s' attribute 'GenMsgCycleTime'" % msg.name,
-                    "value is not an integer", exc,
+                    "value is not integer milliseconds", exc,
                 )
             send_type = str(
                 self._message_attr(msg, "GenMsgSendType", "noMsgSendType")

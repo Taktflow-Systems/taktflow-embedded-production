@@ -114,8 +114,21 @@ _OPERATORS: dict[str, Callable[[float, Any], bool]] = {
     "abs_le": lambda value, limit: abs(value) <= limit}
 
 
+class _Curve:
+    """A distance that depends on a signal: {of, poly: [c0, c1, c2], min, max} of its absolute value."""
+
+    def __init__(self, spec: Any, ctx: Context, where: str):
+        check_keys(spec, {"of", "poly", "min", "max"}, set(), where)
+        self.key, self.poly = ctx.signal(spec["of"], where), tuple(spec["poly"])
+        self.low, self.high = spec["min"], spec["max"]
+
+    def __call__(self, x: float) -> float:
+        value = sum(factor * abs(x) ** power for power, factor in enumerate(self.poly))
+        return min(self.high, max(self.low, value))
+
+
 class Condition:
-    """{signal, [minus,] <operator>}, {any: [...]} or {all: [...]}. eval gives None while nothing is known."""
+    """{signal, [minus | minus_curve,] <operator>}, {any: [...]} or {all: [...]}. eval gives None while unknown."""
 
     def __init__(self, spec: Any, ctx: Context, where: str):
         self.join = next((key for key in ("any", "all") if isinstance(spec, Mapping) and key in spec), None)
@@ -124,8 +137,8 @@ class Condition:
             self.parts = [Condition(part, ctx, where) for part in spec[self.join]]
             self.watch: tuple[str, ...] = tuple(dict.fromkeys(key for part in self.parts for key in part.watch))
             return
-        check_keys(spec, {"signal"}, set(_OPERATORS) | {"minus"}, where)
-        names = [key for key in spec if key not in ("signal", "minus")]
+        check_keys(spec, {"signal"}, set(_OPERATORS) | {"minus", "minus_curve"}, where)
+        names = [key for key in spec if key not in ("signal", "minus", "minus_curve")]
         if len(names) != 1:
             raise RuleError(f"{where}: needs exactly one of {sorted(_OPERATORS)}")
         self.parts = []
@@ -135,7 +148,8 @@ class Condition:
         self.wanted = ([ctx.value(self.key, item, where) for item in raw] if names[0] == "in"
                        else ctx.value(self.key, raw, where))
         self.minus = ctx.signal(spec["minus"], where) if "minus" in spec else None
-        self.watch = (self.key, self.minus) if self.minus else (self.key,)
+        self.curve = _Curve(spec["minus_curve"], ctx, where) if "minus_curve" in spec else None
+        self.watch = tuple(k for k in (self.key, self.minus, self.curve.key if self.curve else None) if k)
 
     def eval(self, values: Mapping[str, float]) -> bool | None:
         if self.join:
@@ -143,9 +157,13 @@ class Condition:
             decides = self.join == "any"
             return decides if decides in results else None if None in results else not decides
         value = values.get(self.key)
-        if value is None or (self.minus and self.minus not in values):
+        if value is None or any(key not in values for key in self.watch):
             return None
-        return self.test(value - values[self.minus] if self.minus else value, self.wanted)
+        if self.minus:
+            value -= values[self.minus]
+        if self.curve:
+            value -= self.curve(values[self.curve.key])
+        return self.test(value, self.wanted)
 
 
 class Excuser:
@@ -156,6 +174,7 @@ class Excuser:
         self.messages, self.actions, self.protected = ctx.messages, actions, protected
         self.boot_us, self.settle_us = ctx.boot_ms * 1000, ctx.settle_ms * 1000
         self.until: dict[str, int] = {}
+        self.booted: dict[str, int] = {}  # message -> when its sender has started again
         self.delays: list[tuple[int, int, list[str]]] = []  # end, ms, messages
 
     def feed(self, item: Frame | Event) -> list[str]:
@@ -170,13 +189,18 @@ class Excuser:
         for name in names:
             recover = 2 * self.messages[name].period_ms * 1000
             if action == "node.restart":
-                end = item.t_us + int(args.get("off_ms") or 0) * 1000 + self.boot_us + recover
+                self.booted[name] = item.t_us + int(args.get("off_ms") or 0) * 1000 + self.boot_us
+                end = self.booted[name] + recover
             elif not for_us:
                 end = _FOREVER
             else:
                 end = item.t_us + for_us + recover
                 if action == "node.kill":
                     end += self.boot_us
+                    self.booted[name] = end - recover
+                elif action == "node.freeze":  # a freeze during the start leaves the rest of the start for later
+                    end += max(self.booted.get(name, 0) - item.t_us, 0)
+                    self.booted[name] = end - recover
                 elif action == "bus.flood":
                     end += self.settle_us
                 elif action == "bus.delay":
@@ -253,7 +277,8 @@ class Combination:
     """Stimuli that are all in force at once, for example two independent faults: {all: [rows], while_first}.
 
     A row is {stimulus: name or list, with, not_with, min_for_ms, back_ms, max_freeze_ms}. A killed or restarted
-    node is back boot_ms after its outage, and back_ms after that when it needs longer to supervise again.
+    node is back boot_ms after its outage, and back_ms after that when it needs longer to supervise again. A plant
+    fault with back_ms ends that much later, for example for the way of a servo.
     max_freeze_ms ends a freeze row there, for example when a watchdog has taken over.
     while_first: the first row says how long it lasts; the others only have to overlap it at some time."""
 
@@ -290,6 +315,8 @@ class Combination:
         if _one_frame(action, args):
             return t_us + self.settle_us
         end = t_us + for_ms * 1000 + (back if action == "node.kill" else self.settle_us) if for_ms else _FOREVER
+        if for_ms and action.startswith("plant."):
+            end += row.get("back_ms", 0) * 1000
         if action == "node.freeze" and row.get("max_freeze_ms") is not None:
             end = min(end, t_us + row.get("max_freeze_ms") * 1000)
         return end
@@ -416,10 +443,10 @@ class Transition(Rule):
 
 
 class Excuses:
-    """excused_by: Rows with recovery_ms, bounded_by (only samples at that value), widened_by, claim."""
+    """excused_by: Rows with recovery_ms, bounded_by (only samples at that value), widened_by, claim, only_if."""
 
     def __init__(self, specs: Sequence[Any], ctx: Context, where: str, settle_us: int):
-        extra = {"recovery_ms", "bounded_by", "widened_by", "claim", "min_for_ms", "until_power_cycle"}
+        extra = {"recovery_ms", "bounded_by", "widened_by", "claim", "min_for_ms", "until_power_cycle", "only_if"}
         self.rows = [Row(spec, ctx, where, extra) for spec in specs]
         self.boot_us, self.settle_us = ctx.boot_ms * 1000, settle_us
         self.bounds: dict[int, tuple[str, str, float]] = {}
@@ -427,7 +454,10 @@ class Excuses:
             if row.get("bounded_by"):
                 bound = check_keys(row.get("bounded_by"), {"signal", "argument", "margin"}, set(), where)
                 self.bounds[index] = (ctx.signal(bound["signal"], where), bound["argument"], bound["margin"])
-        self.watch = tuple(dict.fromkeys(bound[0] for bound in self.bounds.values()))
+        self.conditions = {index: Condition(row.get("only_if"), ctx, where)
+                           for index, row in enumerate(self.rows) if row.get("only_if")}
+        self.watch = tuple(dict.fromkeys([bound[0] for bound in self.bounds.values()]
+                                         + [key for condition in self.conditions.values() for key in condition.watch]))
         self.values: dict[str, float] = {}
         self.ends: dict[int, tuple[int, Any]] = {}  # row -> end, and the value of its argument
         self.nodes: dict[int, str] = {}  # row -> the node whose power cycle ends it
@@ -475,6 +505,8 @@ class Excuses:
 
     def covers(self, t_us: int) -> bool:
         for index, _, value in self.active(t_us):
+            if index in self.conditions and not self.conditions[index].eval(self.values):
+                continue
             if index not in self.bounds or value is None:
                 return True
             signal, _, margin = self.bounds[index]
@@ -1074,13 +1106,19 @@ class CycleTime(PerMessage):
     """Each cyclic message appears and keeps its period. A "world" event names the nodes; without one all count.
 
     late_intervals in that event is what a world on wall-clock time allows its host per message: count or share
-    of the intervals, whichever is more, none longer than max_ms. Simulated time allows none."""
+    of the intervals, whichever is more, none longer than max_ms. Simulated time allows none.
+    early_on_change names signals whose change is told at once: that frame may come early, never late."""
 
     REQUIRED = {"tolerance_pct", "slack_ms", "startup_ms"}
-    OPTIONAL = {"ignore", "only"}
+    OPTIONAL = {"ignore", "only", "early_on_change"}
 
     def setup(self, spec, ctx, where):
         self.only = frozenset(ctx.message(name, where).name for name in spec.get("only", []))
+        keys = [ctx.signal(name, where) for name in spec.get("early_on_change", [])]
+        self.at_once = {key.split(".")[0]: key for key in keys}
+        self.told: dict[str, Any] = {}
+        self.changed: set[str] = set()  # messages whose last frame told a change
+        self.early: set[str] = set()  # messages whose last frame came early for that reason
         super().setup(spec, ctx, where)
         self.share, self.slack_us = spec["tolerance_pct"] / 100, spec["slack_ms"] * 1000
         self.startup_us = spec["startup_ms"] * 1000
@@ -1096,7 +1134,16 @@ class CycleTime(PerMessage):
         if isinstance(item, Event) and item.kind == "world":
             self.nodes = frozenset(str(node).lower() for node in item.data.get("nodes", ()))
             self.allowed = item.data.get("late_intervals", {})
+        elif isinstance(item, Frame) and not from_test(item) and item.id in self.messages:
+            self._note_change(self.messages[item.id].name, signals or {})
         super().feed(item, signals)
+
+    def _note_change(self, name: str, signals: Mapping[str, Any]) -> None:
+        value = signals.get(self.at_once.get(name))
+        self.changed.discard(name)
+        if value is not None and value != self.told.setdefault(name, value):
+            self.changed.add(name)
+            self.told[name] = value
 
     def selects(self, info):
         return info.cyclic and info.period_ms > 0 and (not self.only or info.name in self.only)
@@ -1117,6 +1164,9 @@ class CycleTime(PerMessage):
         since, seen = self._counted_from(name, last), last
         if since != last:
             low, last = 0, since  # after a disturbance only the wait for the next frame counts
+        if name in self.changed and name not in self.early:
+            low = 0  # twice in a row is no single change any more
+        (self.early.add if low == 0 and t - last < self._bounds(info)[0] else self.early.discard)(name)
         previous, self.before[name] = self.before.get(name), seen
         # On a late host the frame after a late one comes early: both together still cover two periods.
         if self.allowed and t - last < low and previous is not None and t - previous >= 2 * low:
@@ -1258,12 +1308,15 @@ class Sender(PerMessage):
 
 
 class UpperBound(Rule):
-    """|signal| stays below scale * limit_signal + margin. The largest limit of the last delay_ms counts."""
+    """|signal| stays below scale * limit_signal + margin, margin_share of the expected value when that is more.
+
+    The largest limit of the last delay_ms counts."""
 
     REQUIRED = {"signal", "limit_signal", "scale", "margin", "hold_ms", "delay_ms"}
-    OPTIONAL = {"armed_when", "unless"}
+    OPTIONAL = {"armed_when", "unless", "margin_share"}
 
     def setup(self, spec, ctx, where):
+        self.share = spec.get("margin_share", 0)
         self.armed = Condition(spec["armed_when"], ctx, where) if "armed_when" in spec else None
         self.unless = _AnyOf(spec["unless"], ctx, where) if "unless" in spec else None
         self.state: dict[str, float] = {}
@@ -1290,7 +1343,8 @@ class UpperBound(Rule):
             self.history.popleft()
         if not sample(item, signals, (self.key,), self.values) or not self.history:
             return
-        limit = self.scale * max(value for _, value in self.history) + self.margin
+        expected = self.scale * max(value for _, value in self.history)
+        limit = expected + max(self.margin, self.share * expected)
         if (self.armed and not self.armed.eval(self.state)) or (self.unless and self.unless.until(t) is not None):
             self.since, self.skipped = None, True
             return
@@ -1504,7 +1558,162 @@ class SwitchedOn(Rule):
         return [self.verdict(Status.PASS, t_us, f"closed {self.closed} times, nothing forbidden")]
 
 
-KINDS: dict[str, type[Rule]] = {"switched_on": SwitchedOn, "transition": Transition,
+class Approach(Rule):
+    """An obstacle that appears at a distance from which the vehicle can stop must not be reached.
+
+    Stimulus `appears` gives its distance (argument `distance_m`); it counts when at least the curve of the speed
+    of that moment plus margin_m. Failure: obstacle <= contact_m while faster than contact_speed. blind: a sensor
+    offset of at least `least` that keeps the obstacle within range explains it (SD-05)."""
+
+    REQUIRED = {"obstacle", "speed", "appears", "distance", "margin_m", "contact_m", "contact_speed"}
+    OPTIONAL = {"excused_by", "unless", "blind"}
+
+    def setup(self, spec, ctx, where):
+        self.obstacle = ctx.signal(spec["obstacle"], where)
+        self.speed = ctx.signal(spec["speed"], where)
+        self.action = spec["appears"]
+        self.curve = _Curve(spec["distance"], ctx, where)
+        self.margin, self.contact, self.moving = spec["margin_m"], spec["contact_m"], spec["contact_speed"]
+        self.excuses = Excuses(spec.get("excused_by", []), ctx, where, 0)
+        self.unless = _AnyOf(spec["unless"], ctx, where) if "unless" in spec else None
+        self.blind = None
+        if "blind" in spec:
+            row = check_keys(spec["blind"], {"stimulus", "with", "argument", "per_m", "range", "least"}, set(), where)
+            self.blind = row
+        self.offsets: list[tuple[int, float]] = []  # end, offset of a sensor that reads farther
+        self.values: dict[str, float] = {}
+        self.armed: float | None = None  # distance at which the obstacle appeared
+        self.judged, self.seen, self.bad = 0, False, None
+
+    def _track(self, item):
+        if not isinstance(item, Event) or item.kind != "stimulus":
+            return
+        action, args = item.data.get("action"), item.data.get("args") or {}
+        for_us = int(item.data.get("for_ms") or 0) * 1000
+        blind = self.blind
+        if blind and action == blind["stimulus"] and all(args.get(k) == v for k, v in blind["with"].items()):
+            self.offsets.append((item.t_us + for_us if for_us else _FOREVER, args.get(self.blind["argument"], 0)))
+        if action == self.action and self.speed in self.values:
+            distance = args.get("distance_m", 0)
+            far = distance >= self.curve(self.values[self.speed]) + self.margin
+            self.armed = distance if far else None
+            self.judged += far
+
+    def _explained(self, t_us: int) -> bool:
+        if self.excuses.covers(t_us) or (self.unless and self.unless.until(t_us) is not None):
+            return True
+        return any(end > t_us and self.blind["least"] <= offset <= self.blind["range"] - self.armed * self.blind["per_m"]
+                   for end, offset in self.offsets)
+
+    def feed(self, item, signals):
+        self.excuses.feed(item, signals)
+        if self.unless:
+            self.unless.feed(item)
+        self._track(item)
+        if not sample(item, signals, (self.obstacle, self.speed), self.values):
+            return
+        self.seen = True
+        if self.armed is None or self.obstacle not in self.values or self.speed not in self.values:
+            return
+        distance, speed = self.values[self.obstacle], abs(self.values[self.speed])
+        if distance <= self.contact and speed > self.moving and self.bad is None and not self._explained(item.t_us):
+            self.bad = self.verdict(Status.FAIL, item.t_us, f"reached an obstacle that appeared at {self.armed} m",
+                                    evidence=dict(self.values, appeared_m=self.armed))
+
+    def finish(self, t_us):
+        if self.bad:
+            return [self.bad]
+        if not self.seen:
+            return [self.verdict(Status.INCONCLUSIVE, t_us, "obstacle and speed were never seen")]
+        if not self.judged:
+            return [self.verdict(Status.NOT_APPLICABLE, t_us, "no obstacle appeared far enough to stop")]
+        closing = self.armed is not None and abs(self.values.get(self.speed, 0)) > self.moving
+        if closing and self.values.get(self.obstacle, self.armed) < self.armed:
+            return [self.verdict(Status.INCONCLUSIVE, t_us, "the run ended while approaching")]
+        return [self.verdict(Status.PASS, t_us, f"{self.judged} obstacles not reached")]
+
+
+class UntilReleased(Rule):
+    """While trigger holds, and after it until the release stimulus, require holds (settle_ms to get there).
+
+    release: {stimulus, argument, below}; a for_ms of that stimulus ends its value at 0, which releases too.
+    excused_by: stimuli that show old or no values of the required signal, see Excuses."""
+
+    REQUIRED = {"trigger", "release", "require", "settle_ms"}
+    OPTIONAL = {"reset_nodes", "excused_by"}
+
+    def setup(self, spec, ctx, where):
+        self.trigger, self.require = Condition(spec["trigger"], ctx, where), Condition(spec["require"], ctx, where)
+        row = check_keys(spec["release"], {"stimulus", "argument", "below"}, set(), where)
+        self.action, self.argument, self.below = row["stimulus"], row["argument"], row["below"]
+        self.settle_us, self.nodes = spec["settle_ms"] * 1000, frozenset(spec.get("reset_nodes", ()))
+        self.excuses = Excuses(spec.get("excused_by", []), ctx, where, ctx.settle_ms * 1000)
+        self.values: dict[str, float] = {}
+        self.active_since, self.latched_since, self.releases_at = None, None, None  # trigger true; not yet released
+        self.entered, self.checked, self.bad, self.seen = 0, 0, None, False
+        self.pressed = False  # a pedal nobody pressed is released
+
+    def _stimulus(self, item):
+        args = item.data.get("args") or {}
+        if item.data.get("action") in _POWER_CYCLES and args.get("node") in self.nodes:
+            self.active_since, self.latched_since, self.releases_at = None, None, None
+        if item.data.get("action") != self.action:
+            return
+        pressed = args.get(self.argument, 0) >= self.below
+        for_us = int(item.data.get("for_ms") or 0) * 1000
+        self.releases_at = item.t_us + for_us if pressed and for_us else None
+        self.pressed = pressed
+        if not pressed:
+            self.latched_since = None
+        elif self.active_since is not None and self.latched_since is None:
+            self.latched_since = item.t_us
+
+    def feed(self, item, signals):
+        t = item.t_us
+        if self.releases_at is not None and t >= self.releases_at:
+            self.latched_since, self.releases_at, self.pressed = None, None, False
+        self.excuses.feed(item, signals)
+        discarded = self.discarded(item, signals)
+        if isinstance(item, Event) and item.kind == "stimulus":
+            self._stimulus(item)
+            return
+        if discarded or from_test(item):
+            return
+        if sample(item, signals, self.trigger.watch, self.values):
+            self.seen = True
+            if not self.trigger.eval(self.values):
+                self.active_since = None
+            elif self.active_since is None:
+                self.active_since = t
+                self.latched_since = t if self.pressed else None
+                self.entered += 1
+        start = self.active_since if self.active_since is not None else self.latched_since
+        if not sample(item, signals, self.require.watch, self.values) or start is None or t - start <= self.settle_us:
+            return
+        if self.excuses.covers(t):
+            return
+        held = self.require.eval(self.values)
+        if held is None:
+            return
+        self.checked += 1
+        if not held and self.bad is None:
+            self.bad = self.verdict(Status.FAIL, t, "not held before the pedal was released",
+                                    evidence=dict(self.values, since_us=start))
+
+    def finish(self, t_us):
+        if self.bad:
+            return [self.bad]
+        if not self.seen:
+            return [self.verdict(Status.INCONCLUSIVE, t_us, "the trigger signals were never seen")]
+        if not self.entered:
+            return [self.verdict(Status.NOT_APPLICABLE, t_us, "the trigger never came")]
+        if not self.checked:
+            return [self.verdict(Status.INCONCLUSIVE, t_us, "not observed after the settling time")]
+        return [self.verdict(Status.PASS, t_us, f"held in {self.checked} samples")]
+
+
+KINDS: dict[str, type[Rule]] = {"approach": Approach, "until_released": UntilReleased,
+                                "switched_on": SwitchedOn, "transition": Transition,
                                 "forbidden_while": ForbiddenWhile, "reaction": Reaction,
                                 "agreement": Agreement, "cycle_time": CycleTime, "e2e": EndToEnd, "sender": Sender,
                                 "upper_bound": UpperBound, "idle_input": IdleInput, "latched": Latched,

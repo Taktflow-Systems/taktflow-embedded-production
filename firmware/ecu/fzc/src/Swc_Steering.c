@@ -72,6 +72,13 @@
 /** Consecutive valid commands with sequential alive counters that end a timeout */
 #define STEER_RECOVERY_CMDS         5u
 
+/** SD-10: score of failed readings and commands out of range, +2 bad, -1 good: 3 in a row or over 1/3 fault */
+#define STEER_BAD_WEIGHT            2u
+#define STEER_BAD_CONFIRM           6u
+
+/* Dem counts from -3 after healthy reports and confirms at +3 */
+#define STEER_TIMEOUT_DTC_REPORTS   6u
+
 /* ==================================================================
  * Module State (all static file-scope — ASIL D: no dynamic memory)
  * ================================================================== */
@@ -90,6 +97,9 @@ static sint16   Steering_PrevCommandAngle;
 
 /** Current fault code */
 static uint8    Steering_Fault;
+
+/** SD-10: leaky score of bad cycles */
+static uint8    Steering_BadScore;
 
 /** Plausibility debounce counter */
 static uint8    Steering_PlausDebounce;
@@ -268,6 +278,7 @@ void Swc_Steering_Init(const Swc_Steering_ConfigType* ConfigPtr)
     Steering_PrevCommandAngle   = 0;
     Steering_Fault              = FZC_STEER_NO_FAULT;
     Steering_PlausDebounce      = 0u;
+    Steering_BadScore           = 0u;
     Steering_CmdTimeoutCounter  = 0u;
     Steering_RecoveryCount      = 0u;
     Steering_CmdAlive           = 0u;
@@ -293,6 +304,8 @@ void Swc_Steering_Init(const Swc_Steering_ConfigType* ConfigPtr)
 
 void Swc_Steering_MainFunction(void)
 {
+    uint8  servo_off_by;
+    uint8  r;
     Std_ReturnType  ret;
     uint32          rte_cmd_raw;
     sint16          cmd_angle;
@@ -303,6 +316,8 @@ void Swc_Steering_MainFunction(void)
     uint8           new_fault;
     uint16          plaus_diff;
     uint8           new_cmd_received;
+    uint8           bad_cycle;
+    uint8           hold;
     uint32          can_loss;
 
     if (Steering_Initialized != TRUE) {
@@ -389,11 +404,6 @@ void Swc_Steering_MainFunction(void)
         actual_angle = (sint16)((((sint32)raw_angle * 90) + 8191) / 16383 - 45);
     }
 
-    if (ret != E_OK) {
-        /* SPI failure: immediate fault */
-        new_fault = FZC_STEER_SPI_FAIL;
-    }
-
 #ifdef SIL_DIAG
     Steering_DiagCycle++;
     if (Steering_DiagCycle <= 100u) {
@@ -406,12 +416,32 @@ void Swc_Steering_MainFunction(void)
 #endif
 
     /* ----------------------------------------------------------
-     * Step 4: Range check on command angle (-45..+45)
+     * Step 4: Failed reading or command out of range (-45..+45).
+     * SD-10: the fault is at a score of 6, until then the output is
+     * held in every bad cycle.
      * ---------------------------------------------------------- */
-    if (new_fault == FZC_STEER_NO_FAULT) {
-        if ((cmd_angle > (sint16)FZC_STEER_ANGLE_MAX) ||
-            (cmd_angle < (sint16)FZC_STEER_ANGLE_MIN)) {
-            new_fault = FZC_STEER_OUT_OF_RANGE;
+    bad_cycle = FZC_STEER_NO_FAULT;
+    hold      = FALSE;
+    if (ret != E_OK) {
+        bad_cycle = FZC_STEER_SPI_FAIL;
+    } else if ((cmd_angle > (sint16)FZC_STEER_ANGLE_MAX) ||
+               (cmd_angle < (sint16)FZC_STEER_ANGLE_MIN)) {
+        bad_cycle = FZC_STEER_OUT_OF_RANGE;
+    } else {
+        /* Good cycle */
+    }
+
+    if (bad_cycle == FZC_STEER_NO_FAULT) {
+        if (Steering_BadScore > 0u) {
+            Steering_BadScore--;
+        }
+    } else {
+        Steering_BadScore = (Steering_BadScore < (STEER_BAD_CONFIRM - STEER_BAD_WEIGHT))
+                                ? (uint8)(Steering_BadScore + STEER_BAD_WEIGHT) : STEER_BAD_CONFIRM;
+        if (Steering_BadScore >= STEER_BAD_CONFIRM) {
+            new_fault = bad_cycle;
+        } else {
+            hold = TRUE;
         }
     }
 
@@ -423,7 +453,7 @@ void Swc_Steering_MainFunction(void)
      *         This catches actuator faults without false-tripping on the
      *         rate limiter constraining the command.
      * ---------------------------------------------------------- */
-    if ((new_fault == FZC_STEER_NO_FAULT) && (Steering_PlausArmed == TRUE)) {
+    if ((new_fault == FZC_STEER_NO_FAULT) && (ret == E_OK) && (Steering_PlausArmed == TRUE)) {
         sint16 prev_output_deg = (sint16)(Steering_PrevAngle10 / (sint16)DEG_TO_TENTHS);
         plaus_diff = Steering_AbsDiffSint16(prev_output_deg, actual_angle);
 
@@ -443,6 +473,12 @@ void Swc_Steering_MainFunction(void)
         } else {
             Steering_PlausDebounce = 0u;
         }
+    } else if ((ret != E_OK) && (Steering_PlausDebounce > 0u) &&
+               (Steering_PlausDebounce < Steering_CfgPtr->plausDebounce)) {
+        /* SD-10: a lost reading must not stretch a running deviation; the trip still needs a reading */
+        Steering_PlausDebounce++;
+    } else {
+        /* No evidence */
     }
 
     /* ----------------------------------------------------------
@@ -485,6 +521,9 @@ void Swc_Steering_MainFunction(void)
      * Step 8: Apply rate limiter (increase only, decrease allowed)
      * ---------------------------------------------------------- */
     output10 = Steering_ApplyRateLimit(target10);
+    if (hold == TRUE) {
+        output10 = Steering_PrevAngle10;
+    }
 
     /* ----------------------------------------------------------
      * Step 9: Fault handling — neutral PWM latch
@@ -596,19 +635,22 @@ void Swc_Steering_MainFunction(void)
     /* ----------------------------------------------------------
      * Step 14: Report DTCs via Dem
      * ---------------------------------------------------------- */
+    /* The fault that switched the servo off is present until a restart: Dem needs more than one report */
+    servo_off_by = (Steering_PwmDisableLevel > 0u) ? Steering_DisablingFault : FZC_STEER_NO_FAULT;
+
     /* Plausibility DTC */
-    if (new_fault == FZC_STEER_PLAUSIBILITY) {
+    if ((new_fault == FZC_STEER_PLAUSIBILITY) || (servo_off_by == FZC_STEER_PLAUSIBILITY)) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_PLAUSIBILITY, DEM_EVENT_STATUS_FAILED);
-    } else if (Steering_PwmDisableLevel == 0u) {
+    } else if ((Steering_PwmDisableLevel == 0u) && (hold == FALSE)) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_PLAUSIBILITY, DEM_EVENT_STATUS_PASSED);
     } else {
         /* The servo is off: the fault that did it is present, not healed */
     }
 
     /* Range DTC */
-    if (new_fault == FZC_STEER_OUT_OF_RANGE) {
+    if ((new_fault == FZC_STEER_OUT_OF_RANGE) || (servo_off_by == FZC_STEER_OUT_OF_RANGE)) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_RANGE, DEM_EVENT_STATUS_FAILED);
-    } else if (Steering_PwmDisableLevel == 0u) {
+    } else if ((Steering_PwmDisableLevel == 0u) && (hold == FALSE)) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_RANGE, DEM_EVENT_STATUS_PASSED);
     } else {
         /* The servo is off — no change */
@@ -616,17 +658,20 @@ void Swc_Steering_MainFunction(void)
 
     /* Timeout DTC */
     if (new_fault == FZC_STEER_CMD_TIMEOUT) {
-        Dem_ReportErrorStatus(FZC_DTC_STEER_TIMEOUT, DEM_EVENT_STATUS_FAILED);
-    } else if (Steering_PwmDisableLevel == 0u) {
+        /* Debounced already and may end at once: enough reports to confirm also from a healed counter */
+        for (r = 0u; r < STEER_TIMEOUT_DTC_REPORTS; r++) {
+            Dem_ReportErrorStatus(FZC_DTC_STEER_TIMEOUT, DEM_EVENT_STATUS_FAILED);
+        }
+    } else if ((Steering_PwmDisableLevel == 0u) && (hold == FALSE)) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_TIMEOUT, DEM_EVENT_STATUS_PASSED);
     } else {
         /* The servo is off — no change */
     }
 
     /* SPI fail DTC */
-    if (new_fault == FZC_STEER_SPI_FAIL) {
+    if ((new_fault == FZC_STEER_SPI_FAIL) || (servo_off_by == FZC_STEER_SPI_FAIL)) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_SPI_FAIL, DEM_EVENT_STATUS_FAILED);
-    } else if (Steering_PwmDisableLevel == 0u) {
+    } else if ((Steering_PwmDisableLevel == 0u) && (hold == FALSE)) {
         Dem_ReportErrorStatus(FZC_DTC_STEER_SPI_FAIL, DEM_EVENT_STATUS_PASSED);
     } else {
         /* The servo is off — no change */

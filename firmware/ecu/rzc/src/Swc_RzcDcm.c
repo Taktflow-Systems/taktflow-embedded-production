@@ -180,12 +180,7 @@ Std_ReturnType Swc_RzcDcm_HandleRequest(const uint8 *reqData,
 
         /* ---- ECUReset (0x11) ---- */
         case RZC_UDS_SID_ECU_RESET:
-            /* Re-initialize SWCs to clear fault latches (Motor_FaultLatched,
-             * TM_TempFault, etc.) without a full MCU power cycle.
-             * Safe: handler runs in main-loop context, not ISR.
-             * Motor outputs go to safe state (both EN LOW, PWM 0) during
-             * re-init and resume on next MainFunction cycle. */
-            Swc_Motor_Init();
+            /* SD-30, SSR-RZC-004: no Swc_Motor_Init here, a motor latch ends with a power cycle only */
             Swc_TempMonitor_Init();
             respData[0] = (uint8)(sid + 0x40u);
             respData[1] = 0x01u;  /* Hard reset */

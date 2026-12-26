@@ -17,7 +17,7 @@ STATES = ("INIT", "RUN", "DEGRADED", "LIMP", "SAFE_STOP", "SHUTDOWN")
 FAULT_BITS = ("estop", "sc_relay", "motor_cutoff", "brake", "steering", "pedal", "fzc_comm", "rzc_comm")
 SC_MODES = ("INIT", "MONITORING", "FAULT_DETECTED", "SAFE_STOP")
 SC_REASONS = ("NONE", "HB_TIMEOUT", "PLAUSIBILITY", "SELFTEST", "ESM", "BUSOFF", "READBACK", "ESTOP",
-              "BUS_SILENCE", "E2E_FAIL", "CREEP_GUARD")
+              "BUS_SILENCE", "E2E_FAIL", "CREEP_GUARD", "RESET", "CURRENT_LOST")
 _HEARTBEATS = {f"{ecu}_Heartbeat" for ecu in ("CVC", "FZC", "RZC", "ICU", "TCU", "BCM")} | {"SC_Status"}
 _LOSS_US = 200_000
 _FAULT_SIGNALS = {"Steering_Status.SteerFaultStatus": "steer", "Brake_Status.BrakeFaultStatus": "brake",

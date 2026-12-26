@@ -15,7 +15,7 @@
  *               0x001 E-stop -> disable motor
  *               0x100 vehicle state + torque -> zero torque after 100ms
  *           - CAN message transmission table per SWR-RZC-027:
- *               0x012 heartbeat every 50ms
+ *               0x012 heartbeat every 20ms (SD-02)
  *               0x301 motor status every 10ms (current/temp/speed/battery)
  *
  *           All variables are static file-scope. No dynamic memory.
@@ -71,7 +71,7 @@ void Swc_RzcCom_Receive(void);
 
 /**
  * @brief  Schedule and transmit CAN messages per TX table
- * @note   Called every 10ms. Manages 50ms heartbeat and 10ms motor
+ * @note   Called every 10ms. Manages the heartbeat signals and 10ms motor
  *         status transmission cycles.
  *
  * @safety_req SWR-RZC-027

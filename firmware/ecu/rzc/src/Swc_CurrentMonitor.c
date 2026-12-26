@@ -213,19 +213,10 @@ void Swc_CurrentMonitor_MainFunction(void)
 
                 /* Disable motor: set R_EN and L_EN LOW */
                 CM_DisableMotor();
-
-                /* Report DTC */
-                Dem_ReportErrorStatus((uint8)RZC_DTC_OVERCURRENT,
-                                     DEM_EVENT_STATUS_FAILED);
             }
         } else {
             /* Already in overcurrent — any spike resets recovery counter */
             CM_RecoveryCycles = 0u;
-
-            /* Keep reporting to Dem so debounce counter reaches confirm
-             * threshold (DEM_DEBOUNCE_FAIL_THRESHOLD=3). */
-            Dem_ReportErrorStatus((uint8)RZC_DTC_OVERCURRENT,
-                                 DEM_EVENT_STATUS_FAILED);
         }
     } else {
         /* Current is below threshold */
@@ -252,6 +243,11 @@ void Swc_CurrentMonitor_MainFunction(void)
                 }
             }
         }
+    }
+
+    /* The latched overcurrent is present although the current is gone: Dem needs several reports */
+    if ((CM_OvercurrentActive == TRUE) && (CM_ZeroCalDone == TRUE)) {
+        Dem_ReportErrorStatus((uint8)RZC_DTC_OVERCURRENT, DEM_EVENT_STATUS_FAILED);
     }
 
     /* SWR-RZC-008: without a calibration the threshold is 0, so the motor stays off */

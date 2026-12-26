@@ -242,7 +242,7 @@ class ArxmlReader:
             self._fail(
                 "ARXML111",
                 "%s '%s'" % (element_name, object_path),
-                "construct is unsupported by the generated C communication model",
+                "construct is unsupported by the arxmlgen C communication model",
                 element=elem,
             )
 
@@ -256,7 +256,8 @@ class ArxmlReader:
         self._fail(
             "ARXML102",
             "ARXML reference '%s'" % target,
-            "%d unresolved reference(s) prevent C generation" % len(errors),
+            "%s does not resolve; %d unresolved reference(s) prevent C generation"
+            % (element.element_name, len(errors)),
             element=element,
         )
 
@@ -1144,8 +1145,15 @@ class ArxmlReader:
                 for pdu in ecu.rx_pdus:
                     if pdu.name in cs_map:
                         sig_name = cs_map[pdu.name]
+                        internal = ecu_data.get("rte_internal_signals") or []
                         if sig_name in ecu.rte_signal_map:
                             pdu.comm_status_rte_signal_id = ecu.rte_signal_map[sig_name]
+                        elif sig_name in internal:
+                            # Same numbering as cfg_header.py: internal signals follow those of the messages
+                            pdu.comm_status_rte_signal_id = 16 + len(ecu.rte_signal_map) + internal.index(sig_name)
+                        else:
+                            self._fail("SIDECAR005", "sidecar ECU '%s' comm_status_map" % ecu_name,
+                                       "unknown RTE signal '%s'" % sig_name)
 
             # Enums
             if "enums" in ecu_data:

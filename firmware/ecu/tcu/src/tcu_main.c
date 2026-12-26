@@ -61,7 +61,7 @@ extern const PduR_ConfigType tcu_pdur_config;
 /** CanTp configuration — single channel for UDS diagnostics */
 static const CanTp_ConfigType tcu_cantp_config = {
     .rxPduId      = TCU_COM_RX_UDS_PHYS,   /* physical request; CanTp gets any other id as functional */
-    .txPduId      = TCU_COM_TX_UDS_RSP,    /* TX frames → CanIf PDU (0x644)    */
+    .txPduId      = TCU_COM_TX_UDS_RSP,    /* TX frames → CanIf PDU (0x7EB)    */
     .fcTxPduId    = TCU_COM_TX_UDS_RSP,    /* FC frames → same CAN ID          */
     .upperRxPduId = 0u,                    /* Dcm RX PDU ID                     */
 };

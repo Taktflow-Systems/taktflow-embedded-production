@@ -240,7 +240,7 @@ static const Rte_SignalConfigType fzc_signal_config[FZC_SIG_COUNT] = {
     { FZC_SIG_VEHICLE_STATE_FAULT_MASK, 0u },   /* 187: Vehicle_State_FaultMask */
     { FZC_SIG_VEHICLE_STATE_MODE, 0u },   /* 188: Vehicle_State_Mode */
     { FZC_SIG_VEHICLE_STATE_SPEED_LIMIT, 0u },   /* 189: Vehicle_State_SpeedLimit */
-    { FZC_SIG_VEHICLE_STATE_TORQUE_LIMIT, 0u },   /* 190: Vehicle_State_TorqueLimit */
+    { FZC_SIG_VEHICLE_STATE_TORQUE_REQUEST, 0u },   /* 190: Vehicle_State_TorqueRequest */
     { FZC_SIG_XCP_REQ_CVC_DATA, 0u },   /* 191: XCP_Req_CVC_Data */
     { FZC_SIG_XCP_REQ_FZC_DATA, 0u },   /* 192: XCP_Req_FZC_Data */
     { FZC_SIG_XCP_REQ_RZC_DATA, 0u },   /* 193: XCP_Req_RZC_Data */
@@ -266,13 +266,13 @@ static const Rte_RunnableConfigType fzc_runnable_config[] = {
     { Swc_Steering_MainFunction,                  10u,     9u, 0x00u },
     { Swc_Brake_MainFunction,                     10u,     8u, 0x01u },
     { Swc_Lidar_MainFunction,                     10u,     7u, 0x02u },
-    { Swc_FzcSafety_MainFunction,                 10u,     6u, 0x04u },
-    { Swc_Buzzer_MainFunction,                    10u,     5u, 0x05u },
-    { Swc_FzcCom_TransmitSchedule,                10u,     4u, 0xFFu },
-    { Can_MainFunction_BusOff,                    10u,     3u, 0xFFu },
-    { Swc_FzcCanMonitor_Check,                    10u,     2u, 0xFFu },
-    { Com_MainFunction_Tx,                        10u,     1u, 0xFFu },
-    { Swc_Heartbeat_MainFunction,                 50u,     0u, 0x03u },
+    { Swc_Heartbeat_MainFunction,                 10u,     6u, 0x03u },
+    { Swc_FzcSafety_MainFunction,                 10u,     5u, 0x04u },
+    { Swc_Buzzer_MainFunction,                    10u,     4u, 0x05u },
+    { Swc_FzcCom_TransmitSchedule,                10u,     3u, 0xFFu },
+    { Can_MainFunction_BusOff,                    10u,     2u, 0xFFu },
+    { Swc_FzcCanMonitor_Check,                    10u,     1u, 0xFFu },
+    { Com_MainFunction_Tx,                        10u,     0u, 0xFFu },
 };
 
 #define FZC_RUNNABLE_COUNT  (sizeof(fzc_runnable_config) / sizeof(fzc_runnable_config[0]))

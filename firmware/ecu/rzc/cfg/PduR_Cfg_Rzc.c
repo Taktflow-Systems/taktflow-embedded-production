@@ -47,7 +47,6 @@ static const PduR_RoutingTableType rzc_pdur_routing[] = {
     { RZC_COM_RX_XCP_RESP_SC,  PDUR_DEST_COM,  RZC_COM_RX_XCP_RESP_SC },   /* 0x557 XCP_Resp_SC */
     { RZC_COM_RX_FZC_VIRTUAL_SENSORS,  PDUR_DEST_COM,  RZC_COM_RX_FZC_VIRTUAL_SENSORS },   /* 0x600 FZC_Virtual_Sensors */
     { RZC_COM_RX_RZC_VIRTUAL_SENSORS,  PDUR_DEST_COM,  RZC_COM_RX_RZC_VIRTUAL_SENSORS },   /* 0x601 RZC_Virtual_Sensors */
-    { RZC_COM_RX_UDS_RESP_TCU,  PDUR_DEST_COM,  RZC_COM_RX_UDS_RESP_TCU },   /* 0x644 UDS_Resp_TCU */
     { RZC_COM_RX_UDS_FUNC_REQUEST,  PDUR_DEST_CANTP,  RZC_COM_RX_UDS_FUNC_REQUEST },   /* 0x7DF UDS_Func_Request → CanTp (UDS functional) */
     { RZC_COM_RX_UDS_PHYS_REQ_CVC,  PDUR_DEST_COM,  RZC_COM_RX_UDS_PHYS_REQ_CVC },   /* 0x7E0 UDS_Phys_Req_CVC */
     { RZC_COM_RX_UDS_PHYS_REQ_FZC,  PDUR_DEST_COM,  RZC_COM_RX_UDS_PHYS_REQ_FZC },   /* 0x7E1 UDS_Phys_Req_FZC */
@@ -55,6 +54,7 @@ static const PduR_RoutingTableType rzc_pdur_routing[] = {
     { RZC_COM_RX_UDS_PHYS_REQ_TCU,  PDUR_DEST_COM,  RZC_COM_RX_UDS_PHYS_REQ_TCU },   /* 0x7E3 UDS_Phys_Req_TCU */
     { RZC_COM_RX_UDS_RESP_CVC,  PDUR_DEST_COM,  RZC_COM_RX_UDS_RESP_CVC },   /* 0x7E8 UDS_Resp_CVC */
     { RZC_COM_RX_UDS_RESP_FZC,  PDUR_DEST_COM,  RZC_COM_RX_UDS_RESP_FZC },   /* 0x7E9 UDS_Resp_FZC */
+    { RZC_COM_RX_UDS_RESP_TCU,  PDUR_DEST_COM,  RZC_COM_RX_UDS_RESP_TCU },   /* 0x7EB UDS_Resp_TCU */
 };
 
 /* ==================================================================

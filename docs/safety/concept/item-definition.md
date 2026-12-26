@@ -226,7 +226,7 @@ The Instrument Cluster Unit (simulated) displays vehicle status and warnings. Th
 
 | ECU | Channel | Signal | Range | Resolution |
 |-----|---------|--------|-------|------------|
-| RZC | ADC1_CH1 | Motor current (ACS723) | 0–3.3V (0–30A) | 12-bit |
+| RZC | ADC1_CH1 | Motor current (sensor of 40 A or more, SD-27, 2026-12-25; until bought: ACS723) | 0–3.3V (0–40A or more) | 12-bit |
 | RZC | ADC1_CH2 | Motor temperature (NTC) | 0–3.3V (−40°C to +125°C) | 12-bit |
 | RZC | ADC1_CH3 | Winding temperature (NTC) | 0–3.3V | 12-bit |
 | RZC | ADC1_CH4 | Battery voltage (divider) | 0–3.3V (0–16V) | 12-bit |

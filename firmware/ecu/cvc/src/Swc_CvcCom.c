@@ -48,6 +48,13 @@
 
 static uint8   CvcCom_Initialized;
 
+/* SD-31: SC_Status every 100 ms. 35 cycles of 10 ms: two lost ones end at 300 ms, the next may still come in time */
+#define CVC_SC_SILENT_CYCLES  35u
+static uint8   CvcCom_ScSeen;
+static uint8   CvcCom_ScAlive;
+static uint8   CvcCom_ScStill;
+static uint8   CvcCom_ScSilent;
+
 /* ==================================================================
  * API: Swc_CvcCom_Init
  * ================================================================== */
@@ -55,6 +62,44 @@ static uint8   CvcCom_Initialized;
 void Swc_CvcCom_Init(void)
 {
     CvcCom_Initialized = TRUE;
+    CvcCom_ScSeen      = FALSE;
+    CvcCom_ScAlive     = 0u;
+    CvcCom_ScStill     = 0u;
+    CvcCom_ScSilent    = FALSE;
+}
+
+uint8 Swc_CvcCom_IsScSilent(void)
+{
+    return CvcCom_ScSilent;
+}
+
+/* SD-31: a dead or frozen SC cannot say that the relay dropped. Latched: a late frame must not count */
+static void CvcCom_WatchSc(void)
+{
+    uint8 alive = 0u;
+
+    if (Com_GetRxPduQuality(CVC_COM_RX_SC_STATUS) != COM_SIGNAL_QUALITY_FRESH) {
+        if (CvcCom_ScSeen == FALSE) {
+            return;   /* no SC_Status yet: the relay stays "not reported" */
+        }
+        alive = CvcCom_ScAlive;
+    } else {
+        (void)Com_ReceiveSignal(CVC_COM_SIG_SC_STATUS_ALIVE_COUNTER, &alive);
+    }
+
+    if ((CvcCom_ScSeen == FALSE) || (alive != CvcCom_ScAlive)) {
+        CvcCom_ScSeen  = TRUE;
+        CvcCom_ScAlive = alive;
+        CvcCom_ScStill = 0u;
+    } else if (CvcCom_ScStill < CVC_SC_SILENT_CYCLES) {
+        CvcCom_ScStill++;
+    } else {
+        /* already at the limit (MISRA 15.7) */
+    }
+
+    if (CvcCom_ScStill >= CVC_SC_SILENT_CYCLES) {
+        CvcCom_ScSilent = TRUE;
+    }
 }
 
 /* ==================================================================
@@ -128,6 +173,10 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
          * CVC_SIG_TORQUE_REQUEST to the 8-bit percentage before writing). */
         {
             uint32 torque = 0u;
+            /* The pedal ran before the change to the safe state: take its request out of the slot Com sends */
+            if (txBuf[2] >= (uint8)CVC_STATE_SAFE_STOP) {
+                (void)Rte_Write(CVC_SIG_TORQUE_REQUEST, 0u);
+            }
             (void)Rte_Read(CVC_SIG_TORQUE_REQUEST, &torque);
             if (torque > 100u) { torque = 100u; }
             txBuf[4] = (uint8)torque;
@@ -142,8 +191,8 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
             uint8 tl8     = txBuf[4];
             (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_MODE, &vs_mode);
             (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_FAULT_MASK, &faultMask);
-            (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT, &tl8);
-            (void)Rte_Write(CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT, (uint32)tl8);
+            (void)Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST, &tl8);
+            (void)Rte_Write(CVC_SIG_VEHICLE_STATE_TORQUE_REQUEST, (uint32)tl8);
 
             /* SWR-CVC-009 entry actions: speed limit per state; nothing may move elsewhere */
             {
@@ -166,13 +215,14 @@ void Swc_CvcCom_TransmitSchedule(uint32 currentTimeMs)
 
     /* Publish steering and brake commands.
      * In SAFE_STOP / SHUTDOWN: override to safe-state values
-     * (max brake, center steering) so FZC clears its fault latch. */
+     * (max brake, center steering) so FZC clears its fault latch.
+     * SD-41: INIT brakes too, a restarted CVC must not release a rolling vehicle. */
     {
         uint8  vs = Swc_VehicleState_GetState();
         sint16 tx_steer = 0;      /* Center = 0 degrees (plain degrees, no DBC) */
         uint8  tx_brake;
 
-        if (vs >= CVC_STATE_SAFE_STOP)
+        if ((vs >= CVC_STATE_SAFE_STOP) || (vs == CVC_STATE_INIT))
         {
             tx_brake = CVC_SAFE_BRAKE_CMD;
         }
@@ -296,13 +346,29 @@ void Swc_CvcCom_BridgeRxToRte(void)
     (void)Com_ReceiveSignal(CVC_COM_SIG_SC_STATUS_RELAY_ENERGIZED, &sc_relay_byte3);
     /* Com extracts the 1-bit RelayState signal as 0 or 1.
      * 1=energized (OK), 0=de-energized (killed).
-     * SC_Status has no RX deadline (review F12): a silent SC keeps the last value. */
+     * SC_Status has no RX deadline in Com: SD-31 watches its alive counter here instead. */
+    CvcCom_WatchSc();
+    if (CvcCom_ScSilent == TRUE) {
+        sc_relay_byte3 = 0u;
+    }
     {
         (void)Rte_Write(CVC_SIG_SC_RELAY_KILL, (uint32)sc_relay_byte3);
     }
     (void)Com_ReceiveSignal(CVC_COM_SIG_BATTERY_STATUS_LEVEL, &battery_status_val);
     (void)Com_ReceiveSignal(CVC_COM_SIG_STEERING_STATUS_STEER_FAULT_STATUS, &steering_fault_val);
     (void)Com_ReceiveSignal(CVC_COM_SIG_MOTOR_STATUS_MOTOR_FAULT_STATUS, &motor_fault_rzc_val);
+
+    /* SD-09: a lost status message must not hide a fault the FZC still reports in its heartbeat */
+    if (Com_GetRxPduQuality(CVC_COM_RX_FZC_HEARTBEAT) == COM_SIGNAL_QUALITY_FRESH) {
+        uint8 zone_bits = 0u;
+        (void)Com_ReceiveSignal(CVC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS, &zone_bits);
+        if (((zone_bits & CVC_FZC_HB_FAULT_BRAKE) != 0u) && (brake_fault_val == 0u)) {
+            brake_fault_val = 1u;
+        }
+        if (((zone_bits & CVC_FZC_HB_FAULT_STEER) != 0u) && (steering_fault_val == 0u)) {
+            steering_fault_val = 1u;
+        }
+    }
 
     /* Bridge heartbeat alive counters to RTE for Swc_Heartbeat to poll.
      * Heartbeat comm STATUS is owned by Swc_Heartbeat — only bridge

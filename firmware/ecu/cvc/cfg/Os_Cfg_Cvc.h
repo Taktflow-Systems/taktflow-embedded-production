@@ -21,11 +21,10 @@
 
 #define OS_TASK_CVC_1MS               ((TaskType)0u)
 #define OS_TASK_CVC_10MS              ((TaskType)1u)
-#define OS_TASK_CVC_50MS              ((TaskType)2u)
-#define OS_TASK_CVC_100MS             ((TaskType)3u)
-#define OS_TASK_CVC_5000MS            ((TaskType)4u)
-#define OS_TASK_CVC_IDLE              ((TaskType)5u)
-#define OS_TASK_COUNT_CVC             ((uint8)6u)
+#define OS_TASK_CVC_100MS             ((TaskType)2u)
+#define OS_TASK_CVC_5000MS            ((TaskType)3u)
+#define OS_TASK_CVC_IDLE              ((TaskType)4u)
+#define OS_TASK_COUNT_CVC             ((uint8)5u)
 
 /* ==================================================================
  * Task priorities — shorter period = higher priority; numeric 0 is the
@@ -35,9 +34,8 @@
 
 #define OS_TASK_PRIO_CVC_1MS              ((uint8)0u)
 #define OS_TASK_PRIO_CVC_10MS             ((uint8)1u)
-#define OS_TASK_PRIO_CVC_50MS             ((uint8)2u)
-#define OS_TASK_PRIO_CVC_100MS            ((uint8)3u)
-#define OS_TASK_PRIO_CVC_5000MS           ((uint8)4u)
+#define OS_TASK_PRIO_CVC_100MS            ((uint8)2u)
+#define OS_TASK_PRIO_CVC_5000MS           ((uint8)3u)
 
 /* ==================================================================
  * Schedule table IDs — one repeating table per period group
@@ -45,10 +43,9 @@
 
 #define OS_TABLE_CVC_1MS              ((ScheduleTableType)0u)
 #define OS_TABLE_CVC_10MS             ((ScheduleTableType)1u)
-#define OS_TABLE_CVC_50MS             ((ScheduleTableType)2u)
-#define OS_TABLE_CVC_100MS            ((ScheduleTableType)3u)
-#define OS_TABLE_CVC_5000MS           ((ScheduleTableType)4u)
-#define OS_SCHED_TABLE_COUNT_CVC  ((uint8)5u)
+#define OS_TABLE_CVC_100MS            ((ScheduleTableType)2u)
+#define OS_TABLE_CVC_5000MS           ((ScheduleTableType)3u)
+#define OS_SCHED_TABLE_COUNT_CVC  ((uint8)4u)
 
 /* ==================================================================
  * System counter — 1 tick per legacy RTE dispatch tick.
@@ -68,7 +65,6 @@
 
 void Os_Task_Cvc_1ms(void);
 void Os_Task_Cvc_10ms(void);
-void Os_Task_Cvc_50ms(void);
 void Os_Task_Cvc_100ms(void);
 void Os_Task_Cvc_5000ms(void);
 void Os_Task_Cvc_Idle(void);

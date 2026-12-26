@@ -96,7 +96,7 @@ Unintended acceleration is the highest-severity hazard. Multiple independent saf
 
 #### SM-003: Cross-Plausibility — Torque Request vs. Actual Current
 
-- **Mechanism**: The Safety Controller (SC) receives both the torque request CAN message from CVC and the actual motor current CAN message from RZC. The SC compares the expected current (derived from torque request via a lookup table) against the actual measured current. If the deviation exceeds a calibratable threshold (default: 20% of expected) for more than 50 ms, the SC declares a cross-plausibility fault.
+- **Mechanism**: The Safety Controller (SC) receives both the torque request CAN message from CVC and the actual motor current CAN message from RZC. The SC compares the expected current (derived from torque request via a lookup table) against the actual measured current. The SC declares a cross-plausibility fault when the measured current exceeds expected + max(20% of expected, 1000 mA) for 50 ms, is below half of expected - 2000 mA for 500 ms, or exceeds 500 mA at request 0 for 30 ms. A lost `Motor_Current` (100 ms) opens the relay; a lost `Vehicle_State` (200 ms) counts as request 0 (changed 2026-12-25, SD-03, SD-04, SD-06, SD-11; review open).
 - **Detection**: Unintended acceleration due to stuck PWM driver, CAN message corruption that passed E2E checks, software fault in torque calculation, driver IC runaway.
 - **Fault reaction**: SC opens the kill relay (de-energize), forcing all safety-critical actuators to a power-off state. Fault LED panel illuminated. DTC logged.
 - **ECU**: SC (TMS570LC43x) — independent, diverse vendor
@@ -116,9 +116,11 @@ Unintended acceleration is the highest-severity hazard. Multiple independent saf
 
 #### SM-005: Kill Relay — Energize-to-Run Pattern
 
-- **Mechanism**: The kill relay is wired in an energize-to-run configuration: the relay coil must be actively energized by the SC's GIO_A0 GPIO pin to close the relay and allow power to flow to the motor, servos, and other safety-critical actuators. If the SC loses power, the MCU hangs, or the SC intentionally de-asserts the GPIO, the relay opens and power is cut. This is a fail-safe design — any failure of the SC results in the safe state.
+- **Mechanism**: The kill relay is wired in an energize-to-run configuration: the relay coil must be actively energized by the SC's GIO_A0 GPIO pin to close the relay and allow power to flow to the motor driver and the steering servo (the brake servo has its own fused supply). If the SC loses power, the MCU hangs, or the SC intentionally de-asserts the GPIO, the relay opens and power is cut. This is a fail-safe design — any failure of the SC results in the safe state.
 - **Detection**: The kill relay provides an independent hardware-enforced safety boundary. The SC de-energizes the relay whenever any of the following conditions are detected: heartbeat timeout from any zone ECU, cross-plausibility fault, SC self-test failure, external watchdog timeout.
-- **Fault reaction**: Relay opens (de-energize), cutting 12V power to motor driver and servo circuits. The system enters SHUTDOWN state. The kill relay cannot be re-closed without a full system restart and self-test pass.
+- **Fault reaction**: Relay opens (de-energize), cutting 12V power to the motor driver and the steering servo; the brake stays powered. The system enters SHUTDOWN state. The kill relay cannot be re-closed without a full system restart and self-test pass, and it closes only with valid heartbeats, a current at or below the creep threshold and after a power-on (SSR-SC-006). The SC cannot release a brake applied by mistake.
+
+**Changed 2026-12-25 (SD-01, SD-17)**: relay no longer cuts the brake servo; close conditions added. Review of the new text by the safety owner is open.
 - **ECU**: SC (TMS570LC43x)
 - **Diagnostic coverage**: 99% (hardware-enforced fail-safe; relay failure to open is residual risk addressed in FMEA)
 - **FTTI compliance**: Relay de-energize time < 5 ms (relay dropout time). Total: detection time + 5 ms.
@@ -149,7 +151,7 @@ Loss of drive torque is a lower-severity hazard (ASIL B) because the platform is
 - **Fault reaction**: CVC transitions to SAFE_STOP, commands FZC to apply brakes. SC detects RZC heartbeat loss independently and may open kill relay.
 - **ECU**: CVC (primary), SC (secondary/independent)
 - **Diagnostic coverage**: 95%
-- **FTTI compliance**: Detection within 100 ms (heartbeat timeout), reaction within 10 ms. Total: 110 ms < 200 ms FTTI.
+- **FTTI compliance**: Detection within 60 ms (heartbeat timeout; changed 2026-12-25, SD-02), reaction within 10 ms. Total: 70 ms < 200 ms FTTI.
 - **Traces to**: FSR-014, FSR-020
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-FSC-SEC3 -->
@@ -210,7 +212,7 @@ Loss of braking is a critical hazard (ASIL D) as the platform cannot decelerate 
 
 #### SM-012: Auto-Brake on CAN Timeout
 
-- **Mechanism**: The FZC maintains an internal CAN message timeout counter for the brake command message from CVC. If no valid brake command (passing E2E check) is received within the timeout period (calibratable, default: 100 ms), the FZC autonomously applies maximum braking force. This ensures that even if the CVC fails or CAN communication is lost, the braking function defaults to a safe state.
+- **Mechanism**: The FZC maintains an internal CAN message timeout counter for the brake command message from CVC. If no valid brake command (passing E2E check) is received within the timeout period (calibratable, default: 100 ms), the FZC autonomously applies maximum braking force. This ensures that even if the CVC fails or CAN communication is lost, the braking function defaults to a safe state. The same force is applied from the start of the FZC until its first valid command (SD-42, 2026-12-26, review by the safety owner is open).
 - **Detection**: CAN bus failure, CVC processor hang, CAN transceiver failure, wiring fault.
 - **Fault reaction**: Full brake applied autonomously by FZC. FZC broadcasts an "auto-brake active" CAN message (if bus is still available). System enters SAFE_STOP state. Motor torque is also cut via the CAN timeout mechanism on RZC (if RZC CAN is also affected, SC kill relay provides backup).
 - **ECU**: FZC (STM32G474RE) — autonomous action, no dependency on CVC
@@ -238,7 +240,7 @@ Unintended braking on a bench demo is a low-severity hazard (ASIL A). The primar
 
 #### SM-014: Brake Command Plausibility
 
-- **Mechanism**: The FZC validates all incoming brake commands against the current vehicle state. If the vehicle is in INIT or OFF mode and a brake command is received, the command is rejected (no braking expected during initialization). Additionally, the brake command value is range-checked (0% to 100% braking force).
+- **Mechanism**: The FZC validates all incoming brake commands against the current vehicle state. If the vehicle is in INIT or OFF mode and a brake command is received, the command is rejected, except the holding brake of 100% that the CVC requests in INIT (SD-41, 2026-12-26, review by the safety owner is open). Additionally, the brake command value is range-checked (0% to 100% braking force).
 - **Detection**: Spurious brake command from CAN corruption, software fault in CVC, or message insertion.
 - **Fault reaction**: Invalid brake command discarded. DTC logged. If invalid commands persist for more than 5 consecutive cycles, FZC requests CVC to transition to DEGRADED mode.
 - **ECU**: FZC (STM32G474RE)
@@ -290,8 +292,8 @@ Obstacle detection enables emergency braking to prevent collisions. ASIL C requi
 #### SM-017: Lidar Distance Monitoring
 
 - **Mechanism**: The FZC reads the TFMini-S lidar sensor via USART1 at 100 Hz. Distance readings are compared against three graduated thresholds:
-  - Warning zone (calibratable, default: 100 cm): Buzzer warning, CAN alert
-  - Braking zone (calibratable, default: 50 cm): Automatic speed reduction via CAN command
+  - Warning zone (50 cm before the braking zone, at least 100 cm): Buzzer warning, CAN alert
+  - Braking zone (d = max(50, 20 + v/4 + v*v/500) cm, v in cm/s, at most 400 cm; changed 2026-12-25, SD-18, review open): Automatic speed reduction via CAN command
   - Emergency zone (calibratable, default: 20 cm): Emergency brake request, motor cutoff request
 - **Detection**: Obstacle in vehicle path at various distances.
 - **Fault reaction**: Graduated response per threshold. Emergency zone triggers immediate brake application and motor cutoff request via CAN.
@@ -324,14 +326,16 @@ The Safety Controller provides an independent, diverse monitoring layer. Its fai
 
 #### SM-019: Heartbeat Monitoring
 
-- **Mechanism**: Each zone ECU (CVC, FZC, RZC) transmits a heartbeat CAN message at a fixed interval (CVC: 50 ms, FZC: 50 ms, RZC: 50 ms). Two independent monitoring paths exist:
-  - **SC (backup)**: The SC monitors each heartbeat with independent timeout counters (100 ms timeout = 10 ticks × 10 ms). If timeout is reached, a confirmation window (30 ms = 3 ticks) prevents false triggers from CAN bus contention. After confirmation, the SC opens the kill relay. Recovery requires 3 consecutive heartbeats (debounce).
-  - **CVC (primary)**: The CVC monitors FZC and RZC heartbeats using an AUTOSAR-inspired E2E State Machine with sliding window evaluation. Per-ECU thresholds: FZC 2-miss (100 ms), RZC 3-miss (150 ms). The E2E SM provides INIT/VALID/INVALID state transitions with configurable window-based recovery.
+- **Mechanism**: Each zone ECU (CVC, FZC, RZC) transmits a heartbeat CAN message at a fixed interval (CVC: 20 ms, FZC: 20 ms, RZC: 20 ms). Two independent monitoring paths exist:
+  - **SC**: The SC monitors each heartbeat with independent timeout counters (60 ms timeout = 6 ticks × 10 ms). If timeout is reached, a confirmation window (20 ms = 2 ticks) prevents false triggers from CAN bus contention. After confirmation, the SC opens the kill relay. Recovery requires 3 consecutive heartbeats (debounce).
+  - **CVC (secondary)**: The CVC monitors FZC and RZC heartbeats by their reception deadline and an AUTOSAR-inspired E2E State Machine. The CVC path is not part of the SG-008 time proof.
 - **Detection**: ECU processor hang (watchdog not yet triggered), CAN transceiver failure, ECU power loss, software crash.
 - **Fault reaction**: SC illuminates the fault LED for the specific ECU. If the failed ECU is safety-critical (CVC, FZC, or RZC), the SC opens the kill relay after confirmation. CVC independently transitions to DEGRADED/SAFE_STOP within one RTE cycle (10 ms) of detection. System enters SHUTDOWN state.
 - **ECU**: SC (TMS570LC43x, CAN listen-only), CVC (STM32, E2E SM-based monitoring)
 - **Diagnostic coverage**: 95%
-- **FTTI compliance**: CVC primary path detects FZC failure within 100 ms (2 × 50 ms heartbeat interval), achieving SG-008 FTTI compliance. SC backup path: 100 ms timeout + 30 ms confirmation = 130 ms detection, ~10 ms relay reaction = 140 ms total. SC path exceeds 100 ms FTTI but provides independent hardware diversity. Mitigation: each ECU also has its own external watchdog (SM-020).
+- **FTTI compliance**: SC path: 60 ms timeout + 20 ms confirmation = 80 ms to the relay command, relay 5 ms = 85 ms, inside the 100 ms of SG-008. Each ECU also has its own external watchdog (SM-020).
+
+**Changed 2026-12-25 (SD-02)**: heartbeats 50 ms to 20 ms, SC 130 ms to 80 ms; SG-008 is now met by the SC path. Review of the new text by the safety owner is open.
 - **Traces to**: FSR-014, FSR-015
 
 #### SM-020: External Watchdog per ECU (TPS3823)
@@ -365,33 +369,16 @@ The Safety Controller provides an independent, diverse monitoring layer. Its fai
 - **Mechanism**: The CVC maintains the authoritative vehicle operating state via a deterministic state machine with the following states and transitions:
 
 ```
-        ┌──────────────────────────────────────────────────────────────┐
-        │                                                              │
-  ┌─────▼─────┐    self-test    ┌─────────┐    all clear    ┌───────┐ │
-  │    INIT    │───────OK──────▶│   RUN    │───────────────▶│ RUN   │ │
-  └─────┬─────┘                 └────┬────┘                 └───┬───┘ │
-        │                            │                          │     │
-    self-test                   minor fault              major fault   │
-     failed                         │                          │     │
-        │                    ┌──────▼──────┐                   │     │
-        │                    │  DEGRADED   │                   │     │
-        │                    └──────┬──────┘                   │     │
-        │                      persistent                      │     │
-        │                       fault                          │     │
-        │                    ┌──────▼──────┐                   │     │
-        │                    │    LIMP     │◄──────────────────┘     │
-        │                    └──────┬──────┘                         │
-        │                     critical                               │
-        │                      fault                                 │
-        │                    ┌──────▼──────┐                         │
-        └────────────────────▶  SAFE_STOP  │                         │
-                             └──────┬──────┘                         │
-                               controlled                            │
-                               shutdown                              │
-                             ┌──────▼──────┐     power-on restart    │
-                             │  SHUTDOWN   ├─────────────────────────┘
-                             └─────────────┘
+  INIT ──(self-test passed, 5 s hold, both heartbeats, no active fault, relay closed)──▶ RUN
+  INIT ──(self-test failed)──▶ SAFE_STOP
+  RUN ──(minor fault)──▶ DEGRADED ──(all clear + recovery time)──▶ RUN
+  DEGRADED ──(persistent fault or battery critical)──▶ LIMP   (held until restart)
+  RUN, DEGRADED, LIMP ──(critical fault, E-stop, torque asked and motor off 50 ms)──▶ SAFE_STOP
+  SAFE_STOP ──(vehicle below 30 rpm for 1 s)──▶ SHUTDOWN   (never back to INIT)
+  SHUTDOWN, SAFE_STOP ──(power cycle)──▶ INIT
 ```
+
+**Changed 2026-12-25 (SD-07, SD-12, SD-13, SD-14)**: no direct RUN to LIMP, no way back from LIMP or SAFE_STOP, new INIT guard and drive-lost path. Review of the new text by the safety owner is open.
 
 - **Detection**: The state machine aggregates fault reports from all safety mechanisms via CAN (fault status messages from FZC, RZC) and local monitoring (pedal plausibility, E-stop GPIO).
 - **Fault reaction**: Each state has defined operational limits:
@@ -415,7 +402,7 @@ The Safety Controller provides an independent, diverse monitoring layer. Its fai
 
 #### SM-024: Standstill Torque Cross-Plausibility (Creep Guard)
 
-- **Mechanism**: The SC independently monitors two CAN signals: CVC torque command (Torque_Request.TorqueRequest, CAN 0x101) and RZC motor current (Motor_Current.MotorCurrent_mA, CAN 0x301). If motor current exceeds a standstill threshold (e.g., 500 mA) while CVC torque command is zero for more than 2 consecutive SC cycles (20 ms), the SC detects a cross-plausibility violation indicating a hardware fault (BTS7960 FET short-circuit, PWM stuck at duty > 0, or motor controller enable stuck). The SC opens the kill relay (SM-005) to remove power from the motor driver, achieving SS-MOTOR-OFF.
+- **Mechanism**: The SC independently monitors two CAN signals: CVC torque request (Vehicle_State.TorqueRequest, CAN 0x100 byte 4, SD-23) and RZC motor current (Motor_Current.MotorCurrent_mA, CAN 0x301). If motor current exceeds a standstill threshold (e.g., 500 mA) while CVC torque command is zero for 3 consecutive SC cycles (30 ms; changed 2026-12-25, SD-11, review open), the SC detects a cross-plausibility violation indicating a hardware fault (BTS7960 FET short-circuit, PWM stuck at duty > 0, or motor controller enable stuck). The SC opens the kill relay (SM-005) to remove power from the motor driver, achieving SS-MOTOR-OFF.
 - **Detection**: SC CAN-listen monitoring — compares torque command vs. actual current. Detects faults invisible to CVC software (downstream of the torque command output).
 - **Fault reaction**: Kill relay opened (SM-005). Motor driver loses power supply. Vehicle transitions to SAFE_STOP. DTC 0xE312 (standstill creep fault) logged.
 - **ECU**: SC (TMS570LC43x, CAN listen-only mode)
@@ -474,7 +461,7 @@ The system implements five operational levels with progressively restricted capa
 #### 5.2.1 Degradation Transition Rules
 
 1. **Forward only (mostly)**: State transitions generally move from NORMAL toward SHUTDOWN. The only reverse transition allowed is DEGRADED back to NORMAL, and only when all triggering faults have cleared AND a recovery timer has expired (calibratable, default: 5 seconds of fault-free operation).
-2. **No skip-back**: A system in LIMP cannot transition directly to NORMAL. It must first transition to DEGRADED, then to NORMAL (each requiring fault clearance and recovery timer).
+2. **No skip-back**: A system in LIMP holds LIMP until a restart; it does not return to DEGRADED or NORMAL. SAFE_STOP does not return to INIT. **Changed 2026-12-25 (SD-12, SD-13)**: LIMP recovery over DEGRADED removed. Review of the new text by the safety owner is open.
 3. **Irreversible shutdown**: Once the system enters SHUTDOWN (kill relay opened), it cannot be restarted without a full power cycle and startup self-test.
 4. **E-stop override**: The E-stop button transitions from any state directly to SAFE_STOP, bypassing intermediate states.
 5. **SC authority**: The Safety Controller can force a transition from any state to SHUTDOWN by opening the kill relay. This authority is independent of the CVC state machine.
@@ -555,12 +542,14 @@ The following table verifies that each safety mechanism achieves its safe state 
 | SM-016: Motor current limiting | 1 ms | 1 ms | 2 ms | 500 ms | 498 ms | Yes |
 | SM-017: Lidar distance | 10 ms | 10 ms | 20 ms | 200 ms | 180 ms | Yes |
 | SM-018: Lidar plausibility | 100 ms | 10 ms | 110 ms | 200 ms | 90 ms | Yes |
-| SM-019: Heartbeat monitoring (SC) | 130 ms | 10 ms | 140 ms | 100 ms | -40 ms | No (Note 3) |
+| SM-019: Heartbeat monitoring (SC) | 80 ms | 5 ms | 85 ms | 100 ms | 15 ms | Yes (Note 3) |
 | SM-020: Ext. watchdog (TPS3823) | 1600 ms | 50 ms | 1650 ms | 100 ms | -1550 ms | No (Note 4) |
 | SM-021: SC self-test/lockstep | < 0.001 ms | < 0.001 ms | < 0.001 ms | 100 ms | ~100 ms | Yes |
 | SM-022: Vehicle state machine | 10 ms | 10 ms | 20 ms | 50 ms | 30 ms | Yes |
 | SM-023: E-stop broadcast | 1 ms | 10 ms | 11 ms | 50 ms | 39 ms | Yes |
-| SM-024: Standstill cross-plausibility | 20 ms | 5 ms (relay) | 25 ms | 50 ms | 25 ms | Yes |
+| SM-024: Standstill cross-plausibility | 30 ms | 5 ms (relay) | 35 ms | 50 ms | 15 ms | Yes |
+
+**Changed 2026-12-25 (SD-02, SD-11)**: rows SM-019 (140 ms to 85 ms) and SM-024 (25 ms to 35 ms). Review of the new text by the safety owner is open.
 
 ### Timing Notes
 
@@ -568,7 +557,9 @@ The following table verifies that each safety mechanism achieves its safe state 
 
 **Note 2 — SM-012 (Auto-brake on CAN timeout)**: The 100 ms timeout exceeds the 50 ms FTTI for SG-004 (loss of braking). This is a design tradeoff: a shorter timeout would cause false triggers due to normal CAN bus jitter. SM-011 (brake command monitoring, 30 ms) provides primary FTTI-compliant detection for brake actuator faults. SM-012 specifically addresses CAN communication loss, which is a gradual degradation scenario where the full 100 ms timeout is justified.
 
-**Note 3 — SM-019 (Heartbeat monitoring)**: The SC backup path (140 ms total) exceeds the 100 ms FTTI for SG-008. However, the CVC primary detection path achieves FTTI compliance: FZC failure is detected within 100 ms (2-miss E2E State Machine window × 50 ms heartbeat interval), with CVC SAFE_STOP transition within 110 ms. The SC path was reduced from 205 ms to 140 ms through timeout tuning (150→100 ms) and confirmation window reduction (50→30 ms). The SC provides independent hardware-diverse backup monitoring. Together, the CVC (FTTI-compliant primary) and SC (independent backup) provide defense-in-depth heartbeat monitoring for SG-008.
+**Note 3 — SM-019 (Heartbeat monitoring)**: The SC path takes 85 ms (60 ms timeout, 20 ms confirmation, 5 ms relay) and meets the 100 ms FTTI of SG-008. Heartbeats come every 20 ms, so two lost heartbeats in a row are tolerated. The CVC monitoring is an additional path and is not part of this proof.
+
+**Changed 2026-12-25 (SD-02)**: SC 140 ms with an exceeded FTTI to 85 ms inside it. Review of the new text by the safety owner is open.
 
 **Note 4 — SM-020 (External watchdog)**: The TPS3823 timeout (1.6 seconds) is intentionally long to avoid false resets during normal operation. It is not intended to provide FTTI-compliant response. It is a last-resort mechanism that prevents permanent firmware hang. Faster software-level diagnostics (SM-001 through SM-019) provide FTTI-compliant coverage for all safety goals.
 

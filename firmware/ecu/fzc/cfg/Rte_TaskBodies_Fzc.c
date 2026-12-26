@@ -43,13 +43,13 @@ extern void Swc_FzcSensorFeeder_MainFunction(void);
 extern void Swc_Steering_MainFunction(void);
 extern void Swc_Brake_MainFunction(void);
 extern void Swc_Lidar_MainFunction(void);
+extern void Swc_Heartbeat_MainFunction(void);
 extern void Swc_FzcSafety_MainFunction(void);
 extern void Swc_Buzzer_MainFunction(void);
 extern void Swc_FzcCom_TransmitSchedule(void);
 extern void Can_MainFunction_BusOff(void);
 extern void Swc_FzcCanMonitor_Check(void);
 extern void Com_MainFunction_Tx(void);
-extern void Swc_Heartbeat_MainFunction(void);
 
 /**
  * @brief   1 ms period-group task (1 runnable)
@@ -65,7 +65,7 @@ void Os_Task_Fzc_1ms(void)
 }
 
 /**
- * @brief   10 ms period-group task (13 runnables)
+ * @brief   10 ms period-group task (14 runnables)
  * @note    Activated by schedule table OS_TABLE_FZC_10MS at every
  *          counter tick with tick % 10 == 0.
  */
@@ -83,6 +83,8 @@ void Os_Task_Fzc_10ms(void)
     (void)WdgM_CheckpointReached(0x01u);
     Swc_Lidar_MainFunction();
     (void)WdgM_CheckpointReached(0x02u);
+    Swc_Heartbeat_MainFunction();
+    (void)WdgM_CheckpointReached(0x03u);
     Swc_FzcSafety_MainFunction();
     (void)WdgM_CheckpointReached(0x04u);
     Swc_Buzzer_MainFunction();
@@ -91,20 +93,6 @@ void Os_Task_Fzc_10ms(void)
     Can_MainFunction_BusOff();
     Swc_FzcCanMonitor_Check();
     Com_MainFunction_Tx();
-    (void)TerminateTask();
-}
-
-/**
- * @brief   50 ms period-group task (1 runnable)
- * @note    Activated by schedule table OS_TABLE_FZC_50MS at every
- *          counter tick with tick % 50 == 0.
- */
-void Os_Task_Fzc_50ms(void)
-{
-    Os_TaskMap_RunMappedFunctions(OS_TASK_FZC_50MS);
-
-    Swc_Heartbeat_MainFunction();
-    (void)WdgM_CheckpointReached(0x03u);
     (void)TerminateTask();
 }
 

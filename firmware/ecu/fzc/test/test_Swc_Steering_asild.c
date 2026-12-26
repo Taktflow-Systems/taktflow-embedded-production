@@ -366,6 +366,15 @@ static void run_cycles_tracking(sint16 cmd_angle, uint16 count)
     }
 }
 
+/* SD-10: the fault needs three bad readings in a row */
+static void spi_fault(void)
+{
+    mock_iohwab_result = E_NOT_OK;
+    Swc_Steering_MainFunction();
+    Swc_Steering_MainFunction();
+    Swc_Steering_MainFunction();
+}
+
 /**
  * @brief  Run N cycles with no reception of the steering command (Com past its
  *         deadline) and feedback tracking the current output angle.
@@ -764,8 +773,7 @@ void test_Fault_latches_zero_output(void)
     TEST_ASSERT_TRUE(mock_pwm_last_duty > FZC_STEER_PWM_CENTER_US);
 
     /* Trigger SPI fault */
-    mock_iohwab_result = E_NOT_OK;
-    Swc_Steering_MainFunction();
+    spi_fault();
 
     /* PWM should snap to neutral */
     TEST_ASSERT_EQUAL_UINT16(FZC_STEER_PWM_CENTER_US, mock_pwm_last_duty);
@@ -775,8 +783,7 @@ void test_Fault_latches_zero_output(void)
 void test_Fault_stays_reported_while_the_servo_is_disabled(void)
 {
     /* Trigger SPI fault */
-    mock_iohwab_result = E_NOT_OK;
-    Swc_Steering_MainFunction();
+    spi_fault();
 
     uint32 fault = mock_rte_signals[FZC_SIG_STEER_FAULT];
     TEST_ASSERT_EQUAL_UINT32(FZC_STEER_SPI_FAIL, fault);
@@ -802,8 +809,7 @@ void test_Fault_stays_reported_while_the_servo_is_disabled(void)
 void test_PWM_disable_level1(void)
 {
     /* Single fault occurrence */
-    mock_iohwab_result = E_NOT_OK;
-    Swc_Steering_MainFunction();
+    spi_fault();
 
     /* Level 1: PWM forced to neutral */
     TEST_ASSERT_EQUAL_UINT16(FZC_STEER_PWM_CENTER_US, mock_pwm_last_duty);
@@ -817,14 +823,12 @@ void test_PWM_disable_level1(void)
 void test_PWM_disable_level2(void)
 {
     /* First fault + clear */
-    mock_iohwab_result = E_NOT_OK;
-    Swc_Steering_MainFunction();
+    spi_fault();
     mock_iohwab_result = E_OK;
     run_cycles(0, 0, 55u);
 
     /* Second fault */
-    mock_iohwab_result = E_NOT_OK;
-    Swc_Steering_MainFunction();
+    spi_fault();
 
     /* Level 2: Dio disable on primary channel */
     uint32 pwm_disable = mock_rte_signals[FZC_SIG_STEER_PWM_DISABLE];
@@ -835,20 +839,17 @@ void test_PWM_disable_level2(void)
 void test_PWM_disable_level3(void)
 {
     /* First fault + clear */
-    mock_iohwab_result = E_NOT_OK;
-    Swc_Steering_MainFunction();
+    spi_fault();
     mock_iohwab_result = E_OK;
     run_cycles(0, 0, 55u);
 
     /* Second fault + clear */
-    mock_iohwab_result = E_NOT_OK;
-    Swc_Steering_MainFunction();
+    spi_fault();
     mock_iohwab_result = E_OK;
     run_cycles(0, 0, 55u);
 
     /* Third fault */
-    mock_iohwab_result = E_NOT_OK;
-    Swc_Steering_MainFunction();
+    spi_fault();
 
     /* Level 3: Dio double-disable (both channels) */
     uint32 pwm_disable = mock_rte_signals[FZC_SIG_STEER_PWM_DISABLE];
@@ -909,8 +910,7 @@ void test_Cmd_timeout_reports_DTC(void)
 /** @verifies SWR-FZC-001 — IoHwAb returns E_NOT_OK -> fault */
 void test_SPI_fail_sets_fault(void)
 {
-    mock_iohwab_result = E_NOT_OK;
-    Swc_Steering_MainFunction();
+    spi_fault();
 
     uint32 fault = mock_rte_signals[FZC_SIG_STEER_FAULT];
     TEST_ASSERT_EQUAL_UINT32(FZC_STEER_SPI_FAIL, fault);
@@ -1009,8 +1009,7 @@ void test_FaultInj_SPI_failure_sets_DTC(void)
     run_cycles_tracking(10, 50u);
 
     /* Inject SPI failure */
-    mock_iohwab_result = E_NOT_OK;
-    Swc_Steering_MainFunction();
+    spi_fault();
 
     /* assert: fault code set */
     uint32 fault = mock_rte_signals[FZC_SIG_STEER_FAULT];
@@ -1120,8 +1119,7 @@ void test_FaultInj_double_init_steering(void)
 void test_FaultInj_pwm_disable_escalation(void)
 {
     /* Episode 1: SPI fault -> level 1 */
-    mock_iohwab_result = E_NOT_OK;
-    Swc_Steering_MainFunction();
+    spi_fault();
     uint32 lvl1 = mock_rte_signals[FZC_SIG_STEER_PWM_DISABLE];
     TEST_ASSERT_TRUE(lvl1 >= 1u);
 
@@ -1130,8 +1128,7 @@ void test_FaultInj_pwm_disable_escalation(void)
     run_cycles(0, 0, 55u);
 
     /* Episode 2: SPI fault -> level 2 */
-    mock_iohwab_result = E_NOT_OK;
-    Swc_Steering_MainFunction();
+    spi_fault();
     uint32 lvl2 = mock_rte_signals[FZC_SIG_STEER_PWM_DISABLE];
     TEST_ASSERT_TRUE(lvl2 >= 2u);
 
@@ -1140,8 +1137,7 @@ void test_FaultInj_pwm_disable_escalation(void)
     run_cycles(0, 0, 55u);
 
     /* Episode 3: SPI fault -> level 3 */
-    mock_iohwab_result = E_NOT_OK;
-    Swc_Steering_MainFunction();
+    spi_fault();
     uint32 lvl3 = mock_rte_signals[FZC_SIG_STEER_PWM_DISABLE];
     TEST_ASSERT_TRUE(lvl3 >= 3u);
 }
@@ -1216,6 +1212,147 @@ void test_Recovery_needs_sequential_alive(void)
     mock_alive_step = 2u;
     run_cycles_tracking(10, 20u);
     TEST_ASSERT_EQUAL_UINT32(FZC_STEER_CMD_TIMEOUT, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+}
+
+/* ---- SD-10: three bad readings in a row, then the latch ---- */
+
+static uint8 Steering_PlausDebounce;
+
+/** @verifies SWR-FZC-008 -- SD-10: two failed SPI readings change nothing, good ones drain the score */
+void test_SD10_two_bad_readings_change_nothing(void)
+{
+    run_cycles_tracking(20, 100u);
+    uint16 duty = mock_pwm_last_duty;
+    uint8  k;
+
+    for (k = 0u; k < 3u; k++) {
+        mock_iohwab_result = E_NOT_OK;
+        mock_iohwab_angle  = DEG_TO_RAW(-45);
+        Swc_Steering_MainFunction();
+        Swc_Steering_MainFunction();
+        TEST_ASSERT_EQUAL_UINT32(FZC_STEER_NO_FAULT, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+        TEST_ASSERT_EQUAL_UINT16(duty, mock_pwm_last_duty);
+        TEST_ASSERT_EQUAL_UINT32(20u, mock_rte_signals[FZC_SIG_STEER_ANGLE]);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[FZC_SIG_STEER_PWM_DISABLE]);
+        TEST_ASSERT_EQUAL_UINT8(0u, Steering_PlausDebounce);
+        mock_iohwab_result = E_OK;
+        /* SD-10: 4 good ones drain 2 bad ones; 2 of 3 is a failing sensor */
+        run_cycles_tracking(20, 4u);
+    }
+}
+
+/** @verifies SWR-FZC-008 -- SD-10: the third failed reading disables the servo */
+void test_SD10_third_bad_reading_disables(void)
+{
+    run_cycles_tracking(20, 100u);
+    spi_fault();
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_SPI_FAIL, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+    TEST_ASSERT_EQUAL_UINT16(FZC_STEER_PWM_CENTER_US, mock_pwm_last_duty);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[FZC_SIG_STEER_PWM_DISABLE]);
+}
+
+/** @verifies SWR-FZC-004 -- SD-10: two commands out of range hold the output, the third is the fault */
+void test_SD10_out_of_range_counts(void)
+{
+    run_cycles_tracking(20, 100u);
+    uint16 duty = mock_pwm_last_duty;
+    run_cycles(60, 20, 2u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_NO_FAULT, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+    TEST_ASSERT_EQUAL_UINT16(duty, mock_pwm_last_duty);
+    run_cycles(60, 20, 1u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_OUT_OF_RANGE, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+}
+
+/** @verifies SWR-FZC-008 -- SD-10: a failed reading and a command out of range count together */
+void test_SD10_mixed_bad_cycles(void)
+{
+    run_cycles_tracking(20, 100u);
+    mock_iohwab_result = E_NOT_OK;
+    run_cycles(20, 20, 1u);
+    mock_iohwab_result = E_OK;
+    run_cycles(60, 20, 1u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_NO_FAULT, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+    mock_iohwab_result = E_NOT_OK;
+    run_cycles(20, 20, 1u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_SPI_FAIL, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+}
+
+/** Cycles until the fault with a failed reading whenever pattern[(i + phase) % len] is 1, 0 if none */
+static uint16 cycles_to_fault(const uint8* pattern, uint8 len, uint8 phase, sint16 cmd, sint16 stuck_at,
+                              uint16 limit)
+{
+    uint16 i;
+    setUp();
+    run_cycles_tracking(20, 100u);
+    for (i = 0u; i < limit; i++) {
+        mock_iohwab_result = (pattern[(i + phase) % len] != 0u) ? E_NOT_OK : E_OK;
+        if (stuck_at == 99) {
+            run_cycles_tracking(cmd, 1u);
+        } else {
+            run_cycles(cmd, stuck_at, 1u);
+        }
+        if (mock_rte_signals[FZC_SIG_STEER_FAULT] != FZC_STEER_NO_FAULT) {
+            return (uint16)(i + 1u);
+        }
+    }
+    return 0u;
+}
+
+/** @verifies SWR-FZC-008 -- SD-10: two failed readings of three are found within 60 ms */
+void test_SD10_two_of_three_found_within_60ms(void)
+{
+    static const uint8 p[] = { 1u, 1u, 0u };
+    uint8 phase;
+    for (phase = 0u; phase < 3u; phase++) {
+        uint16 n = cycles_to_fault(p, 3u, phase, 20, 99, 100u);
+        TEST_ASSERT_TRUE((n >= 3u) && (n <= 6u));
+        TEST_ASSERT_EQUAL_UINT32(FZC_STEER_SPI_FAIL, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+    }
+}
+
+/** @verifies SWR-FZC-008 -- SD-10: every second reading failed is found within 110 ms */
+void test_SD10_every_second_found_within_110ms(void)
+{
+    static const uint8 p[] = { 1u, 0u };
+    uint8 phase;
+    for (phase = 0u; phase < 2u; phase++) {
+        uint16 n = cycles_to_fault(p, 2u, phase, 20, 99, 100u);
+        TEST_ASSERT_TRUE((n >= 3u) && (n <= 11u));
+    }
+}
+
+/** @verifies SWR-FZC-008 -- SD-10: single failed readings and one of three never are a fault */
+void test_SD10_one_of_three_never(void)
+{
+    static const uint8 third[]  = { 1u, 0u, 0u };
+    static const uint8 single[] = { 1u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u };
+    TEST_ASSERT_EQUAL_UINT16(0u, cycles_to_fault(third, 3u, 0u, 20, 99, 600u));
+    TEST_ASSERT_EQUAL_UINT16(0u, cycles_to_fault(single, 10u, 0u, 20, 99, 600u));
+}
+
+/** @verifies SWR-FZC-008 -- SD-10: a stuck servo with one of three readings failed is found within 60 ms */
+void test_SD10_stuck_servo_with_failing_readings(void)
+{
+    static const uint8 p[] = { 1u, 0u, 0u };
+    uint8 phase;
+    for (phase = 0u; phase < 3u; phase++) {
+        uint16 n = cycles_to_fault(p, 3u, phase, 20, 0, 100u);
+        TEST_ASSERT_TRUE((n >= 5u) && (n <= 6u));
+        TEST_ASSERT_EQUAL_UINT32(FZC_STEER_PLAUSIBILITY, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+    }
+}
+
+/** @verifies SWR-FZC-008 -- SD-10: the plausibility trip itself needs a reading */
+void test_SD10_no_plausibility_trip_without_reading(void)
+{
+    run_cycles_tracking(20, 100u);
+    run_cycles(20, 0, 4u);
+    mock_iohwab_result = E_NOT_OK;
+    run_cycles(20, 0, 2u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_NO_FAULT, mock_rte_signals[FZC_SIG_STEER_FAULT]);
+    mock_iohwab_result = E_OK;
+    run_cycles(20, 0, 1u);
+    TEST_ASSERT_EQUAL_UINT32(FZC_STEER_PLAUSIBILITY, mock_rte_signals[FZC_SIG_STEER_FAULT]);
 }
 
 /* ==================================================================
@@ -1312,6 +1449,15 @@ int main(void)
     RUN_TEST(test_Recovery_needs_five_valid_commands);
     RUN_TEST(test_Recovery_needs_sequential_alive);
 
+    RUN_TEST(test_SD10_two_bad_readings_change_nothing);
+    RUN_TEST(test_SD10_third_bad_reading_disables);
+    RUN_TEST(test_SD10_out_of_range_counts);
+    RUN_TEST(test_SD10_mixed_bad_cycles);
+    RUN_TEST(test_SD10_two_of_three_found_within_60ms);
+    RUN_TEST(test_SD10_every_second_found_within_110ms);
+    RUN_TEST(test_SD10_one_of_three_never);
+    RUN_TEST(test_SD10_stuck_servo_with_failing_readings);
+    RUN_TEST(test_SD10_no_plausibility_trip_without_reading);
     RUN_TEST(test_Canloss_holds_centre_against_fresh_commands);
     return UNITY_END();
 }

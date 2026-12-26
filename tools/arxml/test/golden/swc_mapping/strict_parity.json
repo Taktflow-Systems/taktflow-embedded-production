@@ -9,11 +9,11 @@
   },
   "summary": {
     "swcs": 48,
-    "ports": 853,
+    "ports": 861,
     "interfaces": 183,
     "runnables": 71,
     "events": 71,
-    "mapped_signal_identities": 376,
+    "mapped_signal_identities": 384,
     "unmapped_signals": 185,
     "unmapped_runnables": 69,
     "differences": 0
@@ -44,9 +44,9 @@
     {
       "ecu": "FZC",
       "swcs": 12,
-      "port_bindings": 240,
+      "port_bindings": 248,
       "mapped_provided_signals": 42,
-      "mapped_required_signals": 42,
+      "mapped_required_signals": 50,
       "unmapped_provided_signals": 0,
       "unmapped_required_signals": 0,
       "mapped_runnables": 21,
@@ -880,7 +880,7 @@
       "ecu": "ICU",
       "direction": "required",
       "message": "Vehicle_State",
-      "signal": "Vehicle_State_TorqueLimit",
+      "signal": "Vehicle_State_TorqueRequest",
       "disposition": "legacy-no-swc-port",
       "safety_approval_ref": "SM6-STRICT-001"
     },

@@ -102,13 +102,13 @@ static inline Rte_StatusType Rte_Write_Vehicle_State_SpeedLimit(uint8_t value)
 }
 
 /**
- * @brief  Write Vehicle_State_TorqueLimit (uint8_t)
+ * @brief  Write Vehicle_State_TorqueRequest (uint8_t)
  * @param  value  Signal value to transmit
  * @return Rte_StatusType (RTE_E_OK on success)
  */
-static inline Rte_StatusType Rte_Write_Vehicle_State_TorqueLimit(uint8_t value)
+static inline Rte_StatusType Rte_Write_Vehicle_State_TorqueRequest(uint8_t value)
 {
-    return Rte_Write(CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT, (uint32_t)value);
+    return Rte_Write(CVC_SIG_VEHICLE_STATE_TORQUE_REQUEST, (uint32_t)value);
 }
 
 #endif /* RTE_SWC_VEHICLESTATE_H */

@@ -189,7 +189,7 @@
 #define ICU_SIG_VEHICLE_STATE_FAULT_MASK   187u
 #define ICU_SIG_VEHICLE_STATE_MODE   188u
 #define ICU_SIG_VEHICLE_STATE_SPEED_LIMIT   189u
-#define ICU_SIG_VEHICLE_STATE_TORQUE_LIMIT   190u
+#define ICU_SIG_VEHICLE_STATE_TORQUE_REQUEST   190u
 #define ICU_SIG_XCP_REQ_CVC_DATA   191u
 #define ICU_SIG_XCP_REQ_FZC_DATA   192u
 #define ICU_SIG_XCP_REQ_RZC_DATA   193u
@@ -247,15 +247,15 @@
 #define ICU_COM_RX_XCP_RESP_SC    32u   /* CAN 0x557 */
 #define ICU_COM_RX_FZC_VIRTUAL_SENSORS    33u   /* CAN 0x600 */
 #define ICU_COM_RX_RZC_VIRTUAL_SENSORS    34u   /* CAN 0x601 */
-#define ICU_COM_RX_UDS_RESP_TCU    35u   /* CAN 0x644 */
-#define ICU_COM_RX_UDS_FUNC_REQUEST    36u   /* CAN 0x7DF */
-#define ICU_COM_RX_UDS_PHYS_REQ_CVC    37u   /* CAN 0x7E0 */
-#define ICU_COM_RX_UDS_PHYS_REQ_FZC    38u   /* CAN 0x7E1 */
-#define ICU_COM_RX_UDS_PHYS_REQ_RZC    39u   /* CAN 0x7E2 */
-#define ICU_COM_RX_UDS_PHYS_REQ_TCU    40u   /* CAN 0x7E3 */
-#define ICU_COM_RX_UDS_RESP_CVC    41u   /* CAN 0x7E8 */
-#define ICU_COM_RX_UDS_RESP_FZC    42u   /* CAN 0x7E9 */
-#define ICU_COM_RX_UDS_RESP_RZC    43u   /* CAN 0x7EA */
+#define ICU_COM_RX_UDS_FUNC_REQUEST    35u   /* CAN 0x7DF */
+#define ICU_COM_RX_UDS_PHYS_REQ_CVC    36u   /* CAN 0x7E0 */
+#define ICU_COM_RX_UDS_PHYS_REQ_FZC    37u   /* CAN 0x7E1 */
+#define ICU_COM_RX_UDS_PHYS_REQ_RZC    38u   /* CAN 0x7E2 */
+#define ICU_COM_RX_UDS_PHYS_REQ_TCU    39u   /* CAN 0x7E3 */
+#define ICU_COM_RX_UDS_RESP_CVC    40u   /* CAN 0x7E8 */
+#define ICU_COM_RX_UDS_RESP_FZC    41u   /* CAN 0x7E9 */
+#define ICU_COM_RX_UDS_RESP_RZC    42u   /* CAN 0x7EA */
+#define ICU_COM_RX_UDS_RESP_TCU    43u   /* CAN 0x7EB */
 
 /* ====================================================================
  * Com Signal IDs (index into Com signal config table)
@@ -318,7 +318,7 @@
 #define ICU_COM_SIG_VEHICLE_STATE_E_2_E_CRC_8    53u   /* RX Vehicle_State */
 #define ICU_COM_SIG_VEHICLE_STATE_MODE    54u   /* RX Vehicle_State */
 #define ICU_COM_SIG_VEHICLE_STATE_FAULT_MASK    55u   /* RX Vehicle_State */
-#define ICU_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT    56u   /* RX Vehicle_State */
+#define ICU_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST    56u   /* RX Vehicle_State */
 #define ICU_COM_SIG_VEHICLE_STATE_SPEED_LIMIT    57u   /* RX Vehicle_State */
 #define ICU_COM_SIG_TORQUE_REQUEST_E_2_E_DATA_ID    58u   /* RX Torque_Request */
 #define ICU_COM_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER    59u   /* RX Torque_Request */
@@ -442,15 +442,15 @@
 #define ICU_COM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_TEMP_D_C   177u   /* RX RZC_Virtual_Sensors */
 #define ICU_COM_SIG_RZC_VIRTUAL_SENSORS_BATT_VOLTAGE_M_V   178u   /* RX RZC_Virtual_Sensors */
 #define ICU_COM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_SPEED_RPM   179u   /* RX RZC_Virtual_Sensors */
-#define ICU_COM_SIG_UDS_RESP_TCU_UDS_DATA   180u   /* RX UDS_Resp_TCU */
-#define ICU_COM_SIG_UDS_FUNC_REQUEST_UDS_DATA   181u   /* RX UDS_Func_Request */
-#define ICU_COM_SIG_UDS_PHYS_REQ_CVC_UDS_DATA   182u   /* RX UDS_Phys_Req_CVC */
-#define ICU_COM_SIG_UDS_PHYS_REQ_FZC_UDS_DATA   183u   /* RX UDS_Phys_Req_FZC */
-#define ICU_COM_SIG_UDS_PHYS_REQ_RZC_UDS_DATA   184u   /* RX UDS_Phys_Req_RZC */
-#define ICU_COM_SIG_UDS_PHYS_REQ_TCU_UDS_DATA   185u   /* RX UDS_Phys_Req_TCU */
-#define ICU_COM_SIG_UDS_RESP_CVC_UDS_DATA   186u   /* RX UDS_Resp_CVC */
-#define ICU_COM_SIG_UDS_RESP_FZC_UDS_DATA   187u   /* RX UDS_Resp_FZC */
-#define ICU_COM_SIG_UDS_RESP_RZC_UDS_DATA   188u   /* RX UDS_Resp_RZC */
+#define ICU_COM_SIG_UDS_FUNC_REQUEST_UDS_DATA   180u   /* RX UDS_Func_Request */
+#define ICU_COM_SIG_UDS_PHYS_REQ_CVC_UDS_DATA   181u   /* RX UDS_Phys_Req_CVC */
+#define ICU_COM_SIG_UDS_PHYS_REQ_FZC_UDS_DATA   182u   /* RX UDS_Phys_Req_FZC */
+#define ICU_COM_SIG_UDS_PHYS_REQ_RZC_UDS_DATA   183u   /* RX UDS_Phys_Req_RZC */
+#define ICU_COM_SIG_UDS_PHYS_REQ_TCU_UDS_DATA   184u   /* RX UDS_Phys_Req_TCU */
+#define ICU_COM_SIG_UDS_RESP_CVC_UDS_DATA   185u   /* RX UDS_Resp_CVC */
+#define ICU_COM_SIG_UDS_RESP_FZC_UDS_DATA   186u   /* RX UDS_Resp_FZC */
+#define ICU_COM_SIG_UDS_RESP_RZC_UDS_DATA   187u   /* RX UDS_Resp_RZC */
+#define ICU_COM_SIG_UDS_RESP_TCU_UDS_DATA   188u   /* RX UDS_Resp_TCU */
 #define ICU_COM_SIG_COUNT   189u
 
 /* ====================================================================

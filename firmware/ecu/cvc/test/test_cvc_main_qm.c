@@ -1,5 +1,5 @@
 /** @file test_cvc_main_qm.c -- main() of the CVC runs with stubs until its main loop: alive supervision
- *  @verifies SWR-BSW-021, SWR-CVC-023 */
+ *  @verifies SWR-BSW-021, SWR-CVC-023, SWR-CVC-029 */
 #include <setjmp.h>
 #include <stdio.h>
 #include "unity.h"
@@ -14,6 +14,7 @@
 #define Swc_Pedal_Init Rte_Unused_Swc_Pedal_Init
 #include "../cfg/Rte_Cfg_Cvc.c"
 #undef Swc_Pedal_Init
+#include "cvc_dem_bus.h"
 
 static jmp_buf main_loop_reached;
 /* Fake time: each wake-up of the main loop runs the script, which moves the tick or ends the loop */
@@ -21,6 +22,7 @@ static uint32 mock_tick_us;
 static uint32 mock_rte_calls;
 static uint32 mock_wdgm_calls;
 static uint8 (*mock_script)(void);
+static Std_ReturnType mock_spi_result;
 
 static const WdgM_ConfigType* mock_wdgm_config;
 
@@ -142,6 +144,53 @@ void test_supervision_period_does_not_drift(void)
     TEST_ASSERT_EQUAL_UINT32(59u, mock_wdgm_calls);
 }
 
+/* 1 ms wake-ups for 200 ms: the Dem cycle runs */
+static uint8 script_dem(void)
+{
+    mock_tick_us += 1000u;
+    return (mock_tick_us < 200000u) ? 1u : 0u;
+}
+
+/** @verifies SWR-CVC-029 - a failed boot self-test is on the bus, not only counted */
+void test_failed_self_test_is_broadcast(void)
+{
+    bus_count = 0u;
+    mock_spi_result = E_NOT_OK;
+    run_loop(script_dem);
+    mock_spi_result = E_OK;
+    TEST_ASSERT_TRUE(bus_has(0xC60200u));
+}
+
+/** every trouble code the CVC reports has its own broadcast code */
+void test_every_reported_event_has_its_own_code(void)
+{
+    const uint8 ids[] = {
+        CVC_DTC_PEDAL_PLAUSIBILITY, CVC_DTC_PEDAL_STUCK, CVC_DTC_PEDAL_SENSOR1_FAIL, CVC_DTC_PEDAL_SENSOR2_FAIL,
+        CVC_DTC_ESTOP_ACTIVATED, CVC_DTC_BATT_UNDERVOLT, CVC_DTC_SELF_TEST_FAIL, CVC_DTC_DISPLAY_COMM,
+        CVC_DTC_NVM_CRC_FAIL, CVC_DTC_CREEP_FAULT, CVC_DTC_MOTOR_CUTOFF_RX, CVC_DTC_BRAKE_FAULT_RX,
+        CVC_DTC_STEERING_FAULT_RX, CVC_DTC_DRIVE_LOST, CVC_DTC_WATCHDOG_FAULT,
+        CVC_DTC_COMM_FZC_TIMEOUT, CVC_DTC_COMM_RZC_TIMEOUT
+    };
+    uint8 i;
+    uint8 j;
+    uint8 r;
+
+    run_loop(script_dem);
+    bus_count = 0u;
+    for (i = 0u; i < sizeof(ids); i++) {
+        for (r = 0u; r < DEM_DEBOUNCE_FAIL_THRESHOLD; r++) {
+            Dem_ReportErrorStatus(ids[i], DEM_EVENT_STATUS_FAILED);
+        }
+    }
+    Dem_MainFunction();
+    TEST_ASSERT_EQUAL_UINT8(sizeof(ids), bus_count);
+    for (i = 0u; i < bus_count; i++) {
+        for (j = (uint8)(i + 1u); j < bus_count; j++) {
+            TEST_ASSERT_NOT_EQUAL_UINT(bus_codes[i], bus_codes[j]);
+        }
+    }
+}
+
 void setUp(void) { }
 void tearDown(void) { }
 
@@ -157,6 +206,8 @@ int main(void)
     RUN_TEST(test_stall_does_not_replay_supervision_cycles);
     RUN_TEST(test_late_wake_catches_up_the_1ms_task);
     RUN_TEST(test_supervision_period_does_not_drift);
+    RUN_TEST(test_failed_self_test_is_broadcast);
+    RUN_TEST(test_every_reported_event_has_its_own_code);
     return UNITY_END();
 }
 
@@ -197,19 +248,6 @@ void Com_MainFunction_Rx(void) {  }
 void Com_MainFunction_Tx(void) {  }
 void Dcm_Init(const Dcm_ConfigType *a0) { (void)a0; }
 void Dcm_MainFunction(void) {  }
-void Dem_Init(const void *a0) { (void)a0; }
-void Dem_MainFunction(void) {  }
-void Dem_ReportErrorStatus(Dem_EventIdType a0, Dem_EventStatusType a1) { (void)a0; (void)a1; }
-void Dem_SetBroadcastPduId(PduIdType a0) { (void)a0; }
-void Dem_SetDtcCode(Dem_EventIdType a0, uint32 a1) { (void)a0; (void)a1; }
-void Dem_SetEcuId(uint8 a0) { (void)a0; }
-void Det_ReportRuntimeError(uint16 a0, uint8 a1, uint8 a2, uint8 a3)
-{
-    (void)a0;
-    (void)a1;
-    (void)a2;
-    (void)a3;
-}
 void Dio_Init(void) {  }
 void E2E_Init(void) {  }
 void FiM_Init(const FiM_ConfigType *a0) { (void)a0; }
@@ -222,7 +260,7 @@ void Main_Hw_MpuConfig(void) {  }
 Std_ReturnType Main_Hw_OledAckTest(void) { return (Std_ReturnType)0; }
 void Main_Hw_PlantStackCanary(void) {  }
 Std_ReturnType Main_Hw_RamPatternTest(void) { return (Std_ReturnType)0; }
-Std_ReturnType Main_Hw_SpiLoopbackTest(void) { return (Std_ReturnType)0; }
+Std_ReturnType Main_Hw_SpiLoopbackTest(void) { return mock_spi_result; }
 void Main_Hw_SysTickInit(uint32 a0) { (void)a0; }
 void Main_Hw_SystemClockInit(void) {  }
 void Main_Hw_Wfi(void)

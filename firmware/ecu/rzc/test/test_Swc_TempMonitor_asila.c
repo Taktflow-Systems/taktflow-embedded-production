@@ -307,7 +307,7 @@ void test_Temp_range_check_rejects_low(void)
 {
     set_mock_temp(-310);   /* -31.0 degC, below RZC_TEMP_MIN_DDC */
 
-    run_cycles(1u);
+    run_cycles(3u);        /* SD-39: the fault needs three bad readings */
 
     TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_TEMP_FAULT]);
     TEST_ASSERT_EQUAL_UINT8(1u, mock_dem_event_reported[RZC_DTC_OVERTEMP]);
@@ -320,7 +320,7 @@ void test_Temp_range_check_rejects_high(void)
 {
     set_mock_temp(1510);   /* 151.0 degC, above RZC_TEMP_MAX_DDC */
 
-    run_cycles(1u);
+    run_cycles(3u);        /* SD-39: the fault needs three bad readings */
 
     TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_TEMP_FAULT]);
     TEST_ASSERT_EQUAL_UINT8(1u, mock_dem_event_reported[RZC_DTC_OVERTEMP]);
@@ -590,7 +590,7 @@ void test_Temp_at_max_plausible(void)
 void test_Temp_iohwab_failure(void)
 {
     mock_iohwab_return = E_NOT_OK;
-    run_cycles(1u);
+    run_cycles(3u);        /* SD-39: the fault needs three bad readings */
 
     /* On read failure, module should report fault */
     TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_TEMP_FAULT]);
@@ -636,7 +636,7 @@ void test_Sensor_range_fault_gives_zero_derating(void)
     run_cycles(1u);
     TEST_ASSERT_EQUAL_UINT32(100u, mock_rte_signals[RZC_SIG_DERATING_PCT]);
     set_mock_temp(1510);
-    run_cycles(1u);
+    run_cycles(3u);        /* SD-39: the fault needs three bad readings */
     TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_DERATING_PCT]);
 }
 
@@ -646,8 +646,70 @@ void test_Sensor_read_failure_gives_zero_derating(void)
     set_mock_temp(250);
     run_cycles(1u);
     mock_iohwab_return = E_NOT_OK;
+    run_cycles(3u);        /* SD-39: the fault needs three bad readings */
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_DERATING_PCT]);
+}
+
+/* SD-39: one call per 100 ms, 'x' a failed read, 'r' out of range, '.' good */
+static void run_pattern(const char* p)
+{
+    for (; *p != '\0'; p++) {
+        mock_iohwab_return = (*p == 'x') ? E_NOT_OK : E_OK;
+        set_mock_temp((*p == 'r') ? 1510 : 250);
+        run_cycles(1u);
+    }
+}
+
+/** @verifies TSR-009 -- SD-39: one or two bad readings hold the last derating and report nothing */
+void test_SD39_two_bad_readings_hold_derating(void)
+{
+    set_mock_temp(700);
+    run_cycles(1u);
+    mock_iohwab_return = E_NOT_OK;
+    run_cycles(2u);
+    TEST_ASSERT_EQUAL_UINT32(75u, mock_rte_signals[RZC_SIG_DERATING_PCT]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_TEMP_FAULT]);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[RZC_DTC_OVERTEMP]);
+}
+
+/** @verifies TSR-009 -- SD-39: the third bad reading is the latched fault with its trouble code */
+void test_SD39_third_bad_reading_latches(void)
+{
+    run_pattern(".xr");
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_TEMP_FAULT]);
+    run_pattern("x");
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_TEMP_FAULT]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_DERATING_PCT]);
+    TEST_ASSERT_EQUAL_UINT8(1u, mock_dem_event_reported[RZC_DTC_OVERTEMP]);
+    run_pattern("..........");
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_TEMP_FAULT]);
+}
+
+/** @verifies TSR-009 -- SD-39: two of three are a fault, one of three is not */
+void test_SD39_score_two_of_three(void)
+{
+    run_pattern(".x..x..x..x..x..");
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_TEMP_FAULT]);
+    run_pattern("xx.x");
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_TEMP_FAULT]);
+    run_pattern("x");
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_TEMP_FAULT]);
+}
+
+/** @verifies TSR-009 -- SD-39: a bad first reading gives 0 % until the first good one, no latch */
+void test_SD39_bad_first_reading_does_not_latch(void)
+{
+    mock_iohwab_return = E_NOT_OK;
     run_cycles(1u);
     TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_DERATING_PCT]);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[RZC_SIG_TEMP_FAULT]);
+    TEST_ASSERT_EQUAL_UINT8(0u, mock_dem_event_reported[RZC_DTC_OVERTEMP]);
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_DERATING_PCT]);
+    mock_iohwab_return = E_OK;
+    run_cycles(1u);
+    TEST_ASSERT_EQUAL_UINT32(100u, mock_rte_signals[RZC_SIG_DERATING_PCT]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[RZC_SIG_TEMP_FAULT]);
 }
 
 int main(void)
@@ -690,6 +752,10 @@ int main(void)
     RUN_TEST(test_Temp_iohwab_failure);
     RUN_TEST(test_Hysteresis_exact_recovery_threshold);
     RUN_TEST(test_Temp_zero_degC);
+    RUN_TEST(test_SD39_two_bad_readings_hold_derating);
+    RUN_TEST(test_SD39_third_bad_reading_latches);
+    RUN_TEST(test_SD39_score_two_of_three);
+    RUN_TEST(test_SD39_bad_first_reading_does_not_latch);
 
     return UNITY_END();
 }

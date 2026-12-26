@@ -32,6 +32,14 @@
   #define SC_PLAUS_DEBOUNCE_TICKS   10u
 #endif
 
+/* Lost current and request: relaxed like the heartbeat timeout, Docker drops and delays frames */
+#ifndef SC_MOTORCUR_LOST_TICKS
+  #define SC_MOTORCUR_LOST_TICKS    150u
+#endif
+#ifndef SC_VEHSTATE_LOST_TICKS
+  #define SC_VEHSTATE_LOST_TICKS    200u
+#endif
+
 /** @brief  Bus silence: 2s (containers start CAN TX late) */
 #ifndef SC_BUS_SILENCE_TICKS
   #define SC_BUS_SILENCE_TICKS      200u

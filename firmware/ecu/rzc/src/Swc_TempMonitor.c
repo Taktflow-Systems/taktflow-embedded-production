@@ -51,6 +51,10 @@
 #include "Rte.h"
 #include "Dem.h"
 
+/** SD-39: score of failed or implausible readings, +2 bad, -1 good; 6 is three in a row, 300 ms (SG-006) */
+#define TM_BAD_WEIGHT       2u
+#define TM_BAD_CONFIRM      6u
+
 /* ==================================================================
  * Module State (static file-scope)
  * ================================================================== */
@@ -76,6 +80,9 @@ static sint16  TM_CurrentTemp2_dC;
 /** NTC plausibility fault flag (|temp1 - temp2| > threshold) */
 static uint8   TM_SensorPlausFault;
 
+/** SD-39: leaky score of bad readings, and whether a good one was ever seen */
+static uint8   TM_BadScore;
+static uint8   TM_HaveGood;
 
 /* ==================================================================
  * Private: Compute raw derating from temperature (no hysteresis)
@@ -154,13 +161,30 @@ static uint8 TM_ApplyHysteresis(uint8 raw_derating, uint8 cur_derating,
     return result;
 }
 
-/* TSR-009: without a trusted temperature the motor gets 0 %, never the last value */
-static void TM_ReportSensorFault(void)
+static void TM_WriteOff(uint32 fault)
 {
     TM_PrevDeratingPct = TM_DeratingPct;
     TM_DeratingPct     = RZC_TEMP_DERATE_0_PCT;
     (void)Rte_Write(RZC_SIG_DERATING_PCT, (uint32)TM_DeratingPct);
-    (void)Rte_Write(RZC_SIG_TEMP_FAULT,   (uint32)TM_TempFault);
+    (void)Rte_Write(RZC_SIG_TEMP_FAULT,   fault);
+}
+
+/* TSR-009, SD-39: a confirmed sensor fault latches 0 %; before it the last derating holds */
+static void TM_BadReading(void)
+{
+    TM_BadScore = (TM_BadScore < (TM_BAD_CONFIRM - TM_BAD_WEIGHT))
+                      ? (uint8)(TM_BadScore + TM_BAD_WEIGHT) : TM_BAD_CONFIRM;
+
+    if (TM_BadScore >= TM_BAD_CONFIRM) {
+        TM_TempFault = TRUE;
+        Dem_ReportErrorStatus((uint8)RZC_DTC_OVERTEMP, DEM_EVENT_STATUS_FAILED);
+        TM_WriteOff((uint32)TM_TempFault);
+    } else if (TM_HaveGood == FALSE) {
+        /* No value to hold: off until the first good reading, not latched */
+        TM_WriteOff((uint32)TRUE);
+    } else {
+        /* Hold */
+    }
 }
 
 /* ==================================================================
@@ -175,6 +199,8 @@ void Swc_TempMonitor_Init(void)
     TM_PrevDeratingPct = RZC_TEMP_DERATE_100_PCT;
     TM_TempFault       = FALSE;
     TM_SensorPlausFault = FALSE;
+    TM_BadScore        = 0u;
+    TM_HaveGood        = FALSE;
     TM_Initialized     = TRUE;
 }
 
@@ -196,6 +222,11 @@ void Swc_TempMonitor_MainFunction(void)
         return;
     }
 
+    /* TM_TempFault is latched, so the fault is present: Dem needs more reports than one bad reading */
+    if (TM_TempFault == TRUE) {
+        Dem_ReportErrorStatus((uint8)RZC_DTC_OVERTEMP, DEM_EVENT_STATUS_FAILED);
+    }
+
     /* ------------------------------------------------------------ */
     /* 2. Read temperature from IoHwAb                               */
     /* ------------------------------------------------------------ */
@@ -205,11 +236,7 @@ void Swc_TempMonitor_MainFunction(void)
 
         io_result = IoHwAb_ReadMotorTemp(&raw_temp);
         if (io_result != E_OK) {
-            /* IoHwAb read failure: report fault and return */
-            TM_TempFault = TRUE;
-            Dem_ReportErrorStatus((uint8)RZC_DTC_OVERTEMP,
-                                  DEM_EVENT_STATUS_FAILED);
-            TM_ReportSensorFault();
+            TM_BadReading();
             return;
         }
         temp_dC = (sint16)raw_temp;
@@ -220,12 +247,7 @@ void Swc_TempMonitor_MainFunction(void)
     /* ------------------------------------------------------------ */
     if ((temp_dC < (sint16)RZC_TEMP_MIN_DDC) ||
         (temp_dC > (sint16)RZC_TEMP_MAX_DDC)) {
-        TM_TempFault = TRUE;
-        Dem_ReportErrorStatus((uint8)RZC_DTC_OVERTEMP,
-                              DEM_EVENT_STATUS_FAILED);
-
-        /* Write fault flag to RTE and return */
-        TM_ReportSensorFault();
+        TM_BadReading();
         return;
     }
 
@@ -276,7 +298,14 @@ void Swc_TempMonitor_MainFunction(void)
     /* 6. Derating with hysteresis                                   */
     /* ------------------------------------------------------------ */
     raw_derating = TM_ComputeRawDerating(temp_C);
-    new_derating = TM_ApplyHysteresis(raw_derating, TM_DeratingPct, temp_C);
+    /* SD-39: the 0 % before the first good reading is not a hot motor, no hysteresis from it */
+    new_derating = TM_ApplyHysteresis(raw_derating,
+                                      ((TM_HaveGood == TRUE) || (TM_TempFault == TRUE)) ? TM_DeratingPct
+                                          : RZC_TEMP_DERATE_100_PCT, temp_C);
+    TM_HaveGood  = TRUE;
+    if (TM_BadScore > 0u) {
+        TM_BadScore--;
+    }
 
     TM_PrevDeratingPct = TM_DeratingPct;
     TM_DeratingPct     = new_derating;

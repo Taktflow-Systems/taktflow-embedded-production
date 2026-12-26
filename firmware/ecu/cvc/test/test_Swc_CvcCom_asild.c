@@ -54,6 +54,18 @@ typedef uint8           Std_ReturnType;
 
 /* RTE signal IDs (mirrors Cvc_App.h aliases) needed by bridge/TX code */
 #define CVC_SIG_PEDAL_FAULT       19u
+#define CVC_COM_RX_SC_STATUS       2u
+#define CVC_COM_SIG_SC_STATUS_ALIVE_COUNTER   71u
+#define CVC_COM_RX_FZC_HEARTBEAT   0u
+#define COM_SIGNAL_QUALITY_FRESH   0u
+#define CVC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS  63u
+#define CVC_FZC_HB_FAULT_STEER  0x01u
+#define CVC_FZC_HB_FAULT_BRAKE  0x02u
+#define CVC_COM_RX_FZC_HEARTBEAT   0u
+#define COM_SIGNAL_QUALITY_FRESH   0u
+#define CVC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS  63u
+#define CVC_FZC_HB_FAULT_STEER  0x01u
+#define CVC_FZC_HB_FAULT_BRAKE  0x02u
 #define CVC_SIG_VEHICLE_STATE     20u
 #define CVC_SIG_TORQUE_REQUEST    21u
 #define CVC_SIG_ESTOP_ACTIVE      22u
@@ -75,7 +87,7 @@ typedef uint8           Std_ReturnType;
 #define CVC_SIG_CVC_HEARTBEAT_OPERATING_MODE  40u
 #define CVC_SIG_ESTOP_BROADCAST_SOURCE           72u
 #define CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD   150u
-#define CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT      189u
+#define CVC_SIG_VEHICLE_STATE_TORQUE_REQUEST      189u
 #define CVC_SIG_VEHICLE_STATE_SPEED_LIMIT       188u
 #define CVC_COMM_OK                0u
 #define CVC_COMM_TIMEOUT           1u
@@ -87,7 +99,7 @@ typedef uint8           Std_ReturnType;
 #define CVC_COM_SIG_CVC_HEARTBEAT_OPERATING_MODE               9u
 #define CVC_COM_SIG_VEHICLE_STATE_MODE                        14u
 #define CVC_COM_SIG_VEHICLE_STATE_FAULT_MASK                  15u
-#define CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT                16u
+#define CVC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST                16u
 #define CVC_COM_SIG_VEHICLE_STATE_SPEED_LIMIT                 17u
 #define CVC_COM_SIG_TORQUE_REQUEST_COMMAND_PCT                21u
 #define CVC_COM_SIG_STEER_COMMAND_STEER_ANGLE_CMD             29u
@@ -174,6 +186,14 @@ Std_ReturnType Com_ReceiveSignal(uint16 SignalId, void* SignalDataPtr)
     return E_OK;
 }
 
+static uint8 mock_com_rx_quality;   /* 0 = fresh, for every RX PDU */
+
+uint8 Com_GetRxPduQuality(uint16 RxPduId)
+{
+    (void)RxPduId;
+    return mock_com_rx_quality;
+}
+
 /* ==================================================================
  * Mock: Rte_Read, Rte_Write
  * ================================================================== */
@@ -206,6 +226,8 @@ Std_ReturnType Rte_Read(uint16 SignalId, uint32* Value)
 
 #include "../src/Swc_CvcCom.c"
 
+extern uint8 Swc_CvcCom_IsScSilent(void);
+
 /* ==================================================================
  * Test Configuration
  * ================================================================== */
@@ -217,6 +239,7 @@ void setUp(void)
     mock_com_sent_steer_s16 = 0x7FFF;
     (void)memset(mock_com_sent_u8, 0, sizeof(mock_com_sent_u8));
     (void)memset(mock_com_rx_values, 0, sizeof(mock_com_rx_values));
+    mock_com_rx_quality = 0u;
     (void)memset(mock_rte_signals, 0, sizeof(mock_rte_signals));
     mock_rte_write_count = 0u;
 
@@ -253,9 +276,26 @@ void test_TX_vehicle_state_mode_and_torque(void)
     TEST_ASSERT_EQUAL_UINT8(CVC_STATE_RUN,
         mock_com_sent_u8[CVC_COM_SIG_VEHICLE_STATE_MODE]);
     TEST_ASSERT_EQUAL_UINT8(50u,
-        mock_com_sent_u8[CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT]);
+        mock_com_sent_u8[CVC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST]);
     TEST_ASSERT_EQUAL_UINT8(50u,
         mock_com_sent_u8[CVC_COM_SIG_TORQUE_REQUEST_COMMAND_PCT]);
+}
+
+/** @verifies SWR-CVC-011 — no torque in the first frame that tells the safe state; the pedal ran before the change */
+void test_TX_no_torque_with_the_safe_state(void)
+{
+    uint8 state;
+
+    for (state = CVC_STATE_SAFE_STOP; state <= CVC_STATE_SHUTDOWN; state++) {
+        mock_vehicle_state = state;
+        mock_rte_signals[CVC_SIG_TORQUE_REQUEST] = 50u;
+
+        Swc_CvcCom_TransmitSchedule(0u);
+
+        TEST_ASSERT_EQUAL_UINT8(0u, mock_com_sent_u8[CVC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST]);
+        TEST_ASSERT_EQUAL_UINT8(0u, mock_com_sent_u8[CVC_COM_SIG_TORQUE_REQUEST_COMMAND_PCT]);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);   /* Com sends from this slot */
+    }
 }
 
 /** @verifies SWR-CVC-017 — Torque above 100% is clamped before TX */
@@ -266,7 +306,7 @@ void test_TX_torque_clamped_to_100(void)
     Swc_CvcCom_TransmitSchedule(0u);
 
     TEST_ASSERT_EQUAL_UINT8(100u,
-        mock_com_sent_u8[CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT]);
+        mock_com_sent_u8[CVC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST]);
     TEST_ASSERT_EQUAL_UINT8(100u,
         mock_com_sent_u8[CVC_COM_SIG_TORQUE_REQUEST_COMMAND_PCT]);
 }
@@ -300,6 +340,72 @@ void test_TX_fault_mask_relay_kill_and_can_timeout(void)
         mock_com_sent_u8[CVC_COM_SIG_VEHICLE_STATE_FAULT_MASK]);
 }
 
+/** @verifies SD-09 - the fault bits of a fresh FZC heartbeat reach the brake and steering fault signals */
+void test_BridgeRx_heartbeat_fault_bits(void)
+{
+    mock_com_rx_values[CVC_COM_SIG_FZC_HEARTBEAT_FAULT_STATUS] = 3u;
+    Swc_CvcCom_BridgeRxToRte();
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_BRAKE_FAULT] != 0u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_STEERING_FAULT] != 0u);
+
+    mock_com_rx_quality = 2u;
+    Swc_CvcCom_BridgeRxToRte();
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_BRAKE_FAULT]);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_STEERING_FAULT]);
+}
+
+/* SD-31: the SC sends SC_Status every 100 ms with a counter */
+static void sc_cycles(uint8 alive, uint16 cycles)
+{
+    uint16 i;
+    mock_com_rx_values[CVC_COM_SIG_SC_STATUS_ALIVE_COUNTER] = alive;
+    mock_com_rx_values[CVC_COM_SIG_SC_STATUS_RELAY_ENERGIZED] = 1u;
+    for (i = 0u; i < cycles; i++) {
+        Swc_CvcCom_BridgeRxToRte();
+    }
+}
+
+/** @verifies SD-31 - 34 cycles without a new counter value do nothing, 35 (350 ms) report the relay open for good */
+void test_ScSilent_after_35_cycles(void)
+{
+    sc_cycles(7u, 1u);
+    sc_cycles(7u, 34u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[CVC_SIG_SC_RELAY_KILL]);
+    TEST_ASSERT_EQUAL_UINT8(0u, Swc_CvcCom_IsScSilent());
+    sc_cycles(7u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_SC_RELAY_KILL]);
+    sc_cycles(8u, 1u);      /* heard again: the report stays (latch) */
+    sc_cycles(9u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_SC_RELAY_KILL]);
+    TEST_ASSERT_EQUAL_UINT8(1u, Swc_CvcCom_IsScSilent());
+}
+
+/** @verifies SD-31 - two lost messages change nothing, also when the next one is late, and the counter may wrap */
+void test_ScSilent_tolerates_two_lost_messages_and_wrap(void)
+{
+    sc_cycles(254u, 34u);   /* two lost and 40 ms late */
+    sc_cycles(1u, 34u);     /* wrap */
+    sc_cycles(4u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[CVC_SIG_SC_RELAY_KILL]);
+    TEST_ASSERT_EQUAL_UINT8(0u, Swc_CvcCom_IsScSilent());
+}
+
+/** @verifies SD-31 - three lost messages report the relay open before the next one can arrive */
+void test_ScSilent_after_three_lost_messages(void)
+{
+    sc_cycles(7u, 40u);     /* the next one would come at 400 ms */
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_SC_RELAY_KILL]);
+    TEST_ASSERT_EQUAL_UINT8(1u, Swc_CvcCom_IsScSilent());
+}
+
+/** @verifies SD-31 - without a received SC_Status nothing is counted */
+void test_ScSilent_not_counted_before_first_frame(void)
+{
+    mock_com_rx_quality = 2u;
+    sc_cycles(0u, 200u);
+    TEST_ASSERT_EQUAL_UINT8(0u, Swc_CvcCom_IsScSilent());
+}
+
 /* ==================================================================
  * SWR-CVC-017: State-Gated TX Tests (Safe-State Actuation)
  * ================================================================== */
@@ -314,6 +420,34 @@ void test_TX_brake_zero_in_run_state(void)
 
     TEST_ASSERT_EQUAL_UINT8(0u,
         mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD]);
+}
+
+/** @verifies SD-41 - a restarted CVC waits in INIT: it must not take back the brake the FZC has applied */
+void test_TX_brake_max_in_init(void)
+{
+    mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD] = 0u;
+    mock_vehicle_state = CVC_STATE_INIT;
+
+    Swc_CvcCom_TransmitSchedule(0u);
+
+    TEST_ASSERT_EQUAL_UINT8(CVC_SAFE_BRAKE_CMD,
+        mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD]);
+    TEST_ASSERT_EQUAL_UINT32(CVC_SAFE_BRAKE_CMD,
+        mock_rte_signals[CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD]);
+}
+
+/** @verifies SD-41 - every state that can drive releases the brake */
+void test_TX_brake_zero_in_every_driving_state(void)
+{
+    static const uint8 driving[] = { CVC_STATE_RUN, CVC_STATE_DEGRADED, CVC_STATE_LIMP };
+    uint8 i;
+
+    for (i = 0u; i < 3u; i++) {
+        mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD] = 0xAAu;
+        mock_vehicle_state = driving[i];
+        Swc_CvcCom_TransmitSchedule(0u);
+        TEST_ASSERT_EQUAL_UINT8(0u, mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD]);
+    }
 }
 
 /** @verifies SWR-CVC-017 — TX sends brake=100 in SAFE_STOP state */
@@ -358,7 +492,7 @@ void test_TX_torque_byte_is_in_the_slot_com_sends(void)
 
     Swc_CvcCom_TransmitSchedule(0u);
 
-    TEST_ASSERT_EQUAL_UINT32(40u, mock_rte_signals[CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT]);
+    TEST_ASSERT_EQUAL_UINT32(40u, mock_rte_signals[CVC_SIG_VEHICLE_STATE_TORQUE_REQUEST]);
 }
 
 /** @verifies SWR-CVC-009 -- speed limit of 0x100 per state: RUN 100, DEGRADED 50, LIMP 20, else 0 */
@@ -578,12 +712,20 @@ int main(void)
     /* SWR-CVC-017: TX schedule — heartbeat + Vehicle_State */
     RUN_TEST(test_TX_heartbeat_ecu_id_and_mode);
     RUN_TEST(test_TX_vehicle_state_mode_and_torque);
+    RUN_TEST(test_TX_no_torque_with_the_safe_state);
     RUN_TEST(test_TX_torque_clamped_to_100);
     RUN_TEST(test_TX_fault_mask_estop_and_pedal);
     RUN_TEST(test_TX_fault_mask_relay_kill_and_can_timeout);
+    RUN_TEST(test_BridgeRx_heartbeat_fault_bits);
+    RUN_TEST(test_ScSilent_after_35_cycles);
+    RUN_TEST(test_ScSilent_tolerates_two_lost_messages_and_wrap);
+    RUN_TEST(test_ScSilent_after_three_lost_messages);
+    RUN_TEST(test_ScSilent_not_counted_before_first_frame);
 
     /* SWR-CVC-017: State-gated TX (safe-state actuation) */
     RUN_TEST(test_TX_brake_zero_in_run_state);
+    RUN_TEST(test_TX_brake_max_in_init);
+    RUN_TEST(test_TX_brake_zero_in_every_driving_state);
     RUN_TEST(test_TX_brake_max_in_safe_stop);
     RUN_TEST(test_TX_brake_max_in_shutdown);
     RUN_TEST(test_TX_steer_center_in_safe_stop);

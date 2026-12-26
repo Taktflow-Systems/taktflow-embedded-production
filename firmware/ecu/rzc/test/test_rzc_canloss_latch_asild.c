@@ -33,6 +33,7 @@ Com_SignalQualityType Com_GetRxPduQuality(PduIdType pdu)
 
 Std_ReturnType Com_SendSignal(Com_SignalIdType id, const void* p) { (void)id; (void)p; return E_OK; }
 void Dio_WriteChannel(uint8 ch, uint8 level) { dio[ch] = level; }
+uint8 Dio_ReadChannel(uint8 ch) { return dio[ch]; }
 Std_ReturnType IoHwAb_SetMotorPWM(uint8 dir, uint16 duty) { pwm_dir = dir; pwm_duty = duty; return E_OK; }
 void Dem_ReportErrorStatus(Dem_EventIdType e, Dem_EventStatusType s) { (void)e; (void)s; }
 Std_ReturnType Can_GetControllerErrorState(uint8 c, uint8* s) { (void)c; *s = 0u; return E_OK; }

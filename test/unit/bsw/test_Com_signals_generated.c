@@ -1037,30 +1037,30 @@ void test_Signal_Vehicle_State_FaultMask_zero(void)
     TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_VEHICLE_STATE][2] & 0x0Fu);
 }
 
-void test_Signal_Vehicle_State_TorqueLimit_normal(void)
+void test_Signal_Vehicle_State_TorqueRequest_normal(void)
 {
     uint8 val = 127u;
-    Std_ReturnType ret = Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT, &val);
+    Std_ReturnType ret = Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST, &val);
     TEST_ASSERT_EQUAL_UINT8(E_OK, ret);
 
     /* Full-byte signal at byte 4 */
     TEST_ASSERT_EQUAL_HEX8(0x7Fu, com_tx_pdu_buf[CVC_COM_TX_VEHICLE_STATE][4]);
 }
 
-void test_Signal_Vehicle_State_TorqueLimit_max(void)
+void test_Signal_Vehicle_State_TorqueRequest_max(void)
 {
     uint8 val = 255u;
-    Std_ReturnType ret = Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT, &val);
+    Std_ReturnType ret = Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST, &val);
     TEST_ASSERT_EQUAL_UINT8(E_OK, ret);
 
     /* Full-byte signal at byte 4 */
     TEST_ASSERT_EQUAL_HEX8(0xFFu, com_tx_pdu_buf[CVC_COM_TX_VEHICLE_STATE][4]);
 }
 
-void test_Signal_Vehicle_State_TorqueLimit_zero(void)
+void test_Signal_Vehicle_State_TorqueRequest_zero(void)
 {
     uint8 val = 0u;
-    Std_ReturnType ret = Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT, &val);
+    Std_ReturnType ret = Com_SendSignal(CVC_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST, &val);
     TEST_ASSERT_EQUAL_UINT8(E_OK, ret);
 
     /* Full-byte signal at byte 4 */
@@ -3159,41 +3159,41 @@ void test_Signal_Body_Control_Cmd_DoorLockCmd_zero(void)
 
 void test_Signal_DTC_Broadcast_Number_normal(void)
 {
-    uint16 val = 32767u;
+    uint32 val = 8388607u;
     Std_ReturnType ret = Com_SendSignal(CVC_COM_SIG_DTC_BROADCAST_NUMBER, &val);
     TEST_ASSERT_EQUAL_UINT8(E_OK, ret);
 
-    /* 16-bit signal at bit 7 spanning bytes 0-1 (LE) */
-    TEST_ASSERT_EQUAL_HEX8(0x80u, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][0] & 0x80u);
-    TEST_ASSERT_EQUAL_HEX8(0xFFu, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][1] & 0xFFu);
-    /* Verify neighboring bits not corrupted (low byte) */
-    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][0] & 0x7Fu);
+    /* 24-bit signal, most significant byte first, bytes 0-2 */
+    TEST_ASSERT_EQUAL_HEX8(0x7Fu, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][0]);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][1]);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][2]);
+    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][3]);
 }
 
 void test_Signal_DTC_Broadcast_Number_max(void)
 {
-    uint16 val = 65535u;
+    uint32 val = 16777215u;
     Std_ReturnType ret = Com_SendSignal(CVC_COM_SIG_DTC_BROADCAST_NUMBER, &val);
     TEST_ASSERT_EQUAL_UINT8(E_OK, ret);
 
-    /* 16-bit signal at bit 7 spanning bytes 0-1 (LE) */
-    TEST_ASSERT_EQUAL_HEX8(0x80u, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][0] & 0x80u);
-    TEST_ASSERT_EQUAL_HEX8(0xFFu, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][1] & 0xFFu);
-    /* Verify neighboring bits not corrupted (low byte) */
-    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][0] & 0x7Fu);
+    /* 24-bit signal, most significant byte first, bytes 0-2 */
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][0]);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][1]);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][2]);
+    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][3]);
 }
 
 void test_Signal_DTC_Broadcast_Number_zero(void)
 {
-    uint16 val = 0u;
+    uint32 val = 0u;
     Std_ReturnType ret = Com_SendSignal(CVC_COM_SIG_DTC_BROADCAST_NUMBER, &val);
     TEST_ASSERT_EQUAL_UINT8(E_OK, ret);
 
-    /* 16-bit signal at bit 7 spanning bytes 0-1 (LE) */
-    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][0] & 0x80u);
-    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][1] & 0xFFu);
-    /* Verify neighboring bits not corrupted (low byte) */
-    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][0] & 0x7Fu);
+    /* 24-bit signal, most significant byte first, bytes 0-2 */
+    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][0]);
+    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][1]);
+    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][2]);
+    TEST_ASSERT_EQUAL_HEX8(0x00u, com_tx_pdu_buf[CVC_COM_TX_DTC_BROADCAST][3]);
 }
 
 void test_Signal_DTC_Broadcast_Status_normal(void)
@@ -3690,9 +3690,9 @@ int main(void)
     RUN_TEST(test_Signal_Vehicle_State_FaultMask_normal);
     RUN_TEST(test_Signal_Vehicle_State_FaultMask_max);
     RUN_TEST(test_Signal_Vehicle_State_FaultMask_zero);
-    RUN_TEST(test_Signal_Vehicle_State_TorqueLimit_normal);
-    RUN_TEST(test_Signal_Vehicle_State_TorqueLimit_max);
-    RUN_TEST(test_Signal_Vehicle_State_TorqueLimit_zero);
+    RUN_TEST(test_Signal_Vehicle_State_TorqueRequest_normal);
+    RUN_TEST(test_Signal_Vehicle_State_TorqueRequest_max);
+    RUN_TEST(test_Signal_Vehicle_State_TorqueRequest_zero);
     RUN_TEST(test_Signal_Vehicle_State_SpeedLimit_normal);
     RUN_TEST(test_Signal_Vehicle_State_SpeedLimit_max);
     RUN_TEST(test_Signal_Vehicle_State_SpeedLimit_zero);

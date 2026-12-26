@@ -42,7 +42,6 @@ static const Os_TaskConfigType rzc_os_task_cfg[OS_TASK_COUNT_RZC] = {
     /* Name, Entry, Priority, ActivationLimit, AutostartMask, Extended, Schedule */
     { "Rzc_1ms", Os_Task_Rzc_1ms, OS_TASK_PRIO_RZC_1MS, 1u, 0u, FALSE, FULL },
     { "Rzc_10ms", Os_Task_Rzc_10ms, OS_TASK_PRIO_RZC_10MS, 1u, 0u, FALSE, FULL },
-    { "Rzc_50ms", Os_Task_Rzc_50ms, OS_TASK_PRIO_RZC_50MS, 1u, 0u, FALSE, FULL },
     { "Rzc_100ms", Os_Task_Rzc_100ms, OS_TASK_PRIO_RZC_100MS, 1u, 0u, FALSE, FULL },
     { "Rzc_5000ms", Os_Task_Rzc_5000ms, OS_TASK_PRIO_RZC_5000MS, 1u, 0u, FALSE, FULL },
     { "Rzc_Idle", Os_Task_Rzc_Idle, (uint8)(OS_MAX_PRIORITIES - 1u), 1u, 1u, FALSE, FULL },
@@ -60,10 +59,6 @@ static const Os_ExpiryPointConfigType rzc_os_ep_10ms[1] = {
     /* Offset, TaskID, EventMask */
     { 10u, OS_TASK_RZC_10MS, 0u },
 };
-static const Os_ExpiryPointConfigType rzc_os_ep_50ms[1] = {
-    /* Offset, TaskID, EventMask */
-    { 50u, OS_TASK_RZC_50MS, 0u },
-};
 static const Os_ExpiryPointConfigType rzc_os_ep_100ms[1] = {
     /* Offset, TaskID, EventMask */
     { 100u, OS_TASK_RZC_100MS, 0u },
@@ -77,7 +72,6 @@ static const Os_ScheduleTableConfigType rzc_os_sched_table_cfg[OS_SCHED_TABLE_CO
     /* Name, Duration, Repeating, ExpiryPoints, ExpiryPointCount */
     { "Rzc_1ms", 1u, TRUE, rzc_os_ep_1ms, 1u },
     { "Rzc_10ms", 10u, TRUE, rzc_os_ep_10ms, 1u },
-    { "Rzc_50ms", 50u, TRUE, rzc_os_ep_50ms, 1u },
     { "Rzc_100ms", 100u, TRUE, rzc_os_ep_100ms, 1u },
     { "Rzc_5000ms", 5000u, TRUE, rzc_os_ep_5000ms, 1u },
 };
@@ -90,7 +84,6 @@ static const Os_StackMonitorConfigType rzc_os_stack_cfg[OS_TASK_COUNT_RZC] = {
     /* TaskID, BudgetBytes */
     { OS_TASK_RZC_1MS, 1024u },
     { OS_TASK_RZC_10MS, 1024u },
-    { OS_TASK_RZC_50MS, 1024u },
     { OS_TASK_RZC_100MS, 1024u },
     { OS_TASK_RZC_5000MS, 1024u },
     { OS_TASK_RZC_IDLE, 1024u },
@@ -107,7 +100,6 @@ static const Os_StackMonitorConfigType rzc_os_stack_cfg[OS_TASK_COUNT_RZC] = {
 
 static uint8 rzc_os_stack_1ms[1024] __attribute__((aligned(8)));
 static uint8 rzc_os_stack_10ms[1024] __attribute__((aligned(8)));
-static uint8 rzc_os_stack_50ms[1024] __attribute__((aligned(8)));
 static uint8 rzc_os_stack_100ms[1024] __attribute__((aligned(8)));
 static uint8 rzc_os_stack_5000ms[1024] __attribute__((aligned(8)));
 static uint8 rzc_os_stack_idle[1024] __attribute__((aligned(8)));
@@ -116,7 +108,6 @@ static const Os_TaskStackConfigType rzc_os_task_stack_cfg[OS_TASK_COUNT_RZC] = {
     /* TaskID, StackBase, SizeBytes */
     { OS_TASK_RZC_1MS, rzc_os_stack_1ms, 1024u },
     { OS_TASK_RZC_10MS, rzc_os_stack_10ms, 1024u },
-    { OS_TASK_RZC_50MS, rzc_os_stack_50ms, 1024u },
     { OS_TASK_RZC_100MS, rzc_os_stack_100ms, 1024u },
     { OS_TASK_RZC_5000MS, rzc_os_stack_5000ms, 1024u },
     { OS_TASK_RZC_IDLE, rzc_os_stack_idle, 1024u },

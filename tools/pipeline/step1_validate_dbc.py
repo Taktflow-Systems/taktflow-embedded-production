@@ -28,6 +28,14 @@ FTTI = {
 E2E_DEVIATIONS = {'Motor_Temperature'}
 
 
+def signal_bits(sig):
+    """DBC bit numbers a signal covers. A big endian start is the MSB: down to bit 0 of its byte, then bit 7 of the next."""
+    if sig.byte_order == "little_endian":
+        return list(range(sig.start, sig.start + sig.length))
+    first = 8 * (sig.start // 8) + 7 - sig.start % 8
+    return [8 * (n // 8) + 7 - n % 8 for n in range(first, first + sig.length)]
+
+
 def get_attr(msg, name, default=None):
     try:
         attr = msg.dbc.attributes.get(name)
@@ -123,7 +131,7 @@ def run(dbc_path):
     for msg in db.messages:
         used = set()
         for sig in msg.signals:
-            for b in range(sig.start, sig.start + sig.length):
+            for b in signal_bits(sig):
                 if b in used:
                     overlaps.append(f"{msg.name}.{sig.name} bit {b}")
                     break
@@ -133,7 +141,7 @@ def run(dbc_path):
     # 8. DLC consistency
     dlc_fails = []
     for msg in db.messages:
-        mx = max((s.start + s.length for s in msg.signals), default=0)
+        mx = max((b + 1 for s in msg.signals for b in signal_bits(s)), default=0)
         if (mx + 7) // 8 > msg.length:
             dlc_fails.append(f"{msg.name}: needs {(mx + 7) // 8}B, has {msg.length}B")
     check("8. DLC consistency", len(dlc_fails) == 0, f"Fails: {dlc_fails}")

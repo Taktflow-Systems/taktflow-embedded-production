@@ -188,9 +188,22 @@ void test_Hil_latch_holds_after_the_controller_is_back(void)
     TEST_ASSERT_EQUAL_UINT32(1u, mock_rte_signals[FZC_SIG_CAN_LOSS]);
 }
 
+/** @verifies SWR-FZC-024 -- SD-16: HIL builds keep 10 s */
+void test_Hil_start_up_time_10s(void)
+{
+    uint16 i;
+    for (i = 0u; i < 1000u + FZC_CAN_SILENCE_CYCLES - 1u; i++) {
+        Swc_FzcCanMonitor_Check();
+    }
+    TEST_ASSERT_EQUAL_UINT8(FZC_CAN_OK, Swc_FzcCanMonitor_GetStatus());
+    Swc_FzcCanMonitor_Check();
+    TEST_ASSERT_EQUAL_UINT8(FZC_CAN_SILENCE, Swc_FzcCanMonitor_GetStatus());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_Hil_latch_holds_after_the_controller_is_back);
+    RUN_TEST(test_Hil_start_up_time_10s);
     return UNITY_END();
 }

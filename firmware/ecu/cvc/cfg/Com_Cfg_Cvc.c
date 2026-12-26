@@ -32,7 +32,7 @@ static uint8_t  sig_tx_vehicle_state_e2e_alivecounter;
 static uint8_t  sig_tx_vehicle_state_e2e_crc8;
 static uint8_t  sig_tx_vehicle_state_mode;
 static uint16_t  sig_tx_vehicle_state_faultmask;
-static uint8_t  sig_tx_vehicle_state_torquelimit;
+static uint8_t  sig_tx_vehicle_state_torquerequest;
 static uint8_t  sig_tx_vehicle_state_speedlimit;
 static uint8_t  sig_tx_torque_request_e2e_dataid;
 static uint8_t  sig_tx_torque_request_e2e_alivecounter;
@@ -59,7 +59,7 @@ static boolean  sig_tx_body_control_cmd_taillighton;
 static boolean  sig_tx_body_control_cmd_hazardactive;
 static uint8_t  sig_tx_body_control_cmd_turnsignalcmd;
 static boolean  sig_tx_body_control_cmd_doorlockcmd;
-static uint16_t  sig_tx_dtc_broadcast_number;
+static uint32_t  sig_tx_dtc_broadcast_number;
 static uint8_t  sig_tx_dtc_broadcast_status;
 static uint8_t  sig_tx_dtc_broadcast_ecu_source;
 static uint8_t  sig_tx_dtc_broadcast_occurrencecount;
@@ -193,7 +193,6 @@ static uint32_t  sig_rx_xcp_req_rzc_data;
 static uint32_t  sig_rx_xcp_resp_rzc_data;
 static uint32_t  sig_rx_xcp_req_sc_data;
 static uint32_t  sig_rx_xcp_resp_sc_data;
-static uint32_t  sig_rx_uds_resp_tcu_uds_data;
 static uint32_t  sig_rx_uds_func_request_uds_data;
 static uint32_t  sig_rx_uds_phys_req_cvc_uds_data;
 static uint32_t  sig_rx_uds_phys_req_fzc_uds_data;
@@ -201,6 +200,7 @@ static uint32_t  sig_rx_uds_phys_req_rzc_uds_data;
 static uint32_t  sig_rx_uds_phys_req_tcu_uds_data;
 static uint32_t  sig_rx_uds_resp_fzc_uds_data;
 static uint32_t  sig_rx_uds_resp_rzc_uds_data;
+static uint32_t  sig_rx_uds_resp_tcu_uds_data;
 
 /* ==================================================================
  * Signal Configuration Table
@@ -226,7 +226,7 @@ static const Com_SignalConfigType cvc_tx_signal_config[] = {
     { 13u,    8u,     8u, COM_UINT8, CVC_COM_TX_VEHICLE_STATE, &sig_tx_vehicle_state_e2e_crc8, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
     { 14u,   16u,     4u, COM_UINT8, CVC_COM_TX_VEHICLE_STATE, &sig_tx_vehicle_state_mode, CVC_SIG_VEHICLE_STATE_MODE, COM_NO_UPDATE_BIT },
     { 15u,   20u,    12u, COM_UINT16, CVC_COM_TX_VEHICLE_STATE, &sig_tx_vehicle_state_faultmask, CVC_SIG_VEHICLE_STATE_FAULT_MASK, COM_NO_UPDATE_BIT },
-    { 16u,   32u,     8u, COM_UINT8, CVC_COM_TX_VEHICLE_STATE, &sig_tx_vehicle_state_torquelimit, CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT, COM_NO_UPDATE_BIT },
+    { 16u,   32u,     8u, COM_UINT8, CVC_COM_TX_VEHICLE_STATE, &sig_tx_vehicle_state_torquerequest, CVC_SIG_VEHICLE_STATE_TORQUE_REQUEST, COM_NO_UPDATE_BIT },
     { 17u,   40u,     8u, COM_UINT8, CVC_COM_TX_VEHICLE_STATE, &sig_tx_vehicle_state_speedlimit, CVC_SIG_VEHICLE_STATE_SPEED_LIMIT, COM_NO_UPDATE_BIT },
     { 18u,    0u,     4u, COM_UINT8, CVC_COM_TX_TORQUE_REQUEST, &sig_tx_torque_request_e2e_dataid, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
     { 19u,    4u,     4u, COM_UINT8, CVC_COM_TX_TORQUE_REQUEST, &sig_tx_torque_request_e2e_alivecounter, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
@@ -253,7 +253,7 @@ static const Com_SignalConfigType cvc_tx_signal_config[] = {
     { 40u,    3u,     1u, COM_UINT8, CVC_COM_TX_BODY_CONTROL_CMD, &sig_tx_body_control_cmd_hazardactive, CVC_SIG_BODY_CONTROL_CMD_HAZARD_ACTIVE, COM_NO_UPDATE_BIT },
     { 41u,    4u,     2u, COM_UINT8, CVC_COM_TX_BODY_CONTROL_CMD, &sig_tx_body_control_cmd_turnsignalcmd, CVC_SIG_BODY_CONTROL_CMD_TURN_SIGNAL_CMD, COM_NO_UPDATE_BIT },
     { 42u,    6u,     1u, COM_UINT8, CVC_COM_TX_BODY_CONTROL_CMD, &sig_tx_body_control_cmd_doorlockcmd, CVC_SIG_BODY_CONTROL_CMD_DOOR_LOCK_CMD, COM_NO_UPDATE_BIT },
-    { 43u,    7u,    16u, COM_UINT16, CVC_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_number, CVC_SIG_DTC_BROADCAST_NUMBER, COM_NO_UPDATE_BIT },
+    { 43u, COM_BITPOS_MSB(7u),    24u, COM_UINT32, CVC_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_number, CVC_SIG_DTC_BROADCAST_NUMBER, COM_NO_UPDATE_BIT },
     { 44u,   24u,     8u, COM_UINT8, CVC_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_status, CVC_SIG_DTC_BROADCAST_STATUS, COM_NO_UPDATE_BIT },
     { 45u,   32u,     8u, COM_UINT8, CVC_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_ecu_source, CVC_SIG_DTC_BROADCAST_ECU_SOURCE, COM_NO_UPDATE_BIT },
     { 46u,   40u,     8u, COM_UINT8, CVC_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_occurrencecount, CVC_SIG_DTC_BROADCAST_OCCURRENCE_COUNT, COM_NO_UPDATE_BIT },
@@ -392,14 +392,14 @@ static const Com_SignalConfigType cvc_rx_signal_config[] = {
     { 113u,    0u,    64u, COM_UINT32, CVC_COM_RX_XCP_RESP_RZC, &sig_rx_xcp_resp_rzc_data, CVC_SIG_XCP_RESP_RZC_DATA, COM_NO_UPDATE_BIT },
     { 114u,    0u,    64u, COM_UINT32, CVC_COM_RX_XCP_REQ_SC, &sig_rx_xcp_req_sc_data, CVC_SIG_XCP_REQ_SC_DATA, COM_NO_UPDATE_BIT },
     { 115u,    0u,    64u, COM_UINT32, CVC_COM_RX_XCP_RESP_SC, &sig_rx_xcp_resp_sc_data, CVC_SIG_XCP_RESP_SC_DATA, COM_NO_UPDATE_BIT },
-    { 116u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_RESP_TCU, &sig_rx_uds_resp_tcu_uds_data, CVC_SIG_UDS_RESP_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 117u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_FUNC_REQUEST, &sig_rx_uds_func_request_uds_data, CVC_SIG_UDS_FUNC_REQUEST_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 118u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_CVC, &sig_rx_uds_phys_req_cvc_uds_data, CVC_SIG_UDS_PHYS_REQ_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 119u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_FZC, &sig_rx_uds_phys_req_fzc_uds_data, CVC_SIG_UDS_PHYS_REQ_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 120u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_RZC, &sig_rx_uds_phys_req_rzc_uds_data, CVC_SIG_UDS_PHYS_REQ_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 121u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_TCU, &sig_rx_uds_phys_req_tcu_uds_data, CVC_SIG_UDS_PHYS_REQ_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 122u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_RESP_FZC, &sig_rx_uds_resp_fzc_uds_data, CVC_SIG_UDS_RESP_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 123u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_RESP_RZC, &sig_rx_uds_resp_rzc_uds_data, CVC_SIG_UDS_RESP_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 116u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_FUNC_REQUEST, &sig_rx_uds_func_request_uds_data, CVC_SIG_UDS_FUNC_REQUEST_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 117u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_CVC, &sig_rx_uds_phys_req_cvc_uds_data, CVC_SIG_UDS_PHYS_REQ_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 118u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_FZC, &sig_rx_uds_phys_req_fzc_uds_data, CVC_SIG_UDS_PHYS_REQ_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 119u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_RZC, &sig_rx_uds_phys_req_rzc_uds_data, CVC_SIG_UDS_PHYS_REQ_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 120u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_TCU, &sig_rx_uds_phys_req_tcu_uds_data, CVC_SIG_UDS_PHYS_REQ_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 121u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_RESP_FZC, &sig_rx_uds_resp_fzc_uds_data, CVC_SIG_UDS_RESP_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 122u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_RESP_RZC, &sig_rx_uds_resp_rzc_uds_data, CVC_SIG_UDS_RESP_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 123u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_RESP_TCU, &sig_rx_uds_resp_tcu_uds_data, CVC_SIG_UDS_RESP_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
 };
 
 #define CVC_COM_RX_SIGNAL_COUNT  (sizeof(cvc_rx_signal_config) / sizeof(cvc_rx_signal_config[0]))
@@ -424,7 +424,7 @@ static const Com_SignalConfigType cvc_signal_config[] = {
     { 13u,    8u,     8u, COM_UINT8, CVC_COM_TX_VEHICLE_STATE, &sig_tx_vehicle_state_e2e_crc8, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
     { 14u,   16u,     4u, COM_UINT8, CVC_COM_TX_VEHICLE_STATE, &sig_tx_vehicle_state_mode, CVC_SIG_VEHICLE_STATE_MODE, COM_NO_UPDATE_BIT },
     { 15u,   20u,    12u, COM_UINT16, CVC_COM_TX_VEHICLE_STATE, &sig_tx_vehicle_state_faultmask, CVC_SIG_VEHICLE_STATE_FAULT_MASK, COM_NO_UPDATE_BIT },
-    { 16u,   32u,     8u, COM_UINT8, CVC_COM_TX_VEHICLE_STATE, &sig_tx_vehicle_state_torquelimit, CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT, COM_NO_UPDATE_BIT },
+    { 16u,   32u,     8u, COM_UINT8, CVC_COM_TX_VEHICLE_STATE, &sig_tx_vehicle_state_torquerequest, CVC_SIG_VEHICLE_STATE_TORQUE_REQUEST, COM_NO_UPDATE_BIT },
     { 17u,   40u,     8u, COM_UINT8, CVC_COM_TX_VEHICLE_STATE, &sig_tx_vehicle_state_speedlimit, CVC_SIG_VEHICLE_STATE_SPEED_LIMIT, COM_NO_UPDATE_BIT },
     { 18u,    0u,     4u, COM_UINT8, CVC_COM_TX_TORQUE_REQUEST, &sig_tx_torque_request_e2e_dataid, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
     { 19u,    4u,     4u, COM_UINT8, CVC_COM_TX_TORQUE_REQUEST, &sig_tx_torque_request_e2e_alivecounter, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
@@ -451,7 +451,7 @@ static const Com_SignalConfigType cvc_signal_config[] = {
     { 40u,    3u,     1u, COM_UINT8, CVC_COM_TX_BODY_CONTROL_CMD, &sig_tx_body_control_cmd_hazardactive, CVC_SIG_BODY_CONTROL_CMD_HAZARD_ACTIVE, COM_NO_UPDATE_BIT },
     { 41u,    4u,     2u, COM_UINT8, CVC_COM_TX_BODY_CONTROL_CMD, &sig_tx_body_control_cmd_turnsignalcmd, CVC_SIG_BODY_CONTROL_CMD_TURN_SIGNAL_CMD, COM_NO_UPDATE_BIT },
     { 42u,    6u,     1u, COM_UINT8, CVC_COM_TX_BODY_CONTROL_CMD, &sig_tx_body_control_cmd_doorlockcmd, CVC_SIG_BODY_CONTROL_CMD_DOOR_LOCK_CMD, COM_NO_UPDATE_BIT },
-    { 43u,    7u,    16u, COM_UINT16, CVC_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_number, CVC_SIG_DTC_BROADCAST_NUMBER, COM_NO_UPDATE_BIT },
+    { 43u, COM_BITPOS_MSB(7u),    24u, COM_UINT32, CVC_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_number, CVC_SIG_DTC_BROADCAST_NUMBER, COM_NO_UPDATE_BIT },
     { 44u,   24u,     8u, COM_UINT8, CVC_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_status, CVC_SIG_DTC_BROADCAST_STATUS, COM_NO_UPDATE_BIT },
     { 45u,   32u,     8u, COM_UINT8, CVC_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_ecu_source, CVC_SIG_DTC_BROADCAST_ECU_SOURCE, COM_NO_UPDATE_BIT },
     { 46u,   40u,     8u, COM_UINT8, CVC_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_occurrencecount, CVC_SIG_DTC_BROADCAST_OCCURRENCE_COUNT, COM_NO_UPDATE_BIT },
@@ -583,14 +583,14 @@ static const Com_SignalConfigType cvc_signal_config[] = {
     { 172u,    0u,    64u, COM_UINT32, CVC_COM_RX_XCP_RESP_RZC, &sig_rx_xcp_resp_rzc_data, CVC_SIG_XCP_RESP_RZC_DATA, COM_NO_UPDATE_BIT },
     { 173u,    0u,    64u, COM_UINT32, CVC_COM_RX_XCP_REQ_SC, &sig_rx_xcp_req_sc_data, CVC_SIG_XCP_REQ_SC_DATA, COM_NO_UPDATE_BIT },
     { 174u,    0u,    64u, COM_UINT32, CVC_COM_RX_XCP_RESP_SC, &sig_rx_xcp_resp_sc_data, CVC_SIG_XCP_RESP_SC_DATA, COM_NO_UPDATE_BIT },
-    { 175u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_RESP_TCU, &sig_rx_uds_resp_tcu_uds_data, CVC_SIG_UDS_RESP_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 176u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_FUNC_REQUEST, &sig_rx_uds_func_request_uds_data, CVC_SIG_UDS_FUNC_REQUEST_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 177u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_CVC, &sig_rx_uds_phys_req_cvc_uds_data, CVC_SIG_UDS_PHYS_REQ_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 178u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_FZC, &sig_rx_uds_phys_req_fzc_uds_data, CVC_SIG_UDS_PHYS_REQ_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 179u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_RZC, &sig_rx_uds_phys_req_rzc_uds_data, CVC_SIG_UDS_PHYS_REQ_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 180u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_TCU, &sig_rx_uds_phys_req_tcu_uds_data, CVC_SIG_UDS_PHYS_REQ_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 181u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_RESP_FZC, &sig_rx_uds_resp_fzc_uds_data, CVC_SIG_UDS_RESP_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
-    { 182u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_RESP_RZC, &sig_rx_uds_resp_rzc_uds_data, CVC_SIG_UDS_RESP_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 175u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_FUNC_REQUEST, &sig_rx_uds_func_request_uds_data, CVC_SIG_UDS_FUNC_REQUEST_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 176u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_CVC, &sig_rx_uds_phys_req_cvc_uds_data, CVC_SIG_UDS_PHYS_REQ_CVC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 177u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_FZC, &sig_rx_uds_phys_req_fzc_uds_data, CVC_SIG_UDS_PHYS_REQ_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 178u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_RZC, &sig_rx_uds_phys_req_rzc_uds_data, CVC_SIG_UDS_PHYS_REQ_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 179u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_PHYS_REQ_TCU, &sig_rx_uds_phys_req_tcu_uds_data, CVC_SIG_UDS_PHYS_REQ_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 180u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_RESP_FZC, &sig_rx_uds_resp_fzc_uds_data, CVC_SIG_UDS_RESP_FZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 181u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_RESP_RZC, &sig_rx_uds_resp_rzc_uds_data, CVC_SIG_UDS_RESP_RZC_UDS_DATA, COM_NO_UPDATE_BIT },
+    { 182u,    0u,    64u, COM_UINT32, CVC_COM_RX_UDS_RESP_TCU, &sig_rx_uds_resp_tcu_uds_data, CVC_SIG_UDS_RESP_TCU_UDS_DATA, COM_NO_UPDATE_BIT },
 };
 
 #define CVC_COM_SIGNAL_COUNT  (sizeof(cvc_signal_config) / sizeof(cvc_signal_config[0]))
@@ -604,7 +604,7 @@ static const Com_SignalConfigType cvc_signal_config[] = {
 static const Com_TxPduConfigType cvc_tx_pdu_config[] = {
     /* pduId,                      dlc, cycleMs, txMode,              e2eProt, dataId, cntBit, crcBit */
     { CVC_COM_TX_ESTOP_BROADCAST,     4u,    10u, COM_TX_MODE_PERIODIC, TRUE ,  1u,  4u,  8u },   /* CAN 0x001 @satisfies SG-008 */
-    { CVC_COM_TX_CVC_HEARTBEAT,     4u,    50u, COM_TX_MODE_PERIODIC, TRUE ,  2u,  4u,  8u },   /* CAN 0x010 @satisfies SG-008 */
+    { CVC_COM_TX_CVC_HEARTBEAT,     4u,    20u, COM_TX_MODE_PERIODIC, TRUE ,  2u,  4u,  8u },   /* CAN 0x010 @satisfies SG-008 */
     { CVC_COM_TX_VEHICLE_STATE,     6u,    10u, COM_TX_MODE_PERIODIC, TRUE ,  5u,  4u,  8u },   /* CAN 0x100 @satisfies SG-001,SG-008 */
     { CVC_COM_TX_TORQUE_REQUEST,     8u,    10u, COM_TX_MODE_PERIODIC, TRUE ,  6u,  4u,  8u },   /* CAN 0x101 @satisfies SG-001 */
     { CVC_COM_TX_STEER_COMMAND,     8u,    10u, COM_TX_MODE_PERIODIC, TRUE ,  7u,  4u,  8u },   /* CAN 0x102 @satisfies SG-003 */
@@ -625,8 +625,8 @@ static const Com_TxPduConfigType cvc_tx_pdu_config[] = {
 
 static const Com_RxPduConfigType cvc_rx_pdu_config[] = {
     /* pduId,                     dlc, timeoutMs, e2eProt, dataId, maxDelta, demEvt, smValid, smInvalid, commStatusSigId */
-    { CVC_COM_RX_FZC_HEARTBEAT,     4u,   150u, TRUE ,  3u,  7u, 3, 3u, 3u, 77 },   /* CAN 0x011 @satisfies SG-008 */
-    { CVC_COM_RX_RZC_HEARTBEAT,     4u,   150u, TRUE ,  4u,  7u, 4, 3u, 3u, 135 },   /* CAN 0x012 @satisfies SG-008 */
+    { CVC_COM_RX_FZC_HEARTBEAT,     4u,    60u, TRUE ,  3u,  4u, 3, 3u, 5u, 199 },   /* CAN 0x011 @satisfies SG-008 */
+    { CVC_COM_RX_RZC_HEARTBEAT,     4u,    60u, TRUE ,  4u,  4u, 4, 3u, 5u, 200 },   /* CAN 0x012 @satisfies SG-008 */
     { CVC_COM_RX_SC_STATUS,     4u,     0u, FALSE,  0u,  2u, 5, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x013 @satisfies SG-008 */
     { CVC_COM_RX_ICU_HEARTBEAT,     4u,  1500u, TRUE ,  0u, 14u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x014 */
     { CVC_COM_RX_TCU_HEARTBEAT,     4u,  1500u, TRUE ,  0u, 14u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x015 */
@@ -650,7 +650,6 @@ static const Com_RxPduConfigType cvc_rx_pdu_config[] = {
     { CVC_COM_RX_XCP_RESP_RZC,     8u,     0u, FALSE,  0u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x555 */
     { CVC_COM_RX_XCP_REQ_SC,     8u,     0u, FALSE,  0u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x556 */
     { CVC_COM_RX_XCP_RESP_SC,     8u,     0u, FALSE,  0u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x557 */
-    { CVC_COM_RX_UDS_RESP_TCU,     8u,     0u, FALSE,  0u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x644 */
     { CVC_COM_RX_UDS_FUNC_REQUEST,     8u,     0u, FALSE,  0u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x7DF */
     { CVC_COM_RX_UDS_PHYS_REQ_CVC,     8u,     0u, FALSE,  0u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x7E0 */
     { CVC_COM_RX_UDS_PHYS_REQ_FZC,     8u,     0u, FALSE,  0u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x7E1 */
@@ -658,6 +657,7 @@ static const Com_RxPduConfigType cvc_rx_pdu_config[] = {
     { CVC_COM_RX_UDS_PHYS_REQ_TCU,     8u,     0u, FALSE,  0u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x7E3 */
     { CVC_COM_RX_UDS_RESP_FZC,     8u,     0u, FALSE,  0u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x7E9 */
     { CVC_COM_RX_UDS_RESP_RZC,     8u,     0u, FALSE,  0u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x7EA */
+    { CVC_COM_RX_UDS_RESP_TCU,     8u,     0u, FALSE,  0u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x7EB */
 };
 
 #define CVC_COM_RX_PDU_COUNT  (sizeof(cvc_rx_pdu_config) / sizeof(cvc_rx_pdu_config[0]))

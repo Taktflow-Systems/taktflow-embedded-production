@@ -18,7 +18,7 @@
  *               0x001 E-stop broadcast -> set RZC_SIG_ESTOP_ACTIVE
  *               0x100 Vehicle_State + Torque -> write to RTE, 100ms timeout
  *           4.  CAN TX schedule (10ms cyclic):
- *               0x012 heartbeat every 50ms (5 cycles)
+ *               0x012 heartbeat signals every cycle; Com and Swc_Heartbeat set the 20ms period
  *               0x301 motor status every 10ms (current/temp/speed/battery)
  *
  *           All variables are static file-scope. No dynamic memory.
@@ -61,9 +61,6 @@
 #else
 #define RZCCOM_TORQUE_TIMEOUT   10u
 #endif
-
-/** Heartbeat TX period in 10ms cycles: 50ms / 10ms = 5 */
-#define RZCCOM_HB_PERIOD         5u
 
 /** Motor status TX period in 10ms cycles: 10ms / 10ms = 1 */
 #define RZCCOM_MSTATUS_PERIOD    1u
@@ -322,6 +319,7 @@ Std_ReturnType Swc_RzcCom_E2eCheck(uint8 pduId, const uint8 *data, uint8 length)
 
 void Swc_RzcCom_Receive(void)
 {
+    uint8  r;
     uint32 estop_raw;
     uint32 vehicle_raw;
     uint32 torque_raw;
@@ -352,7 +350,10 @@ void Swc_RzcCom_Receive(void)
     {
         /* 3 consecutive E2E failures: safe default = zero torque */
         (void)Rte_Write(RZC_SIG_TORQUE_CMD, 0u);
-        Dem_ReportErrorStatus(RZC_DTC_CAN_BUS_OFF, DEM_EVENT_STATUS_FAILED);
+        /* Debounced by the failure count and a good frame may end it next cycle: report until Dem confirms */
+        for (r = 0u; r < RZCCOM_E2E_FAIL_LIMIT; r++) {
+            Dem_ReportErrorStatus(RZC_DTC_CAN_BUS_OFF, DEM_EVENT_STATUS_FAILED);
+        }
         return;
     }
 
@@ -425,7 +426,7 @@ void Swc_RzcCom_TransmitSchedule(void)
         uint32 motor_dir;
         uint32 motor_enable;
         uint32 motor_fault;
-        /* --- Heartbeat: update Com signals (50ms cycle enforced by Com config) --- */
+        /* --- Heartbeat: update Com signals (20ms cycle enforced by Com config) --- */
         {
             uint32 hb_vs = 0u;
             uint32 hb_fm = 0u;
@@ -498,7 +499,7 @@ void Swc_RzcCom_TransmitSchedule(void)
         }
 
         /* --- 0x302 Motor Temp: every 10 cycles (100ms) ---
-         * Offset by 3 cycles to avoid collision with heartbeat (every 5th). */
+         * Offset by 3 cycles to spread the frames. */
         if ((RzcCom_TxScheduleCycle % 10u) == 3u)
         {
             uint32 temp1_ddc    = 0u;
@@ -519,7 +520,7 @@ void Swc_RzcCom_TransmitSchedule(void)
         }
 
         /* --- 0x303 Battery Status: every 20 cycles (200ms) ---
-         * Offset by 7 cycles to avoid collision with motor_temp and heartbeat. */
+         * Offset by 7 cycles to avoid collision with motor_temp. */
         if ((RzcCom_TxScheduleCycle % 20u) == 7u)
         {
             uint32 battery_mv     = 0u;
@@ -538,5 +539,5 @@ void Swc_RzcCom_TransmitSchedule(void)
         }
     }
 
-    /* Heartbeat TX handled by Swc_Heartbeat_MainFunction (50ms via RTE) */
+    /* Heartbeat TX handled by Swc_Heartbeat_MainFunction (20ms via RTE) */
 }

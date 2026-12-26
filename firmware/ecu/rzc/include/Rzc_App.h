@@ -214,8 +214,8 @@
  * Heartbeat Constants
  * ==================================================================== */
 
-#define RZC_HB_TX_PERIOD_MS        50u     /* TX every 50ms */
-#define RZC_HB_TIMEOUT_MS         150u     /* 3x TX period */
+#define RZC_HB_TX_PERIOD_MS        20u     /* SG-008, SD-02 */
+#define RZC_HB_TIMEOUT_MS          60u     /* 3x TX period */
 #define RZC_HB_MAX_MISS             3u     /* Consecutive misses before timeout */
 #define RZC_HB_ALIVE_MAX           15u     /* 4-bit alive counter wraps at 15 */
 
@@ -277,6 +277,9 @@
  * BTS7960 Enable Pins (independent disable path)
  * ==================================================================== */
 
+/* Logical DIO outputs of the two half bridge directions (IoHwAb), read back by the shoot-through guard */
+#define RZC_MOTOR_DIR_A_CHANNEL     1u     /* RPWM, forward */
+#define RZC_MOTOR_DIR_B_CHANNEL     2u     /* LPWM, reverse */
 #define RZC_MOTOR_R_EN_CHANNEL      5u     /* R_EN GPIO */
 #define RZC_MOTOR_L_EN_CHANNEL      6u     /* L_EN GPIO */
 

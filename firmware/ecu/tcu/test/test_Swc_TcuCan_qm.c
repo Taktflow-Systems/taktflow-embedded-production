@@ -132,7 +132,7 @@ void test_TcuCan_init_creates_socket(void)
 void test_TcuCan_init_filter_can_ids(void)
 {
     /* TCU subscribes to 10 CAN IDs:
-     * UDS functional (0x7DF), UDS physical (0x604),
+     * UDS functional (0x7DF), UDS physical (0x7E3, SD-26),
      * vehicle state (0x100), motor current (0x301), motor temp (0x302),
      * battery (0x303), DTC broadcast (0x500),
      * heartbeat CVC (0x010), FZC (0x011), RZC (0x012)

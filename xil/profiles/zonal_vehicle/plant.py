@@ -6,7 +6,8 @@ Drive power needs an enabled motor bridge with a direction and a duty AND a clos
 current is regulated by the inverter (current proportional to duty), which is what the thresholds of the
 ECUs expect. A fault current (overcurrent, creep) stands for a shorted switch: it gives torque whatever the
 bridge is told (forwards without a direction) and only the relay stops it.
-The relay also supplies both servos (TSR-029). Without it, or without a command (the key is absent), a servo has
+The relay supplies the steering servo; the brake servo has its own fused supply (SD-01), which
+plant.brake_supply takes away with on false. Without supply, or without a command (the key is absent), a servo has
 no holding torque and takes no new command: the steering stays where it is (no load is modelled) and the brake
 releases. The speed sensor has no direction, a limit of this world.
 
@@ -39,7 +40,7 @@ _ARGUMENTS: dict[str, tuple[str, ...]] = {
     "env.grade": ("pct",), "env.obstacle": ("distance_m",), "plant.overcurrent": ("current_ma",),
     "plant.creep_current": ("current_ma",), "plant.stall": (), "plant.motor_temp": ("temp_c",),
     "plant.battery": ("mv",), "plant.steer_stuck": ("deg",), "plant.brake_stuck": ("pct",),
-    "plant.sensor_bias": ("sensor", "offset")}
+    "plant.sensor_bias": ("sensor", "offset"), "plant.brake_supply": ("on",)}
 _OPTIONAL = {"plant.steer_stuck", "plant.brake_stuck"}
 
 
@@ -204,8 +205,8 @@ class VehiclePlant:
 
     def _servos(self, actuators: Mapping[str, float], dt: float) -> None:
         p = self.parameters
-        supplied = actuators.get("relay_closed", 0.0) > 0.5
-        steer_on, brake_on = supplied and "steer_cmd_deg" in actuators, supplied and "brake_cmd_pct" in actuators
+        steer_on = actuators.get("relay_closed", 0.0) > 0.5 and "steer_cmd_deg" in actuators
+        brake_on = bool(self._value("plant.brake_supply", 1.0)) and "brake_cmd_pct" in actuators
         limit = p.steer_limit_deg
         steer = max(-limit, min(limit, actuators["steer_cmd_deg"])) if steer_on else self.steer_deg
         brake = max(0.0, min(100.0, actuators["brake_cmd_pct"])) if brake_on else 0.0

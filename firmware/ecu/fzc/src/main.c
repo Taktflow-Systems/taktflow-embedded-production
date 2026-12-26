@@ -234,7 +234,7 @@ static const WdgM_SupervisedEntityConfigType wdgm_se_config[] = {
     { 0u, 9u, 11u, 3u },   /* SE 0: Swc_Steering, 10 ms */
     { 1u, 9u, 11u, 3u },   /* SE 1: Swc_Brake, 10 ms */
     { 2u, 9u, 11u, 3u },   /* SE 2: Swc_Lidar, 10 ms */
-    { 3u, 1u, 3u, 3u },   /* SE 3: Swc_Heartbeat, 50 ms */
+    { 3u, 9u, 11u, 3u },   /* SE 3: Swc_Heartbeat, 10 ms */
     { 4u, 9u, 11u, 3u },   /* SE 4: Swc_FzcSafety, 10 ms */
     { 5u, 9u, 11u, 5u },   /* SE 5: Swc_Buzzer, 10 ms */
 };
@@ -280,6 +280,18 @@ static const BswM_ConfigType bswm_config = {
  * Self-Test Sequence (SWR-FZC-025)
  * ================================================================== */
 
+#ifndef PLATFORM_HIL
+/* The boot test runs once and Dem confirms only after several reports */
+static void Main_ReportBootFault(Dem_EventIdType id)
+{
+    uint8 r;
+
+    for (r = 0u; r < (uint8)DEM_DEBOUNCE_FAIL_THRESHOLD; r++) {
+        Dem_ReportErrorStatus(id, DEM_EVENT_STATUS_FAILED);
+    }
+}
+#endif /* !PLATFORM_HIL */
+
 /**
  * @brief  Run FZC power-on self-test sequence (7 items)
  * @return FZC_SELF_TEST_PASS if all tests pass, FZC_SELF_TEST_FAIL otherwise
@@ -297,36 +309,36 @@ static uint8 Main_RunSelfTest(void)
     /* Item 2: Servo neutral — steering centers, brake releases */
     if (Main_Hw_ServoNeutralTest() != E_OK)
     {
-        Dem_ReportErrorStatus(FZC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(FZC_DTC_SELF_TEST_FAIL);
         return FZC_SELF_TEST_FAIL;
     }
 
     /* Item 3: SPI sensor — AS5048A steering angle sensor responds */
     if (Main_Hw_SpiSensorTest() != E_OK)
     {
-        Dem_ReportErrorStatus(FZC_DTC_STEER_SPI_FAIL, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(FZC_DTC_STEER_SPI_FAIL);
         return FZC_SELF_TEST_FAIL;
     }
 
     /* Item 4: UART lidar handshake — TFMini-S data arrives */
     if (Main_Hw_UartLidarTest() != E_OK)
     {
-        Dem_ReportErrorStatus(FZC_DTC_LIDAR_TIMEOUT, DEM_EVENT_STATUS_FAILED);
-        return FZC_SELF_TEST_FAIL;
+        /* SWR-FZC-025 item 3: go on, the lidar runnable stops the vehicle with its safe default of 0 cm */
+        Main_ReportBootFault(FZC_DTC_LIDAR_TIMEOUT);
     }
 #endif /* !PLATFORM_HIL — sensors not present on HIL bench */
 
     /* Item 5: CAN loopback — CAN controller self-test */
     if (Main_Hw_CanLoopbackTest() != E_OK)
     {
-        Dem_ReportErrorStatus(FZC_DTC_CAN_BUS_OFF, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(FZC_DTC_CAN_BUS_OFF);
         return FZC_SELF_TEST_FAIL;
     }
 
     /* Item 6: MPU verify — memory protection regions configured */
     if (Main_Hw_MpuVerifyTest() != E_OK)
     {
-        Dem_ReportErrorStatus(FZC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(FZC_DTC_SELF_TEST_FAIL);
         return FZC_SELF_TEST_FAIL;
     }
 
@@ -334,7 +346,7 @@ static uint8 Main_RunSelfTest(void)
     if (Main_Hw_RamPatternTest() != E_OK)
     {
         Det_ReportRuntimeError(DET_MODULE_FZC_MAIN, 0u, MAIN_API_SELF_TEST, DET_E_DBG_SELF_TEST_FAIL);
-        Dem_ReportErrorStatus(FZC_DTC_SELF_TEST_FAIL, DEM_EVENT_STATUS_FAILED);
+        Main_ReportBootFault(FZC_DTC_SELF_TEST_FAIL);
         return FZC_SELF_TEST_FAIL;
     }
 

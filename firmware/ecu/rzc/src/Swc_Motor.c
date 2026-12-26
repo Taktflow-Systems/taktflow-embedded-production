@@ -12,11 +12,11 @@
  *           2.  If not initialized or ESTOP or INIT/SHUTDOWN -> disable motor
  *           3.  If SAFE_STOP -> force torque to 0
  *           4.  Apply mode-based torque limiting (RUN/DEGRADED/LIMP)
- *           5.  Apply thermal derating
+ *           5.  Cap the request at the thermal derating (SD-04)
  *           6.  Command timeout: no valid command for 100ms (Com reception status)
  *           7.  Determine direction from torque sign
  *           8.  Dead-time sequencing on direction change
- *           9.  Shoot-through protection (software check)
+ *           9.  Shoot-through guard: read back of both direction outputs, at the start and after writing
  *           10. Calculate duty: (abs_torque * MAX_DUTY_PCT) / 100, cap 95%
  *           11. Convert to IoHwAb scale: (duty_pct * PWM_SCALE) / 100
  *           12. Set R_EN/L_EN pins, call IoHwAb_SetMotorPWM
@@ -53,8 +53,8 @@
 
 /** Cycles of those that pass before Com reports TIMED_OUT (30 ms deadline of Torque_Request) */
 #define MOTOR_CMD_COM_DEADLINE_CYCLES  3u
-/* No command ever: 1 s for the peers to boot, as the CAN silence arming of Swc_RzcSafety */
-#define MOTOR_CMD_NEVER_CYCLES       100u
+/* No command ever: 2 s for the peers to boot, as the CAN silence arming of Swc_RzcSafety (SD-16) */
+#define MOTOR_CMD_NEVER_CYCLES       200u
 #define MOTOR_ALIVE_STALL_LIMIT        2u  /* 10 ms jitter between sender and this task */
 
 /* ==================================================================
@@ -76,7 +76,7 @@ static uint8   Motor_DutyPct;
 /** Current motor fault code */
 static uint8   Motor_Fault;
 
-/** Fault latch active flag */
+/** Overcurrent, stall or direction fault seen: motor off until a power cycle (SD-30) */
 static uint8   Motor_FaultLatched;
 
 /** Shoot-through fault latch (permanent until power cycle) */
@@ -177,6 +177,53 @@ static uint8 Motor_GetModeTorqueLimit(uint8 state)
     return limit;
 }
 
+/* SD-30: the watchdog no longer resets and the CVC reset command of SSR-RZC-004 does not exist: power cycle only */
+static void Motor_LatchFaults(void)
+{
+    static const struct {
+        uint16 signal;
+        uint8  fault;
+    } source[] = {
+        { RZC_SIG_OVERCURRENT,       RZC_MOTOR_OVERCURRENT },
+        { RZC_SIG_ENCODER_STALL,     RZC_MOTOR_STALL },
+        { RZC_SIG_ENCODER_DIR_FAULT, RZC_MOTOR_DIRECTION },
+    };
+    uint8 i;
+
+    for (i = 0u; (i < (uint8)(sizeof(source) / sizeof(source[0]))) && (Motor_FaultLatched == FALSE); i++) {
+        uint32 flag = 0u;
+        (void)Rte_Read(source[i].signal, &flag);
+        if (flag != 0u) {
+            Motor_FaultLatched = TRUE;
+            Motor_Fault        = source[i].fault;
+        }
+    }
+}
+
+/* declared below the guard */
+static void Motor_WriteOutputs(uint16 torque_echo, uint8 direction, uint8 enable, uint8 fault);
+
+/* SSR-RZC-016: both direction outputs read active: motor off at once and latched until a power cycle */
+static boolean Swc_Motor_ShootThroughGuard(void)
+{
+    if ((Dio_ReadChannel(RZC_MOTOR_DIR_A_CHANNEL) == STD_HIGH) &&
+        (Dio_ReadChannel(RZC_MOTOR_DIR_B_CHANNEL) == STD_HIGH)) {
+        Motor_ShootThroughLatched = TRUE;
+    }
+    if (Motor_ShootThroughLatched != TRUE) {
+        return FALSE;
+    }
+
+    Motor_DisableOutputs();
+    Motor_Direction      = RZC_DIR_STOP;
+    Motor_DutyPct        = 0u;
+    Motor_DeadtimeActive = FALSE;
+    Motor_Fault          = RZC_MOTOR_SHOOT_THROUGH;
+    Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)Motor_Fault);
+    Dem_ReportErrorStatus(RZC_DTC_SHOOT_THROUGH, DEM_EVENT_STATUS_FAILED);
+    return TRUE;
+}
+
 /**
  * @brief  Publish the motor state to Motor_Status (0x300) and Motor_Current (0x301).
  * @note   Com sends these RTE slots; a slot nobody writes is sent as 0 (SWR-RZC-007).
@@ -240,7 +287,6 @@ void Swc_Motor_MainFunction(void)
     sint16 torque_cmd;
     uint8  derating_pct;
     uint8  mode_limit;
-    sint16 limited_torque;
     sint16 derated_torque;
     uint16 abs_torque;
     uint8  new_direction;
@@ -257,6 +303,11 @@ void Swc_Motor_MainFunction(void)
      * Guard: not initialized -> safe state
      * ---------------------------------------------------------- */
     if (Motor_Initialized != TRUE) {
+        return;
+    }
+
+    /* Whatever commanded the outputs since the last cycle is judged before anything else */
+    if (Swc_Motor_ShootThroughGuard() == TRUE) {
         return;
     }
 
@@ -296,6 +347,16 @@ void Swc_Motor_MainFunction(void)
         Motor_DutyPct        = 0u;
         Motor_DeadtimeActive = FALSE;
         Motor_RecoveryCount  = 0u;
+        Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)Motor_Fault);
+        return;
+    }
+
+    Motor_LatchFaults();
+    if (Motor_FaultLatched == TRUE) {
+        Motor_DisableOutputs();
+        Motor_Direction      = RZC_DIR_STOP;
+        Motor_DutyPct        = 0u;
+        Motor_DeadtimeActive = FALSE;
         Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)Motor_Fault);
         return;
     }
@@ -341,31 +402,16 @@ void Swc_Motor_MainFunction(void)
         torque_cmd = 0;
     }
 
-    /* ----------------------------------------------------------
-     * Step 4: Apply mode-based torque limiting
-     * ---------------------------------------------------------- */
+    /* Steps 4 and 5: mode limit and derating are caps, not factors (SD-04, TSR-009); the sign is kept */
     mode_limit = Motor_GetModeTorqueLimit(vehicle_state);
-
-    if (torque_cmd > 0) {
-        limited_torque = torque_cmd;
-        if ((uint16)limited_torque > (uint16)mode_limit) {
-            limited_torque = (sint16)mode_limit;
-        }
-    } else if (torque_cmd < 0) {
-        limited_torque = torque_cmd;
-        /* For negative: limit the magnitude */
-        if (Motor_AbsSint16(limited_torque) > (uint16)mode_limit) {
-            limited_torque = -(sint16)mode_limit;
-        }
-    } else {
-        limited_torque = 0;
+    if (derating_pct < mode_limit) {
+        mode_limit = derating_pct;
     }
 
-    /* ----------------------------------------------------------
-     * Step 5: Apply thermal derating
-     *         effective = (limited * derating) / 100
-     * ---------------------------------------------------------- */
-    derated_torque = (sint16)(((sint32)limited_torque * (sint32)derating_pct) / (sint32)100);
+    derated_torque = torque_cmd;
+    if (Motor_AbsSint16(torque_cmd) > (uint16)mode_limit) {
+        derated_torque = (torque_cmd > 0) ? (sint16)mode_limit : (sint16)(-(sint16)mode_limit);
+    }
 
     /* Step 6 (SWR-RZC-016): no valid Torque_Request for 100ms -> timeout, judged by
      * Com's reception status. A steady value is not a lost command. */
@@ -488,28 +534,6 @@ void Swc_Motor_MainFunction(void)
     }
 
     /* ----------------------------------------------------------
-     * Step 9: Shoot-through protection (software check)
-     *         Both RPWM and LPWM must never be non-zero simultaneously.
-     *         The SWC uses exclusive direction logic, so this is a
-     *         defensive safety net. If both would somehow be active,
-     *         force disable and latch.
-     * ---------------------------------------------------------- */
-    if (Motor_ShootThroughLatched == TRUE) {
-        /* Latched: motor stays permanently disabled */
-        Motor_DisableOutputs();
-        Motor_DutyPct   = 0u;
-        Motor_Direction = RZC_DIR_STOP;
-
-        Motor_WriteOutputs(0u, (uint8)RZC_DIR_STOP, 0u, (uint8)RZC_MOTOR_SHOOT_THROUGH);
-        return;
-    }
-
-    /* Defensive check: direction must be exactly one of FORWARD, REVERSE, or STOP.
-     * If somehow both FORWARD and REVERSE appear active (should never happen
-     * with the exclusive direction logic above), trigger shoot-through latch. */
-    /* This check validates the invariant. In normal code flow, it never triggers. */
-
-    /* ----------------------------------------------------------
      * Step 10: Calculate duty cycle percentage
      * ---------------------------------------------------------- */
     abs_torque = Motor_AbsSint16(derated_torque);
@@ -541,15 +565,6 @@ void Swc_Motor_MainFunction(void)
     }
 
     /* ----------------------------------------------------------
-     * Step 13: Check for latched faults
-     * ---------------------------------------------------------- */
-    if (Motor_FaultLatched == TRUE) {
-        enable_motor = FALSE;
-        duty_hw      = 0u;
-        duty_pct     = 0u;
-    }
-
-    /* ----------------------------------------------------------
      * Apply outputs
      * ---------------------------------------------------------- */
     if (enable_motor == TRUE) {
@@ -562,30 +577,23 @@ void Swc_Motor_MainFunction(void)
         Motor_DisableOutputs();
     }
 
+    /* SSR-RZC-016 runtime check of what was just written */
+    if (Swc_Motor_ShootThroughGuard() == TRUE) {
+        return;
+    }
+
     /* ----------------------------------------------------------
-     * Step 14: Integrate external faults (overcurrent + overtemp)
+     * Step 14: Integrate external faults (overtemp)
      * ---------------------------------------------------------- */
     {
-        uint32 overcurrent_flag = 0u;
         uint32 temp_fault_flag  = 0u;
-        (void)Rte_Read(RZC_SIG_OVERCURRENT, &overcurrent_flag);
         (void)Rte_Read(RZC_SIG_TEMP_FAULT, &temp_fault_flag);
-        if (overcurrent_flag != 0u) {
-            Motor_Fault = RZC_MOTOR_OVERCURRENT;
-        }
         if (temp_fault_flag != 0u) {
             Motor_Fault = RZC_MOTOR_OVERTEMP;
         }
 #ifdef SIL_DIAG
         {
-            static uint32 prev_oc = 0xFFu;
             static uint32 prev_tf = 0xFFu;
-            if (overcurrent_flag != prev_oc) {
-                (void)fprintf(stderr, "[MOTOR] oc=%u fault=%u sig=%u\n",
-                        (unsigned)overcurrent_flag, Motor_Fault,
-                        (unsigned)RZC_SIG_OVERCURRENT);
-                prev_oc = overcurrent_flag;
-            }
             if (temp_fault_flag != prev_tf) {
                 (void)fprintf(stderr, "[MOTOR] temp_fault=%u fault=%u\n",
                         (unsigned)temp_fault_flag, Motor_Fault);

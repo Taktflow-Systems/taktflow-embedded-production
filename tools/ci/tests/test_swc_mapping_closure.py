@@ -89,7 +89,7 @@ def test_mapping_closes_exact_seven_ecu_coverage():
         "tcu",
     )
     assert sum(len(ecu.swcs) for ecu in mapping.ecus) == 48
-    assert sum(len(swc.ports) for ecu in mapping.ecus for swc in ecu.swcs) == 848
+    assert sum(len(swc.ports) for ecu in mapping.ecus for swc in ecu.swcs) == 861
     assert sum(len(swc.runnables) for ecu in mapping.ecus for swc in ecu.swcs) == 71
     assert sum(len(ecu.unmapped_signals) for ecu in mapping.ecus) == 185
     assert sum(len(ecu.unmapped_runnables) for ecu in mapping.ecus) == 69

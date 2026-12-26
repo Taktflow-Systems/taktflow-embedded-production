@@ -159,7 +159,9 @@ Upon any pedal fault detection (plausibility, stuck, range, diagnostic), the CVC
 - **Verification method**: Unit test + SIL
 - **Status**: draft
 
-The CVC software shall convert a validated pedal position (average of both sensor readings when plausibility check passes) into a motor torque request percentage (0-100%) using a monotonically increasing calibratable mapping function stored as a 16-entry lookup table in const flash. The mapping shall apply ramp-rate limiting (maximum increase rate: 50% per second, equivalent to 0.5% per 10 ms cycle). The maximum torque request shall be constrained by the current vehicle operating mode: RUN = 100%, DEGRADED = 75%, LIMP = 30%, SAFE_STOP/SHUTDOWN = 0%. When the pedal fault flag is active, the torque request shall be forced to 0% regardless of any other software state.
+The CVC software shall convert a validated pedal position (average of both sensor readings when plausibility check passes) into a motor torque request percentage (0-100%) using a monotonically increasing calibratable mapping function stored as a 16-entry lookup table in const flash. The mapping shall apply ramp-rate limiting (maximum increase rate: 50% per second, equivalent to 0.5% per 10 ms cycle). The maximum torque request shall be constrained by the current vehicle operating mode: RUN = 100%, DEGRADED = 75%, LIMP = 30%, SAFE_STOP/SHUTDOWN = 0%. When the pedal fault flag is active, the torque request shall be forced to 0% regardless of any other software state. After an obstacle or a motor cutoff request the torque request shall stay 0% until the pedal was in its dead zone once.
+
+**Changed 2026-12-25 (SD-19)**: torque returned over the ramp while the pedal stayed pressed, now a released pedal is needed. Review of the new text by the safety owner is open.
 
 ---
 
@@ -172,7 +174,9 @@ The CVC software shall convert a validated pedal position (average of both senso
 - **Verification method**: SIL + integration test
 - **Status**: draft
 
-The CVC software shall transmit the torque request on CAN ID 0x100 every 10 ms with E2E protection. The payload shall contain: vehicle state (4-bit), active fault bitmask (16-bit), torque limit percentage (8-bit), speed limit percentage (8-bit), alive counter (4-bit), and CRC-8 (8-bit). When the pedal fault flag is active, the torque request field shall be forced to 0%. The E2E alive counter shall continue to increment normally during fault conditions to enable the receiver (RZC) to distinguish between a valid zero-torque command and CAN communication loss.
+The CVC software shall transmit the torque request on CAN ID 0x100 every 10 ms with E2E protection. The payload shall contain: vehicle state (4-bit), active fault bitmask (16-bit), torque request percentage (8-bit), speed limit percentage (8-bit), alive counter (4-bit), and CRC-8 (8-bit). When the pedal fault flag is active, the torque request field shall be forced to 0%. The E2E alive counter shall continue to increment normally during fault conditions to enable the receiver (RZC) to distinguish between a valid zero-torque command and CAN communication loss.
+
+**Changed 2026-12-25 (SD-23)**: byte 4 "torque limit" to torque request. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-CVC-001-008 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Pedal processing requirements SWR-CVC-001 through SWR-CVC-008 are well-specified with concrete values (SPI1 @ 1 MHz CPOL=0 CPHA=1, 500 us timeout, 819-count plausibility threshold, 100-cycle stuck detection). All 8 requirements correctly inherit ASIL D from parent SSR-CVC-001/002. Traceability to SYS, TSR, and SSR documents is complete. SWR-CVC-002 correctly specifies the AS5048A SPI read sequence with parity validation. SWR-CVC-003 through SWR-CVC-005 cover the plausibility, single-sensor fallback, and stuck-sensor detection with measurable thresholds and timing. SWR-CVC-008 correctly notes that E2E alive counters continue incrementing during fault to prevent false timeout detection. One concern: SWR-CVC-006 references the pedal-to-torque mapping table but the lookup table size (16 entries) is only mentioned in SWR-CVC-031 (NVM calibration) -- the pedal mapping requirement itself should reference or specify the table dimensioning.
@@ -195,7 +199,7 @@ The CVC software shall implement the vehicle state machine as a const lookup tab
 
 | Current State | Event | Next State |
 |---------------|-------|------------|
-| INIT | Self-test passed | RUN |
+| INIT | Self-test passed, 5 s hold, both heartbeats, no active fault, relay reported closed | RUN |
 | INIT | Self-test failed | SAFE_STOP |
 | RUN | Minor fault | DEGRADED |
 | RUN | Critical fault | SAFE_STOP |
@@ -206,9 +210,20 @@ The CVC software shall implement the vehicle state machine as a const lookup tab
 | DEGRADED | E-stop | SAFE_STOP |
 | LIMP | Critical fault | SAFE_STOP |
 | LIMP | E-stop | SAFE_STOP |
-| SAFE_STOP | Controlled shutdown complete | SHUTDOWN |
+| SAFE_STOP | Vehicle speed below 30 rpm for 1 s | SHUTDOWN |
+| RUN, DEGRADED, LIMP | Torque asked (at least 5%), `Motor_Current` valid, motor off for 50 ms | SAFE_STOP |
+| RUN | `Motor_Temperature` lost | DEGRADED |
+| RUN | Battery critical | DEGRADED, next cycle LIMP |
 | SAFE_STOP | E-stop | SAFE_STOP (remain) |
 | Any | SC kill relay | SHUTDOWN |
+
+LIMP holds until a restart, SAFE_STOP never returns to INIT (the demonstration build without production timing keeps
+`CVC_SAFE_STOP_AUTO_RECOVERY`; a target build that sets it does not compile). Active fault for the INIT guard: E-stop,
+pedal, brake, steering or motor fault, motor cutoff, critical battery, derating 0. INIT waits. A steering or brake
+fault is present when the status message or the FZC heartbeat says so.
+
+**Changed 2026-12-25 (SD-07, SD-08, SD-09, SD-12, SD-13, SD-14)**: INIT guard, drive lost, lost temperature,
+battery path and fault bits of the heartbeat added. Review of the new text by the safety owner is open.
 
 ---
 
@@ -223,12 +238,14 @@ The CVC software shall implement the vehicle state machine as a const lookup tab
 
 The CVC software shall execute the following entry actions upon transitioning to each state:
 
-- **INIT**: Begin self-test sequence, enable OLED, set torque limit to 0%.
+- **INIT**: Begin self-test sequence, enable OLED, set torque limit to 0%, request full brake via CAN until RUN begins.
 - **RUN**: Set torque limit to 100%, speed limit to 100%, clear warning displays.
 - **DEGRADED**: Set torque limit to 75%, speed limit to 50%, display warning on OLED, send DEGRADED state on CAN.
 - **LIMP**: Set torque limit to 30%, speed limit to 20%, display LIMP warning on OLED, send LIMP state on CAN.
 - **SAFE_STOP**: Set torque to 0%, disable motor via CAN, request brakes via CAN, display STOP on OLED, store state to NVM (SWR-CVC-019).
 - **SHUTDOWN**: Set all outputs to safe default (torque = 0, all CAN = safe), store final DTCs, stop feeding watchdog.
+
+**Changed 2026-12-26 (SD-41)**: a CVC that restarts while the vehicle rolls must not release the brake. Review of the new text by the safety owner is open.
 
 ---
 
@@ -241,7 +258,7 @@ The CVC software shall execute the following entry actions upon transitioning to
 - **Verification method**: SIL + integration test
 - **Status**: draft
 
-The CVC software shall transmit the vehicle state CAN message on CAN ID 0x100 every 10 ms with E2E protection. The payload shall contain: vehicle state (4-bit), active fault bitmask (16-bit), torque limit percentage (8-bit), speed limit percentage (8-bit), alive counter (4-bit), CRC-8 (8-bit). Total: 6 bytes. The state broadcast shall continue in all states including SAFE_STOP and SHUTDOWN as long as the CAN controller is operational. If the CAN controller enters bus-off state, the broadcast shall cease and the software shall attempt recovery per SWR-CVC-025.
+The CVC software shall transmit the vehicle state CAN message on CAN ID 0x100 every 10 ms with E2E protection. The payload shall contain: vehicle state (4-bit), active fault bitmask (16-bit), torque request percentage (8-bit, changed 2026-12-25 from torque limit, SD-23, review open), speed limit percentage (8-bit), alive counter (4-bit), CRC-8 (8-bit). Total: 6 bytes. The state broadcast shall continue in all states including SAFE_STOP and SHUTDOWN as long as the CAN controller is operational. If the CAN controller enters bus-off state, the broadcast shall cease and the software shall attempt recovery per SWR-CVC-025.
 
 ---
 
@@ -267,7 +284,9 @@ The CVC software shall write the current vehicle state and active fault bitmask 
 - **Verification method**: Unit test + power-cycle test
 - **Status**: draft
 
-On startup, the CVC software shall read the persisted vehicle state from NVM. If the persisted state is SAFE_STOP or SHUTDOWN with a non-zero fault bitmask, the CVC shall remain in INIT and shall not transition to RUN until: (a) the operator performs a manual reset sequence (E-stop cycle), and (b) the startup self-test passes. If the persisted state is RUN or DEGRADED (indicating an unexpected power loss during operation), the CVC shall log a DTC for unexpected restart and start in INIT state with all faults cleared. This prevents "reset-washing" of fault conditions.
+After every restart the CVC software shall start in INIT and shall not transition to RUN until: (a) the startup self-test passes, (b) both zone heartbeats are received and the relay is reported closed, and (c) no fault is active (E-stop, pedal, brake, steering or motor fault, motor cutoff, critical battery, derating 0). A fault that is still present therefore survives the restart. A fault that is no longer present is kept as a stored trouble code only.
+
+**Changed 2026-12-25 (SD-14, SD-35)**: the persisted vehicle state, the manual reset by an E-stop cycle and the DTC for an unexpected restart are withdrawn; the software does not store the vehicle state (SSR-CVC-019 is not implemented). Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-CVC-009-013 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** State machine requirements SWR-CVC-009 through SWR-CVC-013 define the CVC vehicle state machine comprehensively. SWR-CVC-009 covers the transition logic for all five states (INIT/RUN/DEGRADED/LIMP/SAFE_STOP) with explicit trigger conditions and actions. SWR-CVC-010 defines degraded mode behavior with torque capping and hazard indication. SWR-CVC-011 specifies SAFE_STOP as torque=0 + brake=100% + E-stop broadcast, which is the correct fail-safe action. The LIMP mode (SWR-CVC-012) with 25% torque cap and 5 km/h speed limit provides a middle ground between degraded and stopped states. SWR-CVC-013 correctly prevents "reset-washing" by persisting fault state through power cycles. ASIL is correctly D for all five requirements. One gap: the transition from LIMP to SAFE_STOP timeout is not specified -- how long can the vehicle remain in LIMP before forcing SAFE_STOP?
@@ -316,12 +335,12 @@ The CVC software shall receive and process the following CAN messages from other
 
 | CAN ID | Source | Content | Period | Safe Default |
 |--------|--------|---------|--------|--------------|
-| 0x011 | FZC | FZC heartbeat | 50 ms | Timeout triggers DEGRADED |
-| 0x012 | RZC | RZC heartbeat | 50 ms | Timeout triggers DEGRADED |
+| 0x011 | FZC | FZC heartbeat | 20 ms (SD-02, 2026-12-25) | Timeout triggers DEGRADED |
+| 0x012 | RZC | RZC heartbeat | 20 ms (SD-02, 2026-12-25) | Timeout triggers DEGRADED |
 | 0x210 | FZC | Brake fault notification | Event | Trigger motor cutoff |
 | 0x211 | FZC | Motor cutoff request | Event | Forward to RZC as zero torque |
 | 0x220 | FZC | Lidar warning | Event | Trigger speed reduction |
-| 0x301 | RZC | Motor current status | 10 ms | Assume motor disabled |
+| 0x301 | RZC | Motor current status | 10 ms | Assume motor disabled. `MotorEnable` 0 while torque is asked for 50 ms: SAFE_STOP (SD-07, 2026-12-25, review open) |
 
 Each received message shall be validated via E2E check before processing. Messages failing E2E check shall be handled per SWR-CVC-015 safe default substitution.
 
@@ -341,7 +360,7 @@ The CVC software shall transmit the following CAN messages on schedule:
 | CAN ID | Content | Period | DLC | E2E |
 |--------|---------|--------|-----|-----|
 | 0x001 | E-stop broadcast | 10 ms (when active) | 4 | Yes |
-| 0x010 | CVC heartbeat | 50 ms | 4 | Yes |
+| 0x010 | CVC heartbeat | 20 ms (SD-02, 2026-12-25) | 4 | Yes |
 | 0x100 | Vehicle state + torque request | 10 ms | 6 | Yes |
 | 0x200 | Brake command to FZC | 10 ms | 4 | Yes |
 | 0x201 | Steering command to FZC | 10 ms | 4 | Yes |
@@ -397,7 +416,7 @@ Upon confirmed E-stop detection, the CVC software shall: (a) transition the vehi
 - **Verification method**: SIL + integration test
 - **Status**: draft
 
-The CVC software shall transmit a heartbeat CAN message on CAN ID 0x010 every 50 ms (tolerance +/- 5 ms). The message payload shall contain: ECU ID (0x01, 8-bit), operating mode (4-bit enum matching the vehicle state machine state), fault status bitmask (8-bit: bit 0 = pedal fault, bit 1 = CAN fault, bit 2 = NVM fault, bit 3 = WDT warning, bits 4-7 reserved), alive counter (4-bit), and CRC-8 (8-bit). Total: 4 bytes.
+The CVC software shall transmit a heartbeat CAN message on CAN ID 0x010 every 20 ms (tolerance +/- 5 ms; changed 2026-12-25 from 50 ms, SD-02, review open). The message payload shall contain: ECU ID (0x01, 8-bit), operating mode (4-bit enum matching the vehicle state machine state), fault status bitmask (8-bit: bit 0 = pedal fault, bit 1 = CAN fault, bit 2 = NVM fault, bit 3 = WDT warning, bits 4-7 reserved), alive counter (4-bit), and CRC-8 (8-bit). Total: 4 bytes.
 
 ---
 
@@ -423,7 +442,9 @@ The CVC software shall suppress heartbeat transmission if any of the following c
 - **Verification method**: Unit test + SIL + fault injection
 - **Status**: draft
 
-The CVC software shall monitor heartbeat messages from FZC (CAN ID 0x011) and RZC (CAN ID 0x012). The software shall maintain independent timeout counters for each peer ECU. If no valid heartbeat (passing E2E check) is received from a peer ECU within 200 ms (4 heartbeat periods), the CVC shall: (a) log a DTC for the peer ECU timeout, (b) transition to DEGRADED if currently in RUN, (c) set the torque limit for the affected zone. If the FZC heartbeat times out, the CVC shall command auto-brake via CAN (in case the FZC auto-brake is not independently triggered). If the RZC heartbeat times out, the CVC shall set torque to 0.
+The CVC software shall monitor heartbeat messages from FZC (CAN ID 0x011) and RZC (CAN ID 0x012). The software shall maintain independent timeout counters for each peer ECU. If no valid heartbeat (passing E2E check) is received from a peer ECU within 200 ms (10 heartbeat periods of 20 ms; changed 2026-12-25, SD-02, review open), the CVC shall: (a) log a DTC for the peer ECU timeout, (b) transition to DEGRADED if currently in RUN, (c) set the torque limit for the affected zone. If the FZC heartbeat times out, the CVC shall command auto-brake via CAN (in case the FZC auto-brake is not independently triggered). If the RZC heartbeat times out, the CVC shall set torque to 0. The steering and brake fault bits of the FZC heartbeat shall count as a steering or brake fault, with their own RTE slot apart from the lost-message flag (same for the RZC heartbeat).
+
+**Changed 2026-12-25 (SD-09)**: the fault bits of the heartbeat are read. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-CVC-020-022 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Heartbeat requirements SWR-CVC-020 through SWR-CVC-022 cover CVC heartbeat TX (50 ms), heartbeat content (alive counter, vehicle state, fault bitmask), and peer heartbeat monitoring with independent timeout counters. The 200 ms timeout (4 missed periods) provides a balance between false-positive avoidance and timely fault detection. The differentiated response to FZC vs RZC timeout (FZC timeout triggers CVC-initiated auto-brake, RZC timeout sets torque to 0) shows domain-appropriate fault handling. ASIL levels are correctly D for TX/monitoring (020, 022) and C for content formatting (021). One note: the 200 ms timeout plus CAN latency should be verified against the FTTI to ensure the total detection-to-reaction time meets safety requirements.
@@ -461,7 +482,7 @@ The CVC software shall toggle the TPS3823 WDI pin (configured GPIO) once per mai
 - **Verification method**: SIL + fault injection
 - **Status**: draft
 
-The CVC software shall monitor CAN bus health by: (a) checking the CAN controller error counters every 10 ms, flagging bus-off (TEC > 255) immediately, (b) maintaining a message reception timestamp and flagging CAN silence if no messages are received for 200 ms, (c) tracking the error warning threshold (TEC or REC > 96) and flagging CAN degraded if sustained for 500 ms. On CAN bus loss, the software shall transition to SAFE_STOP, set torque to 0, and display CAN FAULT on OLED.
+The CVC software shall monitor CAN bus health by: (a) checking the CAN controller error counters every 10 ms, flagging bus-off (TEC > 255) immediately, (b) maintaining a message reception timestamp and flagging CAN silence (before the first frame judged 2 s after start, HIL builds 10 s; SD-16, 2026-12-25, review open) if no messages are received for 200 ms, (c) tracking the error warning threshold (TEC or REC > 96) and flagging CAN degraded if sustained for 500 ms. On CAN bus loss, the software shall transition to SAFE_STOP, set torque to 0, and display CAN FAULT on OLED.
 
 ---
 
@@ -576,7 +597,7 @@ If all tests pass, fire the SELF_TEST_PASSED event to the state machine. If any 
 - **Verification method**: Unit test + power-cycle test
 - **Status**: draft
 
-The CVC software shall persist diagnostic trouble codes in a dedicated flash sector. Each DTC entry shall contain: DTC number (16-bit, per SAE J2012 convention), fault status byte (8-bit), occurrence counter (8-bit), first occurrence timestamp (32-bit tick count), last occurrence timestamp (32-bit tick count), and freeze-frame data (32 bytes: vehicle state, both pedal sensor values, torque request, active faults, CAN error counters). The NVM shall support a minimum of 20 concurrent DTCs. DTCs shall survive power cycles. The DTC storage shall use a circular buffer with CRC-16 protection per entry.
+The CVC software shall persist diagnostic trouble codes in a dedicated flash sector. Each DTC entry shall contain: DTC number (24-bit, per SAE J2012 convention; changed 2026-12-25 from 16-bit, SD-26, review open), fault status byte (8-bit), occurrence counter (8-bit), first occurrence timestamp (32-bit tick count), last occurrence timestamp (32-bit tick count), and freeze-frame data (32 bytes: vehicle state, both pedal sensor values, torque request, active faults, CAN error counters). The NVM shall support a minimum of 20 concurrent DTCs. DTCs shall survive power cycles. The DTC storage shall use a circular buffer with CRC-16 protection per entry.
 
 ---
 
@@ -616,7 +637,7 @@ The CVC RTOS (FreeRTOS) scheduler shall configure the following runnables with f
 | Swc_TorqueTransmit | 10 ms | High (2) | 200 us | D |
 | Swc_StateProcess | 10 ms | High (2) | 300 us | D |
 | Swc_CanReceive | 10 ms | High (2) | 400 us | D |
-| Swc_HeartbeatTransmit | 50 ms | Medium (3) | 200 us | C |
+| Swc_HeartbeatTransmit | 20 ms (SD-02, 2026-12-25) | Medium (3) | 200 us | C |
 | Swc_HeartbeatMonitor | 50 ms | Medium (3) | 200 us | C |
 | Swc_WatchdogFeed | 100 ms | Medium (3) | 100 us | D |
 | Swc_DisplayUpdate | 200 ms | Low (4) | 2000 us | QM |
@@ -653,7 +674,7 @@ The CVC software shall respond to UDS diagnostic requests received on CAN ID 0x7
 - **Verification method**: Unit test + integration test
 - **Status**: draft
 
-The CVC software shall report DTCs via the Dem (Diagnostic Event Manager) module. Each DTC shall record: DTC number, fault status byte (per ISO 14229), occurrence counter, first/last occurrence tick, and freeze-frame data. The Dem module shall support: (a) SetEventStatus (called by SWC fault detection functions), (b) GetDTCStatusAvailabilityMask, (c) GetNumberOfFilteredDTC, (d) GetNextFilteredDTC, (e) ClearDTC (requires fault condition resolved). The Dem shall maintain at least 20 concurrent DTCs in RAM and persist them to NVM per SWR-CVC-030.
+The CVC software shall report DTCs via the Dem (Diagnostic Event Manager) module. Each DTC shall record: DTC number, fault status byte (per ISO 14229), occurrence counter, first/last occurrence tick, and freeze-frame data. The Dem module shall support: (a) SetEventStatus (called by SWC fault detection functions), (b) GetDTCStatusAvailabilityMask, (c) GetNumberOfFilteredDTC, (d) GetNextFilteredDTC, (e) ClearDTC (requires fault condition resolved; the cleared state is written to NVM, SD-26, 2026-12-25, review open). The Dem shall maintain at least 20 concurrent DTCs in RAM and persist them to NVM per SWR-CVC-030.
 
 ---
 

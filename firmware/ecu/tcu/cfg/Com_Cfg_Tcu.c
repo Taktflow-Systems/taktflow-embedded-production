@@ -21,7 +21,7 @@ static uint8_t  sig_tx_tcu_heartbeat_e2e_alivecounter;
 static uint8_t  sig_tx_tcu_heartbeat_e2e_crc8;
 static uint8_t  sig_tx_tcu_heartbeat_alivecounter;
 static uint8_t  sig_tx_tcu_heartbeat_ecu_id;
-static uint16_t  sig_tx_dtc_broadcast_number;
+static uint32_t  sig_tx_dtc_broadcast_number;
 static uint8_t  sig_tx_dtc_broadcast_status;
 static uint8_t  sig_tx_dtc_broadcast_ecu_source;
 static uint8_t  sig_tx_dtc_broadcast_occurrencecount;
@@ -75,7 +75,7 @@ static uint8_t  sig_rx_vehicle_state_e2e_alivecounter;
 static uint8_t  sig_rx_vehicle_state_e2e_crc8;
 static uint8_t  sig_rx_vehicle_state_mode;
 static uint16_t  sig_rx_vehicle_state_faultmask;
-static uint8_t  sig_rx_vehicle_state_torquelimit;
+static uint8_t  sig_rx_vehicle_state_torquerequest;
 static uint8_t  sig_rx_vehicle_state_speedlimit;
 static uint8_t  sig_rx_torque_request_e2e_dataid;
 static uint8_t  sig_rx_torque_request_e2e_alivecounter;
@@ -177,7 +177,7 @@ static boolean  sig_rx_door_lock_status_frontrightlock;
 static boolean  sig_rx_door_lock_status_rearleftlock;
 static boolean  sig_rx_door_lock_status_rearrightlock;
 static boolean  sig_rx_door_lock_status_centrallock;
-static uint16_t  sig_rx_dtc_broadcast_number;
+static uint32_t  sig_rx_dtc_broadcast_number;
 static uint8_t  sig_rx_dtc_broadcast_status;
 static uint8_t  sig_rx_dtc_broadcast_ecu_source;
 static uint8_t  sig_rx_dtc_broadcast_occurrencecount;
@@ -221,7 +221,7 @@ static const Com_SignalConfigType tcu_tx_signal_config[] = {
     {  2u,    8u,     8u, COM_UINT8, TCU_COM_TX_TCU_HEARTBEAT, &sig_tx_tcu_heartbeat_e2e_crc8, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
     {  3u,   16u,     8u, COM_UINT8, TCU_COM_TX_TCU_HEARTBEAT, &sig_tx_tcu_heartbeat_alivecounter, TCU_SIG_TCU_HEARTBEAT_ALIVE_COUNTER, COM_NO_UPDATE_BIT },
     {  4u,   24u,     8u, COM_UINT8, TCU_COM_TX_TCU_HEARTBEAT, &sig_tx_tcu_heartbeat_ecu_id, TCU_SIG_TCU_HEARTBEAT_ECU_ID, COM_NO_UPDATE_BIT },
-    {  5u,    7u,    16u, COM_UINT16, TCU_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_number, TCU_SIG_DTC_BROADCAST_NUMBER, COM_NO_UPDATE_BIT },
+    {  5u, COM_BITPOS_MSB(7u),    24u, COM_UINT32, TCU_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_number, TCU_SIG_DTC_BROADCAST_NUMBER, COM_NO_UPDATE_BIT },
     {  6u,   24u,     8u, COM_UINT8, TCU_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_status, TCU_SIG_DTC_BROADCAST_STATUS, COM_NO_UPDATE_BIT },
     {  7u,   32u,     8u, COM_UINT8, TCU_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_ecu_source, TCU_SIG_DTC_BROADCAST_ECU_SOURCE, COM_NO_UPDATE_BIT },
     {  8u,   40u,     8u, COM_UINT8, TCU_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_occurrencecount, TCU_SIG_DTC_BROADCAST_OCCURRENCE_COUNT, COM_NO_UPDATE_BIT },
@@ -280,7 +280,7 @@ static const Com_SignalConfigType tcu_rx_signal_config[] = {
     { 42u,    8u,     8u, COM_UINT8, TCU_COM_RX_VEHICLE_STATE, &sig_rx_vehicle_state_e2e_crc8, TCU_SIG_VEHICLE_STATE_E_2_E_CRC_8, COM_NO_UPDATE_BIT },
     { 43u,   16u,     4u, COM_UINT8, TCU_COM_RX_VEHICLE_STATE, &sig_rx_vehicle_state_mode, TCU_SIG_VEHICLE_STATE_MODE, COM_NO_UPDATE_BIT },
     { 44u,   20u,    12u, COM_UINT16, TCU_COM_RX_VEHICLE_STATE, &sig_rx_vehicle_state_faultmask, TCU_SIG_VEHICLE_STATE_FAULT_MASK, COM_NO_UPDATE_BIT },
-    { 45u,   32u,     8u, COM_UINT8, TCU_COM_RX_VEHICLE_STATE, &sig_rx_vehicle_state_torquelimit, TCU_SIG_VEHICLE_STATE_TORQUE_LIMIT, COM_NO_UPDATE_BIT },
+    { 45u,   32u,     8u, COM_UINT8, TCU_COM_RX_VEHICLE_STATE, &sig_rx_vehicle_state_torquerequest, TCU_SIG_VEHICLE_STATE_TORQUE_REQUEST, COM_NO_UPDATE_BIT },
     { 46u,   40u,     8u, COM_UINT8, TCU_COM_RX_VEHICLE_STATE, &sig_rx_vehicle_state_speedlimit, TCU_SIG_VEHICLE_STATE_SPEED_LIMIT, COM_NO_UPDATE_BIT },
     { 47u,    0u,     4u, COM_UINT8, TCU_COM_RX_TORQUE_REQUEST, &sig_rx_torque_request_e2e_dataid, TCU_SIG_TORQUE_REQUEST_E_2_E_DATA_ID, COM_NO_UPDATE_BIT },
     { 48u,    4u,     4u, COM_UINT8, TCU_COM_RX_TORQUE_REQUEST, &sig_rx_torque_request_e2e_alivecounter, TCU_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER, COM_NO_UPDATE_BIT },
@@ -382,7 +382,7 @@ static const Com_SignalConfigType tcu_rx_signal_config[] = {
     { 144u,    2u,     1u, COM_UINT8, TCU_COM_RX_DOOR_LOCK_STATUS, &sig_rx_door_lock_status_rearleftlock, TCU_SIG_DOOR_LOCK_STATUS_REAR_LEFT_LOCK, COM_NO_UPDATE_BIT },
     { 145u,    3u,     1u, COM_UINT8, TCU_COM_RX_DOOR_LOCK_STATUS, &sig_rx_door_lock_status_rearrightlock, TCU_SIG_DOOR_LOCK_STATUS_REAR_RIGHT_LOCK, COM_NO_UPDATE_BIT },
     { 146u,    4u,     1u, COM_UINT8, TCU_COM_RX_DOOR_LOCK_STATUS, &sig_rx_door_lock_status_centrallock, TCU_SIG_DOOR_LOCK_STATUS_CENTRAL_LOCK, COM_NO_UPDATE_BIT },
-    { 147u,    7u,    16u, COM_UINT16, TCU_COM_RX_DTC_BROADCAST, &sig_rx_dtc_broadcast_number, TCU_SIG_DTC_BROADCAST_NUMBER, COM_NO_UPDATE_BIT },
+    { 147u, COM_BITPOS_MSB(7u),    24u, COM_UINT32, TCU_COM_RX_DTC_BROADCAST, &sig_rx_dtc_broadcast_number, TCU_SIG_DTC_BROADCAST_NUMBER, COM_NO_UPDATE_BIT },
     { 148u,   24u,     8u, COM_UINT8, TCU_COM_RX_DTC_BROADCAST, &sig_rx_dtc_broadcast_status, TCU_SIG_DTC_BROADCAST_STATUS, COM_NO_UPDATE_BIT },
     { 149u,   32u,     8u, COM_UINT8, TCU_COM_RX_DTC_BROADCAST, &sig_rx_dtc_broadcast_ecu_source, TCU_SIG_DTC_BROADCAST_ECU_SOURCE, COM_NO_UPDATE_BIT },
     { 150u,   40u,     8u, COM_UINT8, TCU_COM_RX_DTC_BROADCAST, &sig_rx_dtc_broadcast_occurrencecount, TCU_SIG_DTC_BROADCAST_OCCURRENCE_COUNT, COM_NO_UPDATE_BIT },
@@ -430,7 +430,7 @@ static const Com_SignalConfigType tcu_signal_config[] = {
     {  2u,    8u,     8u, COM_UINT8, TCU_COM_TX_TCU_HEARTBEAT, &sig_tx_tcu_heartbeat_e2e_crc8, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT },
     {  3u,   16u,     8u, COM_UINT8, TCU_COM_TX_TCU_HEARTBEAT, &sig_tx_tcu_heartbeat_alivecounter, TCU_SIG_TCU_HEARTBEAT_ALIVE_COUNTER, COM_NO_UPDATE_BIT },
     {  4u,   24u,     8u, COM_UINT8, TCU_COM_TX_TCU_HEARTBEAT, &sig_tx_tcu_heartbeat_ecu_id, TCU_SIG_TCU_HEARTBEAT_ECU_ID, COM_NO_UPDATE_BIT },
-    {  5u,    7u,    16u, COM_UINT16, TCU_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_number, TCU_SIG_DTC_BROADCAST_NUMBER, COM_NO_UPDATE_BIT },
+    {  5u, COM_BITPOS_MSB(7u),    24u, COM_UINT32, TCU_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_number, TCU_SIG_DTC_BROADCAST_NUMBER, COM_NO_UPDATE_BIT },
     {  6u,   24u,     8u, COM_UINT8, TCU_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_status, TCU_SIG_DTC_BROADCAST_STATUS, COM_NO_UPDATE_BIT },
     {  7u,   32u,     8u, COM_UINT8, TCU_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_ecu_source, TCU_SIG_DTC_BROADCAST_ECU_SOURCE, COM_NO_UPDATE_BIT },
     {  8u,   40u,     8u, COM_UINT8, TCU_COM_TX_DTC_BROADCAST, &sig_tx_dtc_broadcast_occurrencecount, TCU_SIG_DTC_BROADCAST_OCCURRENCE_COUNT, COM_NO_UPDATE_BIT },
@@ -482,7 +482,7 @@ static const Com_SignalConfigType tcu_signal_config[] = {
     { 54u,    8u,     8u, COM_UINT8, TCU_COM_RX_VEHICLE_STATE, &sig_rx_vehicle_state_e2e_crc8, TCU_SIG_VEHICLE_STATE_E_2_E_CRC_8, COM_NO_UPDATE_BIT },
     { 55u,   16u,     4u, COM_UINT8, TCU_COM_RX_VEHICLE_STATE, &sig_rx_vehicle_state_mode, TCU_SIG_VEHICLE_STATE_MODE, COM_NO_UPDATE_BIT },
     { 56u,   20u,    12u, COM_UINT16, TCU_COM_RX_VEHICLE_STATE, &sig_rx_vehicle_state_faultmask, TCU_SIG_VEHICLE_STATE_FAULT_MASK, COM_NO_UPDATE_BIT },
-    { 57u,   32u,     8u, COM_UINT8, TCU_COM_RX_VEHICLE_STATE, &sig_rx_vehicle_state_torquelimit, TCU_SIG_VEHICLE_STATE_TORQUE_LIMIT, COM_NO_UPDATE_BIT },
+    { 57u,   32u,     8u, COM_UINT8, TCU_COM_RX_VEHICLE_STATE, &sig_rx_vehicle_state_torquerequest, TCU_SIG_VEHICLE_STATE_TORQUE_REQUEST, COM_NO_UPDATE_BIT },
     { 58u,   40u,     8u, COM_UINT8, TCU_COM_RX_VEHICLE_STATE, &sig_rx_vehicle_state_speedlimit, TCU_SIG_VEHICLE_STATE_SPEED_LIMIT, COM_NO_UPDATE_BIT },
     { 59u,    0u,     4u, COM_UINT8, TCU_COM_RX_TORQUE_REQUEST, &sig_rx_torque_request_e2e_dataid, TCU_SIG_TORQUE_REQUEST_E_2_E_DATA_ID, COM_NO_UPDATE_BIT },
     { 60u,    4u,     4u, COM_UINT8, TCU_COM_RX_TORQUE_REQUEST, &sig_rx_torque_request_e2e_alivecounter, TCU_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER, COM_NO_UPDATE_BIT },
@@ -584,7 +584,7 @@ static const Com_SignalConfigType tcu_signal_config[] = {
     { 156u,    2u,     1u, COM_UINT8, TCU_COM_RX_DOOR_LOCK_STATUS, &sig_rx_door_lock_status_rearleftlock, TCU_SIG_DOOR_LOCK_STATUS_REAR_LEFT_LOCK, COM_NO_UPDATE_BIT },
     { 157u,    3u,     1u, COM_UINT8, TCU_COM_RX_DOOR_LOCK_STATUS, &sig_rx_door_lock_status_rearrightlock, TCU_SIG_DOOR_LOCK_STATUS_REAR_RIGHT_LOCK, COM_NO_UPDATE_BIT },
     { 158u,    4u,     1u, COM_UINT8, TCU_COM_RX_DOOR_LOCK_STATUS, &sig_rx_door_lock_status_centrallock, TCU_SIG_DOOR_LOCK_STATUS_CENTRAL_LOCK, COM_NO_UPDATE_BIT },
-    { 159u,    7u,    16u, COM_UINT16, TCU_COM_RX_DTC_BROADCAST, &sig_rx_dtc_broadcast_number, TCU_SIG_DTC_BROADCAST_NUMBER, COM_NO_UPDATE_BIT },
+    { 159u, COM_BITPOS_MSB(7u),    24u, COM_UINT32, TCU_COM_RX_DTC_BROADCAST, &sig_rx_dtc_broadcast_number, TCU_SIG_DTC_BROADCAST_NUMBER, COM_NO_UPDATE_BIT },
     { 160u,   24u,     8u, COM_UINT8, TCU_COM_RX_DTC_BROADCAST, &sig_rx_dtc_broadcast_status, TCU_SIG_DTC_BROADCAST_STATUS, COM_NO_UPDATE_BIT },
     { 161u,   32u,     8u, COM_UINT8, TCU_COM_RX_DTC_BROADCAST, &sig_rx_dtc_broadcast_ecu_source, TCU_SIG_DTC_BROADCAST_ECU_SOURCE, COM_NO_UPDATE_BIT },
     { 162u,   40u,     8u, COM_UINT8, TCU_COM_RX_DTC_BROADCAST, &sig_rx_dtc_broadcast_occurrencecount, TCU_SIG_DTC_BROADCAST_OCCURRENCE_COUNT, COM_NO_UPDATE_BIT },
@@ -628,7 +628,7 @@ static const Com_TxPduConfigType tcu_tx_pdu_config[] = {
     /* pduId,                      dlc, cycleMs, txMode,              e2eProt, dataId, cntBit, crcBit */
     { TCU_COM_TX_TCU_HEARTBEAT,     4u,   500u, COM_TX_MODE_PERIODIC, TRUE ,  0u,  4u,  8u },   /* CAN 0x015 */
     { TCU_COM_TX_DTC_BROADCAST,     8u,     0u, COM_TX_MODE_DIRECT  , FALSE,  0u,  0u,  8u },   /* CAN 0x500 */
-    { TCU_COM_TX_UDS_RESP_TCU,     8u,     0u, COM_TX_MODE_DIRECT  , FALSE,  0u,  0u,  8u },   /* CAN 0x644 */
+    { TCU_COM_TX_UDS_RESP_TCU,     8u,     0u, COM_TX_MODE_DIRECT  , FALSE,  0u,  0u,  8u },   /* CAN 0x7EB */
 };
 
 #define TCU_COM_TX_PDU_COUNT  (sizeof(tcu_tx_pdu_config) / sizeof(tcu_tx_pdu_config[0]))
@@ -640,9 +640,9 @@ static const Com_TxPduConfigType tcu_tx_pdu_config[] = {
 static const Com_RxPduConfigType tcu_rx_pdu_config[] = {
     /* pduId,                     dlc, timeoutMs, e2eProt, dataId, maxDelta, demEvt, smValid, smInvalid, commStatusSigId */
     { TCU_COM_RX_ESTOP_BROADCAST,     4u,    30u, TRUE ,  1u,  3u, COM_DEM_EVENT_NONE, 3u, 10u, COM_RTE_SIGNAL_NONE },   /* CAN 0x001 @satisfies SG-008 */
-    { TCU_COM_RX_CVC_HEARTBEAT,     4u,   150u, TRUE ,  2u,  7u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x010 @satisfies SG-008 */
-    { TCU_COM_RX_FZC_HEARTBEAT,     4u,   150u, TRUE ,  3u,  7u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x011 @satisfies SG-008 */
-    { TCU_COM_RX_RZC_HEARTBEAT,     4u,   150u, TRUE ,  4u,  7u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x012 @satisfies SG-008 */
+    { TCU_COM_RX_CVC_HEARTBEAT,     4u,    60u, TRUE ,  2u,  4u, COM_DEM_EVENT_NONE, 3u, 5u, COM_RTE_SIGNAL_NONE },   /* CAN 0x010 @satisfies SG-008 */
+    { TCU_COM_RX_FZC_HEARTBEAT,     4u,    60u, TRUE ,  3u,  4u, COM_DEM_EVENT_NONE, 3u, 5u, COM_RTE_SIGNAL_NONE },   /* CAN 0x011 @satisfies SG-008 */
+    { TCU_COM_RX_RZC_HEARTBEAT,     4u,    60u, TRUE ,  4u,  4u, COM_DEM_EVENT_NONE, 3u, 5u, COM_RTE_SIGNAL_NONE },   /* CAN 0x012 @satisfies SG-008 */
     { TCU_COM_RX_SC_STATUS,     4u,     0u, FALSE,  0u,  2u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE },   /* CAN 0x013 @satisfies SG-008 */
     { TCU_COM_RX_ICU_HEARTBEAT,     4u,  1500u, TRUE ,  0u, 14u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x014 */
     { TCU_COM_RX_BCM_HEARTBEAT,     4u,  1500u, TRUE ,  0u, 14u, COM_DEM_EVENT_NONE, 3u, 3u, COM_RTE_SIGNAL_NONE },   /* CAN 0x016 */

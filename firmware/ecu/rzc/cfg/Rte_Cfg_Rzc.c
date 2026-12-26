@@ -239,7 +239,7 @@ static const Rte_SignalConfigType rzc_signal_config[RZC_SIG_COUNT] = {
     { RZC_SIG_VEHICLE_STATE_FAULT_MASK, 0u },   /* 187: Vehicle_State_FaultMask */
     { RZC_SIG_VEHICLE_STATE_MODE, 0u },   /* 188: Vehicle_State_Mode */
     { RZC_SIG_VEHICLE_STATE_SPEED_LIMIT, 0u },   /* 189: Vehicle_State_SpeedLimit */
-    { RZC_SIG_VEHICLE_STATE_TORQUE_LIMIT, 0u },   /* 190: Vehicle_State_TorqueLimit */
+    { RZC_SIG_VEHICLE_STATE_TORQUE_REQUEST, 0u },   /* 190: Vehicle_State_TorqueRequest */
     { RZC_SIG_XCP_REQ_CVC_DATA, 0u },   /* 191: XCP_Req_CVC_Data */
     { RZC_SIG_XCP_REQ_FZC_DATA, 0u },   /* 192: XCP_Req_FZC_Data */
     { RZC_SIG_XCP_REQ_RZC_DATA, 0u },   /* 193: XCP_Req_RZC_Data */
@@ -265,9 +265,9 @@ static const Rte_RunnableConfigType rzc_runnable_config[] = {
     { Swc_Motor_MainFunction,                     10u,     7u, 0x01u },
     { Com_MainFunction_Rx,                        10u,     6u, 0xFFu },
     { Com_MainFunction_Tx,                        10u,     5u, 0xFFu },
-    { Can_MainFunction_BusOff,                    10u,     4u, 0xFFu },
-    { Swc_RzcSafety_MainFunction,                 10u,     3u, 0x06u },
-    { Swc_Heartbeat_MainFunction,                 50u,     2u, 0x05u },
+    { Swc_Heartbeat_MainFunction,                 10u,     4u, 0x05u },
+    { Can_MainFunction_BusOff,                    10u,     3u, 0xFFu },
+    { Swc_RzcSafety_MainFunction,                 10u,     2u, 0x06u },
     { Swc_Battery_MainFunction,                  100u,     1u, 0x04u },
     { Swc_TempMonitor_MainFunction,              100u,     0u, 0x03u },
 };

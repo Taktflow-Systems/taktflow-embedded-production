@@ -305,7 +305,7 @@ jobs:
             firmware/lib/vendor/unity/unity.c
           ./test_xcp
 
-      - name: Build and run VSM Transition tests (107)
+      - name: Build and run VSM Transition tests (108)
         run: |
           INC="-Ifirmware/bsw/include -Ifirmware/bsw/services/Com/include -Ifirmware/bsw/services/Det/include -Ifirmware/bsw/services/Dem/include -Ifirmware/bsw/services/E2E/include -Ifirmware/bsw/services/SchM/include -Ifirmware/bsw/services/WdgM/include -Ifirmware/bsw/services/BswM/include -Ifirmware/bsw/rte/include -Ifirmware/bsw/ecual/PduR/include -Ifirmware/bsw/ecual/CanIf/include -Ifirmware/bsw/ecual/IoHwAb/include -Ifirmware/bsw/mcal/Can/include -Ifirmware/bsw/mcal/Spi/include -Ifirmware/bsw/mcal/Adc/include -Ifirmware/bsw/mcal/Dio/include -Ifirmware/bsw/mcal/Gpt/include -Ifirmware/bsw/mcal/Pwm/include -Ifirmware/ecu/cvc/include -Ifirmware/ecu/cvc/cfg -Ifirmware/ecu/cvc/cfg/platform_posix -Ifirmware/lib/vendor/unity"
           gcc -DPLATFORM_POSIX -DUNIT_TEST -g -O0 -std=c99 -Wno-unused-function -Wno-unused-variable \

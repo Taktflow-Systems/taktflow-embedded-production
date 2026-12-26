@@ -47,6 +47,9 @@ typedef uint8           Std_ReturnType;
 #define CVC_SIG_OBSTACLE_ZONE      95u
 #define CVC_LIDAR_ZONE_BRAKING     2u
 #define CVC_COM_RX_LIDAR_DISTANCE 10u
+#define CVC_COM_RX_BRAKE_STATUS    7u
+#define CVC_SIG_BRAKE_STATUS_BRAKE_POSITION     46u
+#define CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD   31u
 
 typedef enum {
     COM_SIGNAL_QUALITY_FRESH     = 0u,
@@ -55,9 +58,13 @@ typedef enum {
 } Com_SignalQualityType;
 
 static Com_SignalQualityType mock_lidar_quality;
+static Com_SignalQualityType mock_brake_quality;
 
 Com_SignalQualityType Com_GetRxPduQuality(uint16 RxPduId)
 {
+    if (RxPduId == CVC_COM_RX_BRAKE_STATUS) {
+        return mock_brake_quality;
+    }
     return (RxPduId == CVC_COM_RX_LIDAR_DISTANCE) ? mock_lidar_quality : COM_SIGNAL_QUALITY_FRESH;
 }
 
@@ -92,6 +99,7 @@ Com_SignalQualityType Com_GetRxPduQuality(uint16 RxPduId)
 #define CVC_PEDAL_STUCK_CYCLES        100u
 #define CVC_PEDAL_LATCH_CLEAR_CYCLES   50u
 #define CVC_PEDAL_RAMP_LIMIT            5u
+#define CVC_PEDAL_DEADZONE_PERCENT      5u
 #define CVC_PEDAL_MAX_RUN            1000u   /* 100% torque in RUN mode */
 #define CVC_PEDAL_MAX_DEGRADED        750u   /* 75% torque in DEGRADED */
 #define CVC_PEDAL_MAX_LIMP            300u   /* 30% torque in LIMP */
@@ -240,6 +248,7 @@ void setUp(void)
     mock_rte_last_write_id = 0u;
     mock_vehicle_state     = CVC_STATE_RUN;
     mock_lidar_quality     = COM_SIGNAL_QUALITY_FRESH;
+    mock_brake_quality     = COM_SIGNAL_QUALITY_FRESH;
     for (i = 0u; i < MOCK_RTE_MAX_SIGNALS; i++) {
         mock_rte_signals[i] = 0u;
     }
@@ -352,6 +361,7 @@ void test_Obstacle_zone_takes_the_torque(void)
 
     for (zone = 0u; zone <= 4u; zone++) {
         mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
+        run_cycles(100u, 100u, 1u);   /* SD-19: released once */
         run_cycles(8192u, 8192u, 250u);
         TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
 
@@ -390,19 +400,162 @@ void test_Obstacle_zone_survives_a_lost_message(void)
         TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
     }
     mock_lidar_quality = COM_SIGNAL_QUALITY_FRESH;
+    run_cycles(100u, 100u, 1u);   /* SD-19: released once */
     run_cycles(8192u, 8192u, 200u);
     TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
 }
 
-/** @verifies SG-007 — with the pedal held the torque returns over the ramp, not in one step */
+/** @verifies SD-43, SG-007 - without 0x220 a brake that nobody commanded is the FZC in front of an obstacle */
+void test_Brake_shows_the_obstacle_when_the_lidar_message_is_lost(void)
+{
+    mock_lidar_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
+    run_cycles(8192u, 8192u, 250u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);   /* TSR-021: drives on in DEGRADED */
+    mock_rte_signals[CVC_SIG_BRAKE_STATUS_BRAKE_POSITION] = 10u;
+    run_cycles(8192u, 8192u, 1u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+    mock_rte_signals[CVC_SIG_BRAKE_STATUS_BRAKE_POSITION] = 11u;
+    run_cycles(8192u, 8192u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    mock_rte_signals[CVC_SIG_BRAKE_STATUS_BRAKE_POSITION] = 0u;
+    run_cycles(8192u, 8192u, 300u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);   /* SD-19: until released */
+    run_cycles(100u, 100u, 1u);
+    run_cycles(8192u, 8192u, 250u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+}
+
+/** @verifies SD-43 - the brake the CVC itself asked for shows nothing */
+void test_Own_brake_command_is_no_obstacle(void)
+{
+    mock_lidar_quality = COM_SIGNAL_QUALITY_TIMED_OUT;
+    mock_rte_signals[CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD] = 50u;
+    mock_rte_signals[CVC_SIG_BRAKE_STATUS_BRAKE_POSITION]   = 60u;
+    run_cycles(8192u, 8192u, 250u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+}
+
+/** @verifies SD-43 - without 0x220 and without Brake_Status nothing would show it: no torque */
+void test_No_torque_without_lidar_and_brake_message(void)
+{
+    uint8 quality;
+    for (quality = COM_SIGNAL_QUALITY_E2E_FAIL; quality <= COM_SIGNAL_QUALITY_TIMED_OUT; quality++) {
+        setUp();
+        run_cycles(100u, 100u, 1u);
+        run_cycles(8192u, 8192u, 250u);
+        mock_brake_quality = (Com_SignalQualityType)quality;
+        run_cycles(8192u, 8192u, 1u);
+        TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+        mock_lidar_quality = (Com_SignalQualityType)quality;
+        run_cycles(8192u, 8192u, 1u);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    }
+}
+
+/** @verifies SG-007 - once the pedal was released, the torque returns over the ramp, not in one step */
 void test_Torque_ramps_after_obstacle(void)
 {
     run_cycles(8192u, 8192u, 250u);
     mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 2u;
     run_cycles(8192u, 8192u, 10u);
+    run_cycles(100u, 100u, 1u);   /* SD-19: released once */
     mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
     run_cycles(8192u, 8192u, 4u);
     TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] <= 2u);
+}
+
+/** @verifies SD-19 - the torque stays 0 after an obstacle or cutoff until the pedal was in its dead zone */
+void test_Torque_needs_release_after_stop(void)
+{
+    const uint16 reason[2] = { CVC_SIG_OBSTACLE_ZONE, CVC_SIG_MOTOR_CUTOFF };
+    uint8 i;
+
+    for (i = 0u; i < 2u; i++) {
+        run_cycles(8192u, 8192u, 250u);
+        mock_rte_signals[reason[i]] = 2u;
+        run_cycles(8192u, 8192u, 5u);
+        mock_rte_signals[reason[i]] = 0u;
+        run_cycles(8192u, 8192u, 300u);
+        TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+        run_cycles(100u, 100u, 1u);
+        run_cycles(8192u, 8192u, 250u);
+        TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+    }
+}
+
+/** @verifies SD-19 - a release during the stop counts, a new press during the stop takes it back */
+void test_Release_during_stop(void)
+{
+    run_cycles(8192u, 8192u, 250u);
+    mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 2u;
+    run_cycles(100u, 100u, 5u);   /* released, off the rail */
+    mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
+    run_cycles(8192u, 8192u, 250u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+
+    mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 2u;
+    run_cycles(100u, 100u, 5u);   /* released, off the rail */
+    run_cycles(8192u, 8192u, 5u);
+    mock_rte_signals[CVC_SIG_OBSTACLE_ZONE] = 0u;
+    run_cycles(8192u, 8192u, 250u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+}
+
+/* One INIT phase of 100 cycles followed by 100 cycles in RUN, sensors held at the given value */
+static uint32 torque_after_start(uint16 in_init, uint16 in_run)
+{
+    mock_vehicle_state = CVC_STATE_INIT;
+    run_cycles(in_init, in_init, 100u);
+    mock_vehicle_state = CVC_STATE_RUN;
+    run_cycles(in_run, in_run, 100u);
+    return mock_rte_signals[CVC_SIG_TORQUE_REQUEST];
+}
+
+/** @verifies SD-19 - a pedal held down from INIT into RUN asks no torque until it was in its dead zone */
+void test_Torque_needs_release_after_start(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0u, torque_after_start(8192u, 8192u));
+    run_cycles(100u, 100u, 1u);
+    run_cycles(8192u, 8192u, 100u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+}
+
+/** @verifies SD-19 - released and pressed again while still in INIT counts as not released */
+void test_Release_in_INIT_and_new_press(void)
+{
+    mock_vehicle_state = CVC_STATE_INIT;
+    run_cycles(100u, 100u, 10u);
+    TEST_ASSERT_EQUAL_UINT32(0u, torque_after_start(8192u, 8192u));
+}
+
+/** @verifies SD-19 - both sensors on the lower rail for one cycle are no released pedal */
+void test_Rail_glitch_is_no_release(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0u, torque_after_start(8192u, 8192u));
+    run_cycles(0u, 0u, 1u);
+    run_cycles(8192u, 8192u, 100u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+}
+
+/** @verifies SD-19 - after a pedal fault a pedal that is still pressed gives no torque until it was released */
+void test_Torque_needs_release_after_pedal_fault(void)
+{
+    mock_vehicle_state = CVC_STATE_RUN;
+    run_cycles(100u, 100u, 5u);
+    run_cycles(8192u, 8192u, 100u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+    run_cycles(8192u, 0x3FFFu, 10u);                      /* sensor 2 on its rail */
+    run_cycles(8192u, 8192u, CVC_PEDAL_LATCH_CLEAR_CYCLES + 100u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    run_cycles(100u, 100u, 5u);
+    run_cycles(8192u, 8192u, 100u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+}
+
+/** @verifies SD-19 - a pedal at rest at the change to RUN needs no further release */
+void test_Pedal_released_at_start_drives(void)
+{
+    TEST_ASSERT_TRUE(torque_after_start(100u, 8192u) > 10u);
 }
 
 /* ==================================================================
@@ -1133,7 +1286,17 @@ int main(void)
     RUN_TEST(test_Obstacle_zone_takes_the_torque);
     RUN_TEST(test_Cutoff_request_takes_the_torque);
     RUN_TEST(test_Torque_ramps_after_obstacle);
+    RUN_TEST(test_Brake_shows_the_obstacle_when_the_lidar_message_is_lost);
+    RUN_TEST(test_Own_brake_command_is_no_obstacle);
+    RUN_TEST(test_No_torque_without_lidar_and_brake_message);
     RUN_TEST(test_Obstacle_zone_survives_a_lost_message);
+    RUN_TEST(test_Torque_needs_release_after_stop);
+    RUN_TEST(test_Release_during_stop);
+    RUN_TEST(test_Torque_needs_release_after_start);
+    RUN_TEST(test_Release_in_INIT_and_new_press);
+    RUN_TEST(test_Rail_glitch_is_no_release);
+    RUN_TEST(test_Torque_needs_release_after_pedal_fault);
+    RUN_TEST(test_Pedal_released_at_start_drives);
     RUN_TEST(test_RTE_write_pedal_position_each_cycle);
     RUN_TEST(test_RTE_write_pedal_fault_each_cycle);
 

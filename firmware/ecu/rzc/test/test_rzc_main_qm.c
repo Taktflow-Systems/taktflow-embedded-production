@@ -12,6 +12,13 @@
 #undef main
 #include "../cfg/Rte_Cfg_Rzc.c"
 
+static Std_ReturnType fail_Acs723ZeroCalTest;
+static Std_ReturnType fail_Bts7960GpioTest;
+static Std_ReturnType fail_CanLoopbackTest;
+static Std_ReturnType fail_EncoderStuckTest;
+static Std_ReturnType fail_MpuVerifyTest;
+static Std_ReturnType fail_NtcRangeTest;
+static Std_ReturnType fail_RamPatternTest;
 static jmp_buf main_loop_reached;
 /* Fake time: each wake-up of the main loop runs the script, which moves the tick or ends the loop */
 static uint32 mock_tick_us;
@@ -194,6 +201,87 @@ void test_supervision_period_does_not_drift(void)
     TEST_ASSERT_EQUAL_UINT32(59u, mock_wdgm_calls);
 }
 
+#include "../../../bsw/services/Dem/src/Dem.c"
+
+static uint32 bus_codes[64];
+static uint8  bus_count;
+Std_ReturnType PduR_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr)
+{
+    const uint8* d = PduInfoPtr->SduDataPtr;
+    (void)TxPduId;
+    if (bus_count < 64u) {
+        bus_codes[bus_count++] = ((uint32)d[0] << 16u) | ((uint32)d[1] << 8u) | (uint32)d[2];
+    }
+    return E_OK;
+}
+void SchM_Enter_Exclusive(void) {}
+void SchM_Exit_Exclusive(void) {}
+Std_ReturnType NvM_ReadBlock(NvM_BlockIdType b, void* p) { (void)b; (void)p; return E_OK; }
+Std_ReturnType NvM_WriteBlock(NvM_BlockIdType b, const void* p) { (void)b; (void)p; return E_OK; }
+void Det_ReportError(uint16 m, uint8 i, uint8 a, uint8 e) { (void)m; (void)i; (void)a; (void)e; }
+
+/* a boot fault: the product's own code numbers, one Dem cycle, what is on 0x500 */
+static boolean boot_fault_broadcast(uint32 code)
+{
+    uint8 i;
+    bus_count = 0u;
+    Dem_Init(NULL_PTR);
+    Dem_SetBroadcastPduId(1u);
+    (void)Main_RunSelfTest();
+    Dem_MainFunction();
+    for (i = 0u; i < bus_count; i++) {
+        if (bus_codes[i] == code) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* every event of the ECU has its own number of this ECU's range, none twice */
+static void assert_own_codes(uint8 events, uint8 range)
+{
+    uint8 i;
+    uint8 j;
+    for (i = 0u; i < events; i++) {
+        TEST_ASSERT_EQUAL_HEX8(range, (uint8)(dem_dtc_codes[i] >> 12u));
+        for (j = 0u; j < i; j++) {
+            TEST_ASSERT_TRUE(dem_dtc_codes[i] != dem_dtc_codes[j]);
+        }
+    }
+}
+
+/** @verifies SWR-BSW-017 -- a failed boot test is on the bus after one run */
+void test_boot_faults_are_broadcast(void)
+{
+    fail_Bts7960GpioTest = E_NOT_OK;
+    TEST_ASSERT_TRUE(boot_fault_broadcast(0x00E801u));
+    fail_Bts7960GpioTest = E_OK;
+    fail_Acs723ZeroCalTest = E_NOT_OK;
+    TEST_ASSERT_TRUE(boot_fault_broadcast(0x00E502u));
+    fail_Acs723ZeroCalTest = E_OK;
+    fail_NtcRangeTest = E_NOT_OK;
+    TEST_ASSERT_TRUE(boot_fault_broadcast(0x00E801u));
+    fail_NtcRangeTest = E_OK;
+    fail_EncoderStuckTest = E_NOT_OK;
+    TEST_ASSERT_TRUE(boot_fault_broadcast(0x00E501u));
+    fail_EncoderStuckTest = E_OK;
+    fail_CanLoopbackTest = E_NOT_OK;
+    TEST_ASSERT_TRUE(boot_fault_broadcast(0x00E601u));
+    fail_CanLoopbackTest = E_OK;
+    fail_MpuVerifyTest = E_NOT_OK;
+    TEST_ASSERT_TRUE(boot_fault_broadcast(0x00E801u));
+    fail_MpuVerifyTest = E_OK;
+    fail_RamPatternTest = E_NOT_OK;
+    TEST_ASSERT_TRUE(boot_fault_broadcast(0x00E801u));
+    fail_RamPatternTest = E_OK;
+}
+
+/** @verifies SWR-BSW-017 -- no event falls back to the code of another ECU */
+void test_dtc_codes_are_own_and_unique(void)
+{
+    assert_own_codes(12u, 0x0Eu);
+}
+
 void setUp(void) { }
 void tearDown(void) { }
 
@@ -213,6 +301,8 @@ int main(void)
     RUN_TEST(test_stall_does_not_replay_supervision_cycles);
     RUN_TEST(test_late_wake_catches_up_the_1ms_task);
     RUN_TEST(test_supervision_period_does_not_drift);
+    RUN_TEST(test_boot_faults_are_broadcast);
+    RUN_TEST(test_dtc_codes_are_own_and_unique);
     return UNITY_END();
 }
 
@@ -253,12 +343,6 @@ void Com_MainFunction_Rx(void) {  }
 void Com_MainFunction_Tx(void) {  }
 void Dcm_Init(const Dcm_ConfigType *a0) { (void)a0; }
 void Dcm_MainFunction(void) {  }
-void Dem_Init(const void *a0) { (void)a0; }
-void Dem_MainFunction(void) {  }
-void Dem_ReportErrorStatus(Dem_EventIdType a0, Dem_EventStatusType a1) { (void)a0; (void)a1; }
-void Dem_SetBroadcastPduId(PduIdType a0) { (void)a0; }
-void Dem_SetDtcCode(Dem_EventIdType a0, uint32 a1) { (void)a0; (void)a1; }
-void Dem_SetEcuId(uint8 a0) { (void)a0; }
 void Det_ReportRuntimeError(uint16 a0, uint8 a1, uint8 a2, uint8 a3)
 {
     (void)a0;
@@ -274,17 +358,17 @@ void IoHwAb_Init(const IoHwAb_ConfigType *a0)
     mock_iohwab_config = a0;
     mock_drivers_ready_at_iohwab = drivers_ready();
 }
-Std_ReturnType Main_Hw_Acs723ZeroCalTest(void) { return (Std_ReturnType)0; }
-Std_ReturnType Main_Hw_Bts7960GpioTest(void) { return (Std_ReturnType)0; }
-Std_ReturnType Main_Hw_CanLoopbackTest(void) { return (Std_ReturnType)0; }
+Std_ReturnType Main_Hw_Acs723ZeroCalTest(void) { return fail_Acs723ZeroCalTest; }
+Std_ReturnType Main_Hw_Bts7960GpioTest(void) { return fail_Bts7960GpioTest; }
+Std_ReturnType Main_Hw_CanLoopbackTest(void) { return fail_CanLoopbackTest; }
 void Main_Hw_DebugPrintStatus(uint32 a0) { (void)a0; }
-Std_ReturnType Main_Hw_EncoderStuckTest(void) { return (Std_ReturnType)0; }
+Std_ReturnType Main_Hw_EncoderStuckTest(void) { return fail_EncoderStuckTest; }
 uint32 Main_Hw_GetTick(void) { return mock_tick_us; }
 void Main_Hw_MpuConfig(void) {  }
-Std_ReturnType Main_Hw_MpuVerifyTest(void) { return (Std_ReturnType)0; }
-Std_ReturnType Main_Hw_NtcRangeTest(void) { return (Std_ReturnType)0; }
+Std_ReturnType Main_Hw_MpuVerifyTest(void) { return fail_MpuVerifyTest; }
+Std_ReturnType Main_Hw_NtcRangeTest(void) { return fail_NtcRangeTest; }
 void Main_Hw_PlantStackCanary(void) {  }
-Std_ReturnType Main_Hw_RamPatternTest(void) { return (Std_ReturnType)0; }
+Std_ReturnType Main_Hw_RamPatternTest(void) { return fail_RamPatternTest; }
 void Main_Hw_SysTickInit(uint32 a0) { (void)a0; }
 void Main_Hw_SystemClockInit(void) {  }
 void Main_Hw_Wfi(void)

@@ -48,10 +48,6 @@
 #define CVC_COM_SIG_FZC_HB_ALIVE  CVC_COM_SIG_FZC_HEARTBEAT_E_2_E_ALIVE_COUNTER
 #define CVC_COM_SIG_RZC_HB_ALIVE  CVC_COM_SIG_RZC_HEARTBEAT_E_2_E_ALIVE_COUNTER
 
-/* Swc_CvcCom signal aliases */
-#define CVC_SIG_FZC_COMM_STATUS    CVC_SIG_FZC_HEARTBEAT_FAULT_STATUS
-#define CVC_SIG_RZC_COMM_STATUS    CVC_SIG_RZC_HEARTBEAT_FAULT_STATUS
-
 /* Short signal aliases for Rte_Swc_CanMonitor.h (codegen naming mismatch) */
 #define CVC_SIG_MOTOR_DIRECTION       CVC_SIG_MOTOR_STATUS_MOTOR_DIRECTION
 #define CVC_SIG_ECU_HEALTH            CVC_SIG_SC_STATUS_ECU_HEALTH
@@ -117,7 +113,7 @@
 #define CVC_SIG_OCCURRENCE_COUNT      CVC_SIG_DTC_BROADCAST_OCCURRENCE_COUNT
 #define CVC_SIG_E_2_E_ALIVE_COUNTER   CVC_SIG_CVC_HEARTBEAT_E_2_E_ALIVE_COUNTER
 #define CVC_SIG_PEDAL_FAULT           CVC_SIG_TORQUE_REQUEST_PEDAL_FAULT
-#define CVC_SIG_TORQUE_LIMIT          CVC_SIG_VEHICLE_STATE_TORQUE_LIMIT
+#define CVC_SIG_TORQUE_LIMIT          CVC_SIG_VEHICLE_STATE_TORQUE_REQUEST
 #define CVC_SIG_PEDAL_POSITION_1      CVC_SIG_TORQUE_REQUEST_PEDAL_POSITION_1
 #define CVC_SIG_DOOR_LOCK_CMD         CVC_SIG_BODY_CONTROL_CMD_DOOR_LOCK_CMD
 #define CVC_SIG_ESTOP_ACTIVE          CVC_SIG_ESTOP_BROADCAST_ACTIVE
@@ -141,6 +137,11 @@
 #define CVC_DTC_STEERING_FAULT_RX    26u
 #define CVC_DTC_ESTOP_ACTIVATED     CVC_DTC_ESTOP_FAULT
 #define CVC_DTC_NVM_CRC_FAIL        27u
+#define CVC_DTC_DRIVE_LOST          28u
+
+/* FZC_Heartbeat.FaultStatus bits (SD-09) */
+#define CVC_FZC_HB_FAULT_STEER    0x01u
+#define CVC_FZC_HB_FAULT_BRAKE    0x02u
 
 /* Self-test */
 #define CVC_SELF_TEST_PASS           1u
@@ -168,7 +169,8 @@
 #define CVC_EVT_THERMAL_LIMP        18u  /* motor derating 50 % */
 #define CVC_EVT_THERMAL_STOP        19u  /* motor derating 0 % */
 #define CVC_EVT_LIDAR_FAULT         20u  /* no usable distance from the FZC (TSR-021) */
-#define CVC_EVT_COUNT               21u
+#define CVC_EVT_DRIVE_LOST          21u  /* torque asked, the RZC reports the motor off (SD-07) */
+#define CVC_EVT_COUNT               22u
 
 /* Lidar_Distance (0x220) of the FZC: ObstacleZone from here on brakes, SensorStatus asks for DEGRADED */
 #define CVC_LIDAR_ZONE_BRAKING       2u
@@ -195,7 +197,7 @@
 #define CVC_PEDAL_LATCH_CLEAR_CYCLES   50u
 
 /* Heartbeat */
-#define CVC_HB_TX_PERIOD_MS       50u
+#define CVC_HB_TX_PERIOD_MS       20u
 #define CVC_HB_ALIVE_MAX          15u
 #define CVC_ECU_ID_CVC             0x01u
 #define CVC_ECU_ID_FZC             0x02u
@@ -231,7 +233,8 @@
 #define CVC_LATCH_IDX_BATTERY_CRIT      7u
 #define CVC_LATCH_IDX_CREEP             8u
 #define CVC_LATCH_IDX_THERMAL           9u
-#define CVC_LATCH_COUNT                10u
+#define CVC_LATCH_IDX_DRIVE_LOST       10u
+#define CVC_LATCH_COUNT                11u
 
 /* Creep guard */
 #define CVC_CREEP_SPEED_THRESH      50u

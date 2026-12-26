@@ -58,6 +58,9 @@ static const uint16 Pedal_TorqueLut[TORQUE_LUT_SIZE] = {
     533u,  600u,  667u,  733u,  800u,  867u,  933u, 1000u
 };
 
+/** SD-43: a brake this far above the command of the CVC is the FZC in front of an obstacle */
+#define PEDAL_FZC_BRAKE_PCT         10u
+
 /** SSR-CVC-004: 10 counts is the noise band; the other sensor must move more than five bands to count */
 #define PEDAL_STUCK_MOVE_FACTOR     5u
 
@@ -100,6 +103,9 @@ static uint16  Pedal_PrevTorque;
 
 /* Obstacle zone of the last valid Lidar_Distance */
 static uint32  Pedal_LastZone;
+
+/** SD-19: TRUE after a stop until the pedal was in its dead zone once */
+static uint8 Pedal_ReleaseNeeded;
 
 /* ==================================================================
  * Private Helper: Absolute difference of uint16 values
@@ -171,6 +177,9 @@ static uint16 Pedal_LookupTorque(uint16 position)
 
     return (uint16)interp;
 }
+
+/* Dead zone of the pedal in position units (0-1000) */
+#define PEDAL_DEADZONE_POSITION  ((uint16)(CVC_PEDAL_DEADZONE_PERCENT * 10u))
 
 /* ==================================================================
  * Private Helper: Apply Ramp Limit
@@ -291,6 +300,20 @@ static uint8 Pedal_CheckStuck(uint8 sensor, uint16 own, uint16 other)
     return TRUE;
 }
 
+/** SD-43: TRUE when the FZC brakes on its own, or when nothing would show it. Only asked while 0x220 is missing */
+static uint8 Pedal_FzcBrakes(void)
+{
+    uint32 position = 0u;
+    uint32 command  = 0u;
+
+    if (Com_GetRxPduQuality(CVC_COM_RX_BRAKE_STATUS) != COM_SIGNAL_QUALITY_FRESH) {
+        return TRUE;
+    }
+    (void)Rte_Read(CVC_SIG_BRAKE_STATUS_BRAKE_POSITION, &position);
+    (void)Rte_Read(CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD, &command);
+    return (uint8)((position > (command + PEDAL_FZC_BRAKE_PCT)) ? TRUE : FALSE);
+}
+
 /* ==================================================================
  * API: Swc_Pedal_Init
  * ================================================================== */
@@ -325,6 +348,7 @@ void Swc_Pedal_Init(const Swc_Pedal_ConfigType* ConfigPtr)
     Pedal_LatchCounter  = 0u;
     Pedal_PrevTorque    = 0u;
     Pedal_LastZone      = 0u;
+    Pedal_ReleaseNeeded = FALSE;
 
     Pedal_Initialized   = TRUE;
 }
@@ -498,9 +522,22 @@ void Swc_Pedal_MainFunction(void)
         Pedal_LastZone = obstacle_zone;
     } else {
         obstacle_zone = Pedal_LastZone;
+        if (Pedal_FzcBrakes() == TRUE) {
+            obstacle_zone = CVC_LIDAR_ZONE_BRAKING;
+        }
     }
 
-    if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u)) {
+    /* SD-19: must not drive on, or off at start, by itself. A lidar fault arrives as the emergency zone */
+    if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u) || (vehicle_state == CVC_STATE_INIT) ||
+        (new_fault != CVC_PEDAL_NO_FAULT)) {
+        Pedal_ReleaseNeeded = TRUE;
+    }
+    /* A reading on a rail is no released pedal, even before it counts as a fault */
+    if ((new_fault == CVC_PEDAL_NO_FAULT) && (position < PEDAL_DEADZONE_POSITION) &&
+        (Pedal_RailCounter[0] == 0u) && (Pedal_RailCounter[1] == 0u)) {
+        Pedal_ReleaseNeeded = FALSE;
+    }
+    if ((obstacle_zone >= CVC_LIDAR_ZONE_BRAKING) || (motor_cutoff != 0u) || (Pedal_ReleaseNeeded == TRUE)) {
         torque           = 0u;
         Pedal_PrevTorque = 0u;
     }
@@ -574,8 +611,9 @@ void Swc_Pedal_MainFunction(void)
 
     /* ----------------------------------------------------------
      * Step 11: Report DTCs via Dem
+     * A latched fault is still present: Dem needs more reports than one short fault gives
      * ---------------------------------------------------------- */
-    if (new_fault == CVC_PEDAL_PLAUSIBILITY) {
+    if (Pedal_Fault == CVC_PEDAL_PLAUSIBILITY) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_PLAUSIBILITY, DEM_EVENT_STATUS_FAILED);
     } else if (Pedal_FaultLatched == FALSE) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_PLAUSIBILITY, DEM_EVENT_STATUS_PASSED);
@@ -583,7 +621,7 @@ void Swc_Pedal_MainFunction(void)
         /* Latch still active but no new plausibility fault — no report change */
     }
 
-    if (new_fault == CVC_PEDAL_STUCK) {
+    if (Pedal_Fault == CVC_PEDAL_STUCK) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_STUCK, DEM_EVENT_STATUS_FAILED);
     } else if (Pedal_FaultLatched == FALSE) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_STUCK, DEM_EVENT_STATUS_PASSED);
@@ -591,7 +629,7 @@ void Swc_Pedal_MainFunction(void)
         /* Latch still active — no change */
     }
 
-    if (new_fault == CVC_PEDAL_SENSOR1_FAIL) {
+    if (Pedal_Fault == CVC_PEDAL_SENSOR1_FAIL) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_SENSOR1_FAIL, DEM_EVENT_STATUS_FAILED);
     } else if (Pedal_FaultLatched == FALSE) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_SENSOR1_FAIL, DEM_EVENT_STATUS_PASSED);
@@ -599,7 +637,7 @@ void Swc_Pedal_MainFunction(void)
         /* Latch still active — no change */
     }
 
-    if (new_fault == CVC_PEDAL_SENSOR2_FAIL) {
+    if (Pedal_Fault == CVC_PEDAL_SENSOR2_FAIL) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_SENSOR2_FAIL, DEM_EVENT_STATUS_FAILED);
     } else if (Pedal_FaultLatched == FALSE) {
         Dem_ReportErrorStatus(CVC_DTC_PEDAL_SENSOR2_FAIL, DEM_EVENT_STATUS_PASSED);

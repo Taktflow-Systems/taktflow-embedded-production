@@ -19,6 +19,10 @@
 #undef Swc_Lidar_Init
 #undef Swc_Steering_Init
 
+static Std_ReturnType fail_ServoNeutralTest;
+static Std_ReturnType fail_SpiSensorTest;
+static Std_ReturnType fail_CanLoopbackTest;
+static Std_ReturnType fail_MpuVerifyTest;
 static jmp_buf main_loop_reached;
 /* Fake time: each wake-up of the main loop runs the script, which moves the tick or ends the loop */
 static uint32 mock_tick_us;
@@ -38,6 +42,20 @@ static boolean drivers_ready(void)
 }
 
 /** @verifies SWR-FZC-009 -- PWM and DIO drivers are initialised before anything drives an output */
+static Std_ReturnType mock_lidar_test;
+static Std_ReturnType mock_ram_test;
+
+/** @verifies SWR-FZC-025 -- a lidar that does not answer is its own fault, the unit still starts */
+void test_self_test_goes_on_without_lidar(void)
+{
+    mock_lidar_test = E_NOT_OK;
+    TEST_ASSERT_EQUAL_UINT8(FZC_SELF_TEST_PASS, Main_RunSelfTest());
+    mock_ram_test = E_NOT_OK;
+    TEST_ASSERT_EQUAL_UINT8(FZC_SELF_TEST_FAIL, Main_RunSelfTest());
+    mock_lidar_test = E_OK;
+    mock_ram_test   = E_OK;
+}
+
 void test_output_drivers_are_initialised_first(void)
 {
     TEST_ASSERT_NOT_NULL(mock_pwm_config);
@@ -174,6 +192,84 @@ void test_supervision_period_does_not_drift(void)
     TEST_ASSERT_EQUAL_UINT32(59u, mock_wdgm_calls);
 }
 
+#include "../../../bsw/services/Dem/src/Dem.c"
+
+static uint32 bus_codes[64];
+static uint8  bus_count;
+Std_ReturnType PduR_Transmit(PduIdType TxPduId, const PduInfoType* PduInfoPtr)
+{
+    const uint8* d = PduInfoPtr->SduDataPtr;
+    (void)TxPduId;
+    if (bus_count < 64u) {
+        bus_codes[bus_count++] = ((uint32)d[0] << 16u) | ((uint32)d[1] << 8u) | (uint32)d[2];
+    }
+    return E_OK;
+}
+void SchM_Enter_Exclusive(void) {}
+void SchM_Exit_Exclusive(void) {}
+Std_ReturnType NvM_ReadBlock(NvM_BlockIdType b, void* p) { (void)b; (void)p; return E_OK; }
+Std_ReturnType NvM_WriteBlock(NvM_BlockIdType b, const void* p) { (void)b; (void)p; return E_OK; }
+void Det_ReportError(uint16 m, uint8 i, uint8 a, uint8 e) { (void)m; (void)i; (void)a; (void)e; }
+
+/* a boot fault: the product's own code numbers, one Dem cycle, what is on 0x500 */
+static boolean boot_fault_broadcast(uint32 code)
+{
+    uint8 i;
+    bus_count = 0u;
+    Dem_Init(NULL_PTR);
+    Dem_SetBroadcastPduId(1u);
+    (void)Main_RunSelfTest();
+    Dem_MainFunction();
+    for (i = 0u; i < bus_count; i++) {
+        if (bus_codes[i] == code) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* every event of the ECU has its own number of this ECU's range, none twice */
+static void assert_own_codes(uint8 events, uint8 range)
+{
+    uint8 i;
+    uint8 j;
+    for (i = 0u; i < events; i++) {
+        TEST_ASSERT_EQUAL_HEX8(range, (uint8)(dem_dtc_codes[i] >> 12u));
+        for (j = 0u; j < i; j++) {
+            TEST_ASSERT_TRUE(dem_dtc_codes[i] != dem_dtc_codes[j]);
+        }
+    }
+}
+
+/** @verifies SWR-BSW-017 -- a failed boot test is on the bus after one run */
+void test_boot_faults_are_broadcast(void)
+{
+    fail_ServoNeutralTest = E_NOT_OK;
+    TEST_ASSERT_TRUE(boot_fault_broadcast(0x00D401u));
+    fail_ServoNeutralTest = E_OK;
+    fail_SpiSensorTest = E_NOT_OK;
+    TEST_ASSERT_TRUE(boot_fault_broadcast(0x00D005u));
+    fail_SpiSensorTest = E_OK;
+    mock_lidar_test = E_NOT_OK;
+    TEST_ASSERT_TRUE(boot_fault_broadcast(0x00D201u));
+    mock_lidar_test = E_OK;
+    fail_CanLoopbackTest = E_NOT_OK;
+    TEST_ASSERT_TRUE(boot_fault_broadcast(0x00D301u));
+    fail_CanLoopbackTest = E_OK;
+    fail_MpuVerifyTest = E_NOT_OK;
+    TEST_ASSERT_TRUE(boot_fault_broadcast(0x00D401u));
+    fail_MpuVerifyTest = E_OK;
+    mock_ram_test = E_NOT_OK;
+    TEST_ASSERT_TRUE(boot_fault_broadcast(0x00D401u));
+    mock_ram_test = E_OK;
+}
+
+/** @verifies SWR-BSW-017 -- no event falls back to the code of another ECU */
+void test_dtc_codes_are_own_and_unique(void)
+{
+    assert_own_codes(16u, 0x0Du);
+}
+
 void setUp(void) { }
 void tearDown(void) { }
 
@@ -184,6 +280,7 @@ int main(void)
     }
 
     UNITY_BEGIN();
+    RUN_TEST(test_self_test_goes_on_without_lidar);
     RUN_TEST(test_output_drivers_are_initialised_first);
     RUN_TEST(test_servo_pwm_channels_are_configured);
     RUN_TEST(test_wdgm_window_matches_the_runnable_periods);
@@ -191,6 +288,8 @@ int main(void)
     RUN_TEST(test_stall_does_not_replay_supervision_cycles);
     RUN_TEST(test_late_wake_catches_up_the_1ms_task);
     RUN_TEST(test_supervision_period_does_not_drift);
+    RUN_TEST(test_boot_faults_are_broadcast);
+    RUN_TEST(test_dtc_codes_are_own_and_unique);
     return UNITY_END();
 }
 
@@ -231,12 +330,6 @@ void Com_MainFunction_Rx(void) {  }
 void Com_MainFunction_Tx(void) {  }
 void Dcm_Init(const Dcm_ConfigType *a0) { (void)a0; }
 void Dcm_MainFunction(void) {  }
-void Dem_Init(const void *a0) { (void)a0; }
-void Dem_MainFunction(void) {  }
-void Dem_ReportErrorStatus(Dem_EventIdType a0, Dem_EventStatusType a1) { (void)a0; (void)a1; }
-void Dem_SetBroadcastPduId(PduIdType a0) { (void)a0; }
-void Dem_SetDtcCode(Dem_EventIdType a0, uint32 a1) { (void)a0; (void)a1; }
-void Dem_SetEcuId(uint8 a0) { (void)a0; }
 void Det_ReportRuntimeError(uint16 a0, uint8 a1, uint8 a2, uint8 a3)
 {
     (void)a0;
@@ -252,18 +345,18 @@ void IoHwAb_Init(const IoHwAb_ConfigType *a0)
     mock_iohwab_config = a0;
     mock_drivers_ready_at_iohwab = drivers_ready();
 }
-Std_ReturnType Main_Hw_CanLoopbackTest(void) { return (Std_ReturnType)0; }
+Std_ReturnType Main_Hw_CanLoopbackTest(void) { return fail_CanLoopbackTest; }
 void Main_Hw_DebugPrintStatus(uint32 a0) { (void)a0; }
 uint32 Main_Hw_GetTick(void) { return mock_tick_us; }
 void Main_Hw_MpuConfig(void) {  }
-Std_ReturnType Main_Hw_MpuVerifyTest(void) { return (Std_ReturnType)0; }
+Std_ReturnType Main_Hw_MpuVerifyTest(void) { return fail_MpuVerifyTest; }
 void Main_Hw_PlantStackCanary(void) {  }
-Std_ReturnType Main_Hw_RamPatternTest(void) { return (Std_ReturnType)0; }
-Std_ReturnType Main_Hw_ServoNeutralTest(void) { return (Std_ReturnType)0; }
-Std_ReturnType Main_Hw_SpiSensorTest(void) { return (Std_ReturnType)0; }
+Std_ReturnType Main_Hw_RamPatternTest(void) { return mock_ram_test; }
+Std_ReturnType Main_Hw_ServoNeutralTest(void) { return fail_ServoNeutralTest; }
+Std_ReturnType Main_Hw_SpiSensorTest(void) { return fail_SpiSensorTest; }
 void Main_Hw_SysTickInit(uint32 a0) { (void)a0; }
 void Main_Hw_SystemClockInit(void) {  }
-Std_ReturnType Main_Hw_UartLidarTest(void) { return (Std_ReturnType)0; }
+Std_ReturnType Main_Hw_UartLidarTest(void) { return mock_lidar_test; }
 void Main_Hw_Wfi(void)
 {
     if ((mock_script == NULL_PTR) || (mock_script() == 0u)) {

@@ -52,6 +52,10 @@ typedef enum {
 /** Sentinel: no RTE signal bound to this Com signal */
 #define COM_RTE_SIGNAL_NONE  0xFFFFu
 
+/** BitPosition flag: Motorola signal, the start bit is its most significant bit */
+#define COM_BITPOS_MSB_FIRST  0x80u
+#define COM_BITPOS_MSB(bit)   ((uint8)(COM_BITPOS_MSB_FIRST | (bit)))
+
 /** Signal configuration (compile-time) */
 typedef struct {
     Com_SignalIdType SignalId;

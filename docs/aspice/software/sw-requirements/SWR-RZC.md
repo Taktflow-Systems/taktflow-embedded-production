@@ -135,7 +135,7 @@ The RZC software shall configure ADC1 channel 1 for motor current sensing at 1 k
 - **Verification method**: Unit test + SIL + fault injection
 - **Status**: draft
 
-The RZC software shall compare the filtered motor current against the overcurrent threshold (25000 mA default, calibratable). A debounce counter shall increment each 1 ms sample that exceeds the threshold and reset when below. When the counter reaches 10 (10 ms continuous overcurrent), the software shall disable the motor driver (SWR-RZC-001 disable sequence) within 1 ms and log a DTC via Dem with freeze-frame data (current value, torque request, temperature, vehicle state). Motor re-enable shall require current below threshold for 500 ms and a CVC reset command. The BTS7960 hardware current limit (43A trip) provides a backup cutoff independent of software.
+The RZC software shall compare the filtered motor current against the overcurrent threshold (25000 mA default, calibratable). A debounce counter shall increment each 1 ms sample that exceeds the threshold and reset when below. When the counter reaches 10 (10 ms continuous overcurrent), the software shall disable the motor driver (SWR-RZC-001 disable sequence) within 1 ms and log a DTC via Dem with freeze-frame data (current value, torque request, temperature, vehicle state). The motor shall stay disabled until a power cycle (changed 2026-12-25, SD-36, review open). The BTS7960 hardware current limit (43A trip) provides a backup cutoff independent of software.
 
 ---
 
@@ -203,7 +203,9 @@ The RZC software shall enforce the derating curve by maintaining a current_limit
 | 100+ C | 0 A | 0% (disabled) | SAFE_STOP |
 | Sensor fault | 0 A | 0% (disabled) | SAFE_STOP |
 
-The PWM duty cycle shall be clamped such that the resulting motor current does not exceed current_limit_percent * rated_current. Hysteresis on recovery: motor re-enable after 100 C shutdown requires temperature below 90 C (10 C hysteresis). State transitions at each derating level shall be communicated to CVC via CAN heartbeat fault bitmask within 10 ms.
+The PWM duty cycle shall be clamped such that the resulting motor current does not exceed current_limit_percent * rated_current. Hysteresis on recovery: motor re-enable after 100 C shutdown requires temperature below 90 C (10 C hysteresis). State transitions at each derating level shall be communicated to CVC via `Motor_Temperature` (every 100 ms) within 200 ms. The limit is a cap: torque = min(request, mode limit, derating percent); it shall not multiply the request.
+
+**Changed 2026-12-25 (SD-04, SD-24)**: heartbeat bitmask within 10 ms to Motor_Temperature within 200 ms; cap stated. Review of the new text by the safety owner is open.
 
 ---
 
@@ -386,7 +388,7 @@ The RZC software shall implement the E2E protection receive function identically
 - **Verification method**: SIL + integration test
 - **Status**: draft
 
-The RZC software shall transmit a heartbeat CAN message on CAN ID 0x012 every 50 ms (tolerance +/- 5 ms). Payload: ECU ID (0x03, 8-bit), operating mode (4-bit), fault status bitmask (8-bit: bit 0 = overcurrent, bit 1 = overtemp, bit 2 = direction fault, bit 3 = CAN fault, bit 4 = battery fault, bit 5 = stall fault, bits 6-7 reserved), alive counter (4-bit), CRC-8 (8-bit). Total: 4 bytes.
+The RZC software shall transmit a heartbeat CAN message on CAN ID 0x012 every 20 ms (tolerance +/- 5 ms; changed 2026-12-25 from 50 ms, SD-02, review open). Payload: ECU ID (0x03, 8-bit), operating mode (4-bit), fault status bitmask (8-bit: bit 0 = overcurrent, bit 1 = overtemp, bit 2 = direction fault, bit 3 = CAN fault, bit 4 = battery fault, bit 5 = stall fault, bits 6-7 reserved), alive counter (4-bit), CRC-8 (8-bit). Total: 4 bytes.
 
 ---
 
@@ -418,7 +420,7 @@ The RZC software shall suppress heartbeat transmission under the same conditions
 - **Verification method**: Unit test + fault injection + PIL
 - **Status**: draft
 
-The RZC software shall toggle the TPS3823 WDI pin under the same four-condition check as SWR-CVC-023: main loop complete, stack canary intact, RAM test passed, CAN not bus-off.
+The RZC software shall toggle the TPS3823 WDI pin under the first three conditions of SWR-CVC-023: main loop complete, stack canary intact, RAM test passed. No other condition stops the feed, not overcurrent, overtemperature, a direction fault, SHUTDOWN or bus-off (changed 2026-12-25, SD-30, SD-32, review open).
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-RZC-023 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Watchdog requirement SWR-RZC-023 is correctly ASIL D, consistent with the external watchdog being a last-resort safety mechanism. The four-condition check before TPS3823 WDI toggle is identical to the CVC and FZC watchdog requirements, ensuring uniform watchdog behavior across all STM32 zone controllers. Traces to SYS-027, TSR-031, and SSR-RZC-013 are consistent with the watchdog safety chain.
@@ -437,7 +439,9 @@ The RZC software shall toggle the TPS3823 WDI pin under the same four-condition 
 - **Verification method**: SIL + fault injection
 - **Status**: draft
 
-The RZC software shall detect CAN bus loss using the same criteria as SWR-CVC-024 (bus-off, 200 ms silence, error warning sustained 500 ms). On CAN bus loss, the RZC shall disable the motor driver (R_EN LOW, L_EN LOW, both PWM = 0) and maintain the disabled state until power cycle. The RZC shall not attempt CAN recovery.
+The RZC software shall detect CAN bus loss using the same criteria as SWR-CVC-024 (bus-off, 200 ms silence, error warning sustained 500 ms). On CAN bus loss, the RZC shall disable the motor driver (R_EN LOW, L_EN LOW, both PWM = 0) and maintain the disabled state until power cycle. The controller may send again after the bus-off recovery of the CAN protocol (SWR-BSW-004). Before the first frame, silence is judged 2 s after start (HIL builds: 10 s).
+
+**Changed 2026-12-25 (SD-15, SD-16)**: "no recovery" to sending again with the motor latched off; start-up time 2 s. Review of the new text by the safety owner is open.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-RZC-024 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** CAN recovery requirement SWR-RZC-024 is correctly ASIL C. The safe reaction on CAN bus loss (motor driver disable with explicit R_EN/L_EN/PWM zeroing) is the correct fail-safe for the motor controller. The decision not to attempt CAN recovery and require a power cycle is consistent with the FZC approach and is appropriate for a safety-critical actuator -- recovery attempts could cause unpredictable motor behavior. The explicit listing of all disable actions (R_EN LOW, L_EN LOW, both PWM=0) rather than just referencing SWR-RZC-001 is good for clarity. Traces to SYS-034, TSR-038, and SSR-RZC-014 are consistent.
@@ -510,7 +514,7 @@ The RZC software shall transmit the following CAN messages:
 
 | CAN ID | Content | Period | DLC | E2E |
 |--------|---------|--------|-----|-----|
-| 0x012 | RZC heartbeat | 50 ms | 4 | Yes |
+| 0x012 | RZC heartbeat | 20 ms (SD-02, 2026-12-25) | 4 | Yes |
 | 0x301 | Motor status (current, temp, speed, battery) | 10 ms | 8 | Yes |
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-RZC-026-027 -->
@@ -540,7 +544,7 @@ The RZC RTOS (FreeRTOS) scheduler shall configure the following runnables:
 | Swc_CanReceive | 10 ms | High (2) | 300 us | D |
 | Swc_TempMonitor | 100 ms | Medium (3) | 300 us | A |
 | Swc_BatteryMonitor | 100 ms | Medium (3) | 200 us | QM |
-| Swc_HeartbeatTransmit | 50 ms | Medium (3) | 200 us | C |
+| Swc_HeartbeatTransmit | 20 ms (SD-02, 2026-12-25) | Medium (3) | 200 us | C |
 | Swc_WatchdogFeed | 100 ms | Medium (3) | 100 us | D |
 
 The 1 kHz current monitor at highest priority ensures 10 ms overcurrent detection. Total worst-case CPU utilization shall not exceed 80%.

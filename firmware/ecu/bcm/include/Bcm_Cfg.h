@@ -189,7 +189,7 @@
 #define BCM_SIG_VEHICLE_STATE_FAULT_MASK   187u
 #define BCM_SIG_VEHICLE_STATE_MODE   188u
 #define BCM_SIG_VEHICLE_STATE_SPEED_LIMIT   189u
-#define BCM_SIG_VEHICLE_STATE_TORQUE_LIMIT   190u
+#define BCM_SIG_VEHICLE_STATE_TORQUE_REQUEST   190u
 #define BCM_SIG_XCP_REQ_CVC_DATA   191u
 #define BCM_SIG_XCP_REQ_FZC_DATA   192u
 #define BCM_SIG_XCP_REQ_RZC_DATA   193u
@@ -247,15 +247,15 @@
 #define BCM_COM_RX_XCP_RESP_SC    29u   /* CAN 0x557 */
 #define BCM_COM_RX_FZC_VIRTUAL_SENSORS    30u   /* CAN 0x600 */
 #define BCM_COM_RX_RZC_VIRTUAL_SENSORS    31u   /* CAN 0x601 */
-#define BCM_COM_RX_UDS_RESP_TCU    32u   /* CAN 0x644 */
-#define BCM_COM_RX_UDS_FUNC_REQUEST    33u   /* CAN 0x7DF */
-#define BCM_COM_RX_UDS_PHYS_REQ_CVC    34u   /* CAN 0x7E0 */
-#define BCM_COM_RX_UDS_PHYS_REQ_FZC    35u   /* CAN 0x7E1 */
-#define BCM_COM_RX_UDS_PHYS_REQ_RZC    36u   /* CAN 0x7E2 */
-#define BCM_COM_RX_UDS_PHYS_REQ_TCU    37u   /* CAN 0x7E3 */
-#define BCM_COM_RX_UDS_RESP_CVC    38u   /* CAN 0x7E8 */
-#define BCM_COM_RX_UDS_RESP_FZC    39u   /* CAN 0x7E9 */
-#define BCM_COM_RX_UDS_RESP_RZC    40u   /* CAN 0x7EA */
+#define BCM_COM_RX_UDS_FUNC_REQUEST    32u   /* CAN 0x7DF */
+#define BCM_COM_RX_UDS_PHYS_REQ_CVC    33u   /* CAN 0x7E0 */
+#define BCM_COM_RX_UDS_PHYS_REQ_FZC    34u   /* CAN 0x7E1 */
+#define BCM_COM_RX_UDS_PHYS_REQ_RZC    35u   /* CAN 0x7E2 */
+#define BCM_COM_RX_UDS_PHYS_REQ_TCU    36u   /* CAN 0x7E3 */
+#define BCM_COM_RX_UDS_RESP_CVC    37u   /* CAN 0x7E8 */
+#define BCM_COM_RX_UDS_RESP_FZC    38u   /* CAN 0x7E9 */
+#define BCM_COM_RX_UDS_RESP_RZC    39u   /* CAN 0x7EA */
+#define BCM_COM_RX_UDS_RESP_TCU    40u   /* CAN 0x7EB */
 
 /* ====================================================================
  * Com Signal IDs (index into Com signal config table)
@@ -332,7 +332,7 @@
 #define BCM_COM_SIG_VEHICLE_STATE_E_2_E_CRC_8    67u   /* RX Vehicle_State */
 #define BCM_COM_SIG_VEHICLE_STATE_MODE    68u   /* RX Vehicle_State */
 #define BCM_COM_SIG_VEHICLE_STATE_FAULT_MASK    69u   /* RX Vehicle_State */
-#define BCM_COM_SIG_VEHICLE_STATE_TORQUE_LIMIT    70u   /* RX Vehicle_State */
+#define BCM_COM_SIG_VEHICLE_STATE_TORQUE_REQUEST    70u   /* RX Vehicle_State */
 #define BCM_COM_SIG_VEHICLE_STATE_SPEED_LIMIT    71u   /* RX Vehicle_State */
 #define BCM_COM_SIG_TORQUE_REQUEST_E_2_E_DATA_ID    72u   /* RX Torque_Request */
 #define BCM_COM_SIG_TORQUE_REQUEST_E_2_E_ALIVE_COUNTER    73u   /* RX Torque_Request */
@@ -442,15 +442,15 @@
 #define BCM_COM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_TEMP_D_C   177u   /* RX RZC_Virtual_Sensors */
 #define BCM_COM_SIG_RZC_VIRTUAL_SENSORS_BATT_VOLTAGE_M_V   178u   /* RX RZC_Virtual_Sensors */
 #define BCM_COM_SIG_RZC_VIRTUAL_SENSORS_MOTOR_SPEED_RPM   179u   /* RX RZC_Virtual_Sensors */
-#define BCM_COM_SIG_UDS_RESP_TCU_UDS_DATA   180u   /* RX UDS_Resp_TCU */
-#define BCM_COM_SIG_UDS_FUNC_REQUEST_UDS_DATA   181u   /* RX UDS_Func_Request */
-#define BCM_COM_SIG_UDS_PHYS_REQ_CVC_UDS_DATA   182u   /* RX UDS_Phys_Req_CVC */
-#define BCM_COM_SIG_UDS_PHYS_REQ_FZC_UDS_DATA   183u   /* RX UDS_Phys_Req_FZC */
-#define BCM_COM_SIG_UDS_PHYS_REQ_RZC_UDS_DATA   184u   /* RX UDS_Phys_Req_RZC */
-#define BCM_COM_SIG_UDS_PHYS_REQ_TCU_UDS_DATA   185u   /* RX UDS_Phys_Req_TCU */
-#define BCM_COM_SIG_UDS_RESP_CVC_UDS_DATA   186u   /* RX UDS_Resp_CVC */
-#define BCM_COM_SIG_UDS_RESP_FZC_UDS_DATA   187u   /* RX UDS_Resp_FZC */
-#define BCM_COM_SIG_UDS_RESP_RZC_UDS_DATA   188u   /* RX UDS_Resp_RZC */
+#define BCM_COM_SIG_UDS_FUNC_REQUEST_UDS_DATA   180u   /* RX UDS_Func_Request */
+#define BCM_COM_SIG_UDS_PHYS_REQ_CVC_UDS_DATA   181u   /* RX UDS_Phys_Req_CVC */
+#define BCM_COM_SIG_UDS_PHYS_REQ_FZC_UDS_DATA   182u   /* RX UDS_Phys_Req_FZC */
+#define BCM_COM_SIG_UDS_PHYS_REQ_RZC_UDS_DATA   183u   /* RX UDS_Phys_Req_RZC */
+#define BCM_COM_SIG_UDS_PHYS_REQ_TCU_UDS_DATA   184u   /* RX UDS_Phys_Req_TCU */
+#define BCM_COM_SIG_UDS_RESP_CVC_UDS_DATA   185u   /* RX UDS_Resp_CVC */
+#define BCM_COM_SIG_UDS_RESP_FZC_UDS_DATA   186u   /* RX UDS_Resp_FZC */
+#define BCM_COM_SIG_UDS_RESP_RZC_UDS_DATA   187u   /* RX UDS_Resp_RZC */
+#define BCM_COM_SIG_UDS_RESP_TCU_UDS_DATA   188u   /* RX UDS_Resp_TCU */
 #define BCM_COM_SIG_COUNT   189u
 
 /* ====================================================================

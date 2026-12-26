@@ -63,7 +63,7 @@ TX7_RE = re.compile(r"tx7 call=(\d+) ok=(\d+) fail=(\d+)")
 KILL_REASON_NAMES = {
     0: "NONE", 1: "HB_TIMEOUT", 2: "PLAUSIBILITY", 3: "SELFTEST", 4: "ESM",
     5: "BUSOFF", 6: "READBACK", 7: "ESTOP", 8: "BUS_SILENCE", 9: "E2E_FAIL",
-    10: "CREEP_GUARD",
+    10: "CREEP_GUARD", 11: "RESET", 12: "CURRENT_LOST",
 }
 
 

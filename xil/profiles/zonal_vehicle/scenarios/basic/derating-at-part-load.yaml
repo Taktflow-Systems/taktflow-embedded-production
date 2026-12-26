@@ -1,0 +1,15 @@
+schema: xil.scenario/1
+name: derating-at-part-load
+notes: >-
+  Pedal at 40 percent, then a motor at 70 degrees C. The derating is a cap of 75 percent (SD-04): the request is below
+  it and stays, the relay stays closed and the state is DEGRADED.
+verifies: [SG-006]
+duration_ms: 16000
+steps:
+  - {at_ms: 7000, do: driver.pedal, with: {pct: 40}}
+  - {at_ms: 10000, do: plant.motor_temp, with: {temp_c: 70}}
+expect:
+  - {check: state_reached, state: RUN, after_ms: 0, within_ms: 7000}
+  - {check: state_reached, state: DEGRADED, after_ms: 10000, within_ms: 500}
+  - {check: signal_range, signal: truth.relay_closed, min: 1, from_ms: 9000}
+  - {check: signal_range, signal: truth.motor_current_ma, min: 9000, from_ms: 12000}

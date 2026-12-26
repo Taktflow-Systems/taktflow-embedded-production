@@ -457,6 +457,28 @@ void test_HB_single_notify_does_not_cancel_timeout(void)
     TEST_ASSERT_TRUE(SC_Heartbeat_IsTimedOut(SC_ECU_CVC));
 }
 
+/** @verifies SSR-SC-005 -- a heartbeat cancels the confirmation: "2 lost, 1 good" for ever opens nothing (SD-02) */
+void test_HB_every_third_heartbeat_keeps_the_relay(void)
+{
+    uint8 i;
+    uint8 round;
+
+    for (round = 0u; round < 20u; round++) {
+        SC_Heartbeat_NotifyRx(SC_ECU_CVC);
+        SC_Heartbeat_NotifyRx(SC_ECU_FZC);
+        SC_Heartbeat_NotifyRx(SC_ECU_RZC);
+        for (i = 0u; i < (SC_HB_TIMEOUT_TICKS + 1u); i++) {   /* the third one comes 10 ms late */
+            SC_Heartbeat_Monitor();
+            TEST_ASSERT_FALSE(SC_Heartbeat_IsAnyConfirmed());
+        }
+    }
+    for (i = 1u; i < SC_HB_CONFIRM_TICKS; i++) {   /* without a further one the full confirmation passes */
+        TEST_ASSERT_FALSE(SC_Heartbeat_IsAnyConfirmed());
+        SC_Heartbeat_Monitor();
+    }
+    TEST_ASSERT_TRUE(SC_Heartbeat_IsAnyConfirmed());
+}
+
 /** @verifies SWR-SC-005
  *  Phase 4: 3 consecutive HBs clears timeout via recovery debounce */
 void test_HB_recovery_after_3_consecutive_HBs(void)
@@ -694,6 +716,7 @@ int main(void)
 
     /* Phase 4: Recovery Debounce */
     RUN_TEST(test_HB_single_notify_does_not_cancel_timeout);
+    RUN_TEST(test_HB_every_third_heartbeat_keeps_the_relay);
     RUN_TEST(test_HB_recovery_after_3_consecutive_HBs);
     RUN_TEST(test_HB_recovery_reset_on_continued_timeout);
 

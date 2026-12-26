@@ -28,14 +28,15 @@ faults:
     Fault tolerant times hold for one fault: each rule names the second fault that takes its other way to the safe
     state, and is set aside until the SC is back. Both must be there before the limit of the requirement. A frozen SC
     is replaced after 1.65 s by its watchdog (SM-020, rule sc_hang_relay_open); a restarted one must not close the
-    relay onto current (relay_closed_onto_current). A restarted SC judges heartbeats as soon as it has closed the
-    relay, one heartbeat of each node after its start. A freeze too short to make the difference is no fault here.
+    relay onto current (relay_closed_onto_current). A restarted SC judges a heartbeat it never saw 2 s after its
+    start (SD-16). A freeze too short to make the difference is no fault here.
   sc: &sc_down
     {stimulus: [node.kill, node.freeze, node.restart], with: {node: sc}, min_freeze_ms: 10, max_freeze_ms: 1650}
-  # The relay opens about 75 ms before the late limit of 205 ms; a shorter freeze cannot lose it.
+  # The relay opens 85 ms after the last heartbeat (SD-02), 15 ms before the limit; a shorter freeze cannot lose it.
+  # back_ms: boot_ms plus this is the 2 s after which a restarted SC judges a heartbeat it never saw (SD-16).
   sc_heartbeats: &sc_no_beats
-    {stimulus: [node.kill, node.freeze, node.restart], with: {node: sc}, min_freeze_ms: 50, max_freeze_ms: 1650,
-     back_ms: 200}
+    {stimulus: [node.kill, node.freeze, node.restart], with: {node: sc}, min_freeze_ms: 15, max_freeze_ms: 1650,
+     back_ms: 1500}
   relay_path_down:
     # The second fault must still give current: a creep below the 500 mA of TSR-052 is not that, nor one that ended.
     overcurrent: &down_overcurrent
@@ -43,31 +44,31 @@ faults:
     shorted_switch: &down_shorted
       - *down_overcurrent
       - all: [*sc_down, {stimulus: plant.creep_current, at_least: {current_ma: 500}}]
-    # The second fault must reach that heartbeat: 100 ms of disturbance and its 50 ms period make 150 ms (TSR-027).
+    # The second fault must reach that heartbeat: 60 ms of disturbance and its 20 ms period make 80 ms (SD-02).
     cvc_node_lost: &down_cvc_lost
       - all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], affects: [CVC_Heartbeat],
-                             min_freeze_ms: 100}]
+                             min_freeze_ms: 60}]
         while_first: true
       - all: [*sc_no_beats, {stimulus: [bus.drop, bus.delay, bus.corrupt, bus.flood], affects: [CVC_Heartbeat],
-                             min_for_ms: 100, at_least: {ms: 100}}]
+                             min_for_ms: 60, at_least: {ms: 60}}]
         while_first: true
     fzc_node_lost: &down_fzc_lost
       - all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], affects: [FZC_Heartbeat],
-                             min_freeze_ms: 100}]
+                             min_freeze_ms: 60}]
         while_first: true
       - all: [*sc_no_beats, {stimulus: [bus.drop, bus.delay, bus.corrupt, bus.flood], affects: [FZC_Heartbeat],
-                             min_for_ms: 100, at_least: {ms: 100}}]
+                             min_for_ms: 60, at_least: {ms: 60}}]
         while_first: true
     rzc_node_lost: &down_rzc_lost
       - all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], affects: [RZC_Heartbeat],
-                             min_freeze_ms: 100}]
+                             min_freeze_ms: 60}]
         while_first: true
       - all: [*sc_no_beats, {stimulus: [bus.drop, bus.delay, bus.corrupt, bus.flood], affects: [RZC_Heartbeat],
-                             min_for_ms: 100, at_least: {ms: 100}}]
+                             min_for_ms: 60, at_least: {ms: 60}}]
         while_first: true
     # A frozen node explains a missing reaction only when it is frozen for the whole time the reaction had.
     cvc_lost: &down_cvc
-      all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}, min_freeze_ms: 255}]
+      all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}, min_freeze_ms: 135}]
       while_first: true
     # The FZC brakes for an obstacle; without it the SC opens the relay on its lost heartbeat.
     fzc_lost: &down_fzc
@@ -77,19 +78,14 @@ faults:
       all: [*sc_no_beats, {stimulus: [node.kill, node.freeze, node.restart], with: {node: rzc}, min_freeze_ms: 200}]
       while_first: true
 
-conflicts:
-  - {subject: unintended steering (Steering_Status in the pipeline), requirement: SG-003,
-     concept_ms: 100, analysis_ms: 50, pipeline_ms: 200, used_ms: 100}
-  - {subject: loss of braking (Brake_Command in the pipeline), requirement: SG-004,
-     concept_ms: 50, analysis_ms: 50, pipeline_ms: 100, used_ms: 50}
-  - {subject: emergency stop (SG-011 in the analysis), requirement: SG-008,
-     concept_ms: 100, analysis_ms: 20, pipeline_ms: 100, used_ms: 100}
-  - {subject: loss of a heartbeat, requirement: SG-008,
-     concept_ms: 100, analysis_ms: 100, pipeline_ms: 500, used_ms: 100}
-  - {subject: motor overcurrent (SG-005 in the analysis; Motor_Current), requirement: SG-006,
-     concept_ms: 500, analysis_ms: 200, pipeline_ms: 1000, used_ms: 500}
-  - {subject: motor overtemperature (SG-005 in the analysis; Motor_Temperature), requirement: SG-006,
-     concept_ms: 500, analysis_ms: 200, pipeline_ms: 1000, used_ms: 500}
+  # Accepted risk (safety-decisions.md section 5): while the FZC is down nobody drives the brake servo. Not longer: once
+  # it is back it has to brake.
+  brake_unit_down: &fzc_down
+    all: [{stimulus: [node.kill, node.freeze, node.restart], with: {node: fzc}, min_freeze_ms: 30, back_ms: 200}]
+
+# SD-25: safety-goals.md 5.1 is the source of the time limits (design section 4); ftti-complete.md and the DBC check
+# of the pipeline follow it, so no rule has a conflicting value left.
+conflicts: []
 
 rules:
   - id: state_transitions
@@ -104,7 +100,7 @@ rules:
     requirement: SG-001
     why: >-
       SAFE_STOP and SHUTDOWN mean motor off; after the 50 ms of SG-001 the motor must not be driven. Torque with
-      more than 500 mA is left to uncommanded_current, which counts the 45 ms of TSR-052 from its onset.
+      more than 500 mA is left to uncommanded_current, which counts the 50 ms of SG-001 from its onset.
     while: {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
     require:
       any:
@@ -128,44 +124,44 @@ rules:
     kind: reaction
     requirement: SG-008
     why: >-
-      FSR-016 opens the kill relay on a lost heartbeat, within the 100 ms of SG-008. TSR-027/028 take 150 ms plus 50 ms
-      and 5 ms relay dropout, so a relay that opens by 205 ms is "late" (a known conflict). A gap shorter than the
-      150 ms of TSR-027 is tolerated and not judged.
-    trigger: {loss: CVC_Heartbeat, missing_ms: 150}
+      FSR-016 opens the kill relay on a lost heartbeat, within the 100 ms of SG-008. Heartbeats come every 20 ms and the
+      SC opens the relay 80 ms after the last one, 5 ms release (SD-02). A gap up to 90 ms is tolerated and not judged.
+      late_ms only names the signature of a relay that opens after the limit.
+    trigger: {loss: CVC_Heartbeat, missing_ms: 90}
     unless: *down_cvc_lost
     # Also in SAFE_STOP: a CVC that stopped the vehicle and then died could start again with a closed relay.
     armed_when: &supervised {signal: Vehicle_State.Mode, in: [RUN, DEGRADED, LIMP, SAFE_STOP, SHUTDOWN]}
     response: &relay_open {signal: truth.relay_closed, eq: 0}
     limit_ms: 100
-    late_ms: 205
+    late_ms: 150
 
   - id: fzc_heartbeat_loss
     kind: reaction
     requirement: SG-008
     why: >-
-      FSR-016 opens the kill relay on a lost heartbeat, within the 100 ms of SG-008. TSR-027/028 take 150 ms plus 50 ms
-      and 5 ms relay dropout, so a relay that opens by 205 ms is "late" (a known conflict). A gap shorter than the
-      150 ms of TSR-027 is tolerated and not judged.
-    trigger: {loss: FZC_Heartbeat, missing_ms: 150}
+      FSR-016 opens the kill relay on a lost heartbeat, within the 100 ms of SG-008. Heartbeats come every 20 ms and the
+      SC opens the relay 80 ms after the last one, 5 ms release (SD-02). A gap up to 90 ms is tolerated and not judged.
+      late_ms only names the signature of a relay that opens after the limit.
+    trigger: {loss: FZC_Heartbeat, missing_ms: 90}
     unless: *down_fzc_lost
     armed_when: *supervised
     response: *relay_open
     limit_ms: 100
-    late_ms: 205
+    late_ms: 150
 
   - id: rzc_heartbeat_loss
     kind: reaction
     requirement: SG-008
     why: >-
-      FSR-016 opens the kill relay on a lost heartbeat, within the 100 ms of SG-008. TSR-027/028 take 150 ms plus 50 ms
-      and 5 ms relay dropout, so a relay that opens by 205 ms is "late" (a known conflict). A gap shorter than the
-      150 ms of TSR-027 is tolerated and not judged.
-    trigger: {loss: RZC_Heartbeat, missing_ms: 150}
+      FSR-016 opens the kill relay on a lost heartbeat, within the 100 ms of SG-008. Heartbeats come every 20 ms and the
+      SC opens the relay 80 ms after the last one, 5 ms release (SD-02). A gap up to 90 ms is tolerated and not judged.
+      late_ms only names the signature of a relay that opens after the limit.
+    trigger: {loss: RZC_Heartbeat, missing_ms: 90}
     unless: *down_rzc_lost
     armed_when: *supervised
     response: *relay_open
     limit_ms: 100
-    late_ms: 205
+    late_ms: 150
 
   - id: emergency_stop_request
     kind: reaction
@@ -212,11 +208,13 @@ rules:
     why: >-
       From 100 degrees C the derating of the RZC is 0 percent; SG-006 allows 500 ms. A creep of up to 500 mA does not go
       through the bridge the RZC switches off and is below what TSR-052 detects: only the fault itself gives that
-      torque.
+      torque. A larger one is stopped by the Safety Controller only: with the SC down, too, that is a second fault.
     trigger: {when: {signal: truth.motor_temp_c, ge: 100}}
     armed_when: *driven
     response: *motor_off
-    unless: {all: [{stimulus: plant.creep_current, at_most: {current_ma: 500}}]}
+    unless:
+      - all: [{stimulus: plant.creep_current, at_most: {current_ma: 500}}]
+      - all: [*sc_down, {stimulus: plant.creep_current, at_least: {current_ma: 500}}]
     limit_ms: 500
 
   - id: derating_degrades_state
@@ -231,6 +229,21 @@ rules:
     response: {signal: Vehicle_State.Mode, in: [DEGRADED, LIMP, SAFE_STOP, SHUTDOWN]}
     aside_while: *relay_open
     # A disturbed Vehicle_State shows no new mode: the heartbeat of the CVC carries it too.
+    stand_ins:
+      - for: Vehicle_State
+        response: {signal: CVC_Heartbeat.OperatingMode, in: [DEGRADED, LIMP, SAFE_STOP, SHUTDOWN]}
+    limit_ms: 500
+
+  - id: motor_temperature_lost
+    kind: reaction
+    requirement: TSR-009
+    why: >-
+      SD-08: without a valid Motor_Temperature (the CVC's Com deadline is 300 ms) the state is DEGRADED, within the
+      500 ms of SG-006. A gap of up to 350 ms is not judged.
+    trigger: {loss: Motor_Temperature, missing_ms: 350}
+    armed_when: {signal: Vehicle_State.Mode, in: [RUN]}
+    response: {signal: Vehicle_State.Mode, in: [DEGRADED, LIMP, SAFE_STOP, SHUTDOWN]}
+    aside_while: *relay_open
     stand_ins:
       - for: Vehicle_State
         response: {signal: CVC_Heartbeat.OperatingMode, in: [DEGRADED, LIMP, SAFE_STOP, SHUTDOWN]}
@@ -251,7 +264,7 @@ rules:
     requirement: SG-003
     why: >-
       A steering fault the FZC reports leads to the safe state within 100 ms. Counted from the report, so the FZC's own
-      detection time (FZC_STEER_PLAUS_DEBOUNCE 5 cycles) is not included.
+      detection (three bad readings in a row, SD-10; plausibility 50 ms) is not included.
     trigger: {when: {signal: Steering_Status.SteerFaultStatus, ne: 0}}
     armed_when: *operating
     response: *safe
@@ -263,10 +276,10 @@ rules:
           any:
             - {signal: Brake_Command.BrakeForceCmd, eq: 100}
             - {signal: CVC_Heartbeat.OperatingMode, in: [SAFE_STOP, SHUTDOWN]}
-      # With both messages gone the heartbeat is the only sign, and it comes every 50 ms.
+      # With both messages gone the heartbeat is the only sign, and it comes every 20 ms.
       - for: [Vehicle_State, Brake_Command]
         response: {signal: CVC_Heartbeat.OperatingMode, in: [SAFE_STOP, SHUTDOWN]}
-        lag_ms: 50
+        lag_ms: 20
     limit_ms: 100
     unless: *down_cvc
 
@@ -285,20 +298,20 @@ rules:
       # The CVC is the reactor: a second fault that takes it leaves the relay path, judged by the backup rule.
       - &cvc_dead
         all:
-          - {stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}, min_for_ms: 255}
+          - {stimulus: [node.kill, node.freeze, node.restart], with: {node: cvc}, min_for_ms: 135}
       - *down_cvc
 
   - id: brake_fault_backup
     kind: reaction
     requirement: SG-004
     why: >-
-      Brake fault and then a dead CVC: the SC must open the relay on the lost CVC heartbeat (TSR-027/028, 150 plus
-      50 plus 5 ms), 255 ms from the fault. A CVC that reached the safe state before it died needs no backup.
+      Brake fault and then a dead CVC: the SC must open the relay on the lost CVC heartbeat (SD-02, 80 plus 5 ms after
+      the last one), 135 ms from the fault: the CVC had its 50 ms. A CVC that reached the safe state before needs none.
     trigger: {when: {signal: Brake_Status.BrakeFaultStatus, ne: 0}}
     armed_when: *operating
     response: *safe
     stand_ins: *mode_hidden
-    limit_ms: 255
+    limit_ms: 135
     only_when: *cvc_dead
     unless: *down_cvc
 
@@ -357,16 +370,18 @@ rules:
     requirement: FSR-014
     why: >-
       Receivers time their supervision from the periods of the DBC. The DBC gives no tolerance: 20 percent and 2 ms
-      for scheduling and arbitration.
+      for scheduling and arbitration. SC_Status tells a change of the relay at once, so that the CVC brakes sooner
+      (SD-01); the period starts again there.
     tolerance_pct: 20
     slack_ms: 2
     startup_ms: 1000
     ignore: [FZC_Virtual_Sensors, RZC_Virtual_Sensors, CVC_Heartbeat, FZC_Heartbeat, RZC_Heartbeat]
+    early_on_change: [SC_Status.RelayEnergized]
 
   - id: heartbeat_cycle_time
     kind: cycle_time
     requirement: FSR-014
-    why: The zone ECU heartbeats come every 50 ms plus or minus 5 ms.
+    why: The zone ECU heartbeats come every 20 ms (SD-02), with the 10 percent of FSR-014.
     only: [CVC_Heartbeat, FZC_Heartbeat, RZC_Heartbeat]
     tolerance_pct: 10
     slack_ms: 0
@@ -396,8 +411,9 @@ rules:
     kind: reaction
     requirement: FSR-026
     why: >-
-      R1, TSR-052: more than 500 mA for 20 ms with a torque request of 0 or in a safe state opens the kill relay
-      within 25 ms.
+      R1, TSR-052: more than 500 mA for 30 ms (SD-11) with a torque request of 0 or in a safe state opens the kill
+      relay, 5 ms release. The first of the three cycles comes up to 10 ms after the current, so 45 ms is the slowest
+      phase of a healthy guard and 10 ms plant samples show it at 50 ms. The limit is the 50 ms of SG-001.
     trigger:
       when:
         all:
@@ -405,9 +421,15 @@ rules:
           - any:
               - {signal: Torque_Request.Command_pct, eq: 0}
               - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
-      hold_ms: 20
+      hold_ms: 30
     response: *relay_open
-    limit_ms: 45
+    # SD-06: without Motor_Current the SC cannot see the current, it opens for the lost message after 100 ms.
+    stand_ins:
+      - for: Motor_Current
+        by: [bus.drop, bus.delay, bus.corrupt, bus.replay, bus.flood, node.kill, node.freeze, node.restart]
+        response: *relay_open
+        lag_ms: 95
+    limit_ms: 50
     unless: *down_shorted
 
   - id: relay_closed_onto_current
@@ -415,8 +437,8 @@ rules:
     requirement: FSR-026
     why: >-
       The kill relay must not be closed onto a motor that draws current nobody asked for: a restarted Safety
-      Controller has to look first. TSR-052 gives 20 ms to detect and 5 ms to open, which 10 ms plant samples show
-      after 30 ms.
+      Controller has to look first. SD-11 gives 30 ms to detect and 5 ms to open, which 10 ms plant samples show
+      after 40 ms.
     switch: &relay_closes {signal: truth.relay_closed, eq: 1}
     also_after: &sc_restarts [{stimulus: node.restart, with: {node: sc}}]
     forbid:
@@ -426,7 +448,7 @@ rules:
             - {signal: Torque_Request.Command_pct, eq: 0}
             - {signal: Vehicle_State.Mode, in: [SAFE_STOP, SHUTDOWN]}
     within_ms: 100
-    hold_ms: 30
+    hold_ms: 40
 
   - id: relay_closed_onto_short
     kind: switched_on
@@ -444,8 +466,8 @@ rules:
     kind: forbidden_while
     requirement: TSR-009
     why: >-
-      A warm motor derates and the vehicle goes to DEGRADED or LIMP. The plausibility check of the SC must not take
-      that for a fault and open the relay (drive-chain.md R17).
+      A warm motor derates, as a cap on the current (SD-04), and the vehicle goes to DEGRADED or LIMP. The check of
+      the SC must not take that for a fault and open the relay (drive-chain.md R17).
     while:
       all:
         - {signal: truth.motor_temp_c, ge: 60}
@@ -468,47 +490,50 @@ rules:
     kind: reaction
     requirement: SG-007
     why: >-
-      FSR-011 and TSR-019: from 50 cm the FZC brakes with 50 percent. SG-007 gives 200 ms; the servo then holds
-      at least 10 percent. Judged on the true distance, so a lidar value the FZC never reads fails. While the
-      relay is open the servo has no supply (TSR-029), which brake_with_open_relay reports. Judged for an obstacle that
+      FSR-011, TSR-019, SD-18: from d = max(0.5, 0.2 + 0.25 v + 0.2 v^2) m, at most 4 m, v in m/s, the FZC brakes with
+      50 percent. SG-007 gives 200 ms; the servo then holds at least 10 percent. Judged on the true distance and speed,
+      so a lidar value the FZC never reads fails. The brake has its own supply (SD-01). Judged for an obstacle that
       stays 30 ms, three readings: the median filter of the FZC drops a single one (SG-005).
-    trigger: {when: {signal: truth.obstacle_m, le: 0.5}, hold_ms: 30}
+    trigger:
+      when: &in_zone
+        signal: truth.obstacle_m
+        minus_curve: &stop_curve {of: truth.speed_mps, poly: [0.2, 0.25, 0.2], min: 0.5, max: 4.0}
+        le: 0.0
+      hold_ms: 30
     armed_when: *operating
     response: {signal: truth.brake_pct, ge: 10}
-    aside_while: *relay_open
     limit_ms: 200
-    unless: *down_fzc
+    unless: [&down_brake {all: [{stimulus: plant.brake_stuck}]},
+             &no_brake_supply {all: [{stimulus: plant.brake_supply, with: {"on": false}}]}, *fzc_down]
 
   - id: obstacle_emergency
     kind: reaction
     requirement: SG-007
     why: >-
       FSR-011 and TSR-019: from 20 cm the FZC brakes fully and asks for motor cutoff, within the 200 ms of SG-007.
-      Set aside while the relay is open and held 30 ms, both as for obstacle_braking.
+      Held 30 ms, as for obstacle_braking.
     trigger: {when: {signal: truth.obstacle_m, le: 0.2}, hold_ms: 30}
     armed_when: *operating
     response:
       all:
         - {signal: truth.brake_pct, ge: 10}
         - {signal: truth.drive_torque_nm, abs_le: 0.01}
-    aside_while: *relay_open
     limit_ms: 200
-    unless: *down_fzc
+    unless: [*down_brake, *no_brake_supply, *fzc_down]
 
   - id: obstacle_braking_force
     kind: reaction
     requirement: SG-007
     why: >-
-      TSR-019 asks 50 percent from 50 cm. The 200 ms of SG-007 and 250 ms for the servo, which travels 200 percent a
-      second (plant parameter brake_rate_pct_s): 450 ms. Judged for an obstacle that stays 200 ms, also when the
-      vehicle stands: the FZC holds the brake then. With the relay open the servo has no supply (TSR-029), which
-      brake_with_open_relay reports.
-    trigger: {when: {signal: truth.obstacle_m, le: 0.5}, hold_ms: 200}
+      TSR-019 asks 50 percent from the distance of obstacle_braking (SD-18). The 200 ms of SG-007 and 250 ms for the
+      servo, which travels 200 percent a second (plant parameter brake_rate_pct_s): 450 ms. Judged for an obstacle that
+      stays 200 ms inside that distance, also when the vehicle stands: the FZC holds the brake then. After a lost supply
+      the servo first has to travel, which takes 250 ms.
+    trigger: {when: *in_zone, hold_ms: 200}
     armed_when: *operating
     response: {signal: truth.brake_pct, ge: 49}
-    aside_while: *relay_open
     limit_ms: 450
-    unless: [&down_brake {all: [{stimulus: plant.brake_stuck}]}, *down_fzc]
+    unless: [*down_brake, *fzc_down, {all: [{stimulus: plant.brake_supply, with: {"on": false}, back_ms: 200}]}]
 
   - id: obstacle_emergency_force
     kind: reaction
@@ -519,9 +544,94 @@ rules:
     trigger: {when: {signal: truth.obstacle_m, le: 0.2}, hold_ms: 200}
     armed_when: *operating
     response: {signal: truth.brake_pct, ge: 99}
-    aside_while: *relay_open
     limit_ms: 700
-    unless: [*down_brake, *down_fzc]
+    unless: [*down_brake, *fzc_down, {all: [{stimulus: plant.brake_supply, with: {"on": false}, back_ms: 450}]}]
+
+  - id: no_collision
+    kind: approach
+    requirement: SG-007
+    why: >-
+      An obstacle that appears at least as far away as the FZC starts to brake at that speed (SD-18), plus 15 cm, must
+      not be reached: below 5 cm the speed is at most 0.1 m/s. Excused: a stuck brake, a lost brake supply, a lidar
+      that reads at least 25 cm farther but inside its range (accepted risk, SD-05; less than that the emergency zone
+      makes up for), the FZC while it is down, and a downhill grade of 6 percent or more (accepted risk: the distance of
+      SD-18 assumes flat ground).
+    obstacle: truth.obstacle_m
+    speed: truth.speed_mps
+    appears: env.obstacle
+    distance: *stop_curve
+    margin_m: 0.15
+    contact_m: 0.05
+    contact_speed: 0.1
+    excused_by:
+      # The stop takes up to 1.4 s: 100 ms without brake explain a collision that comes later, too.
+      - {stimulus: plant.brake_stuck, min_for_ms: 100, recovery_ms: 1500}
+      - {stimulus: plant.brake_supply, with: {"on": false}, min_for_ms: 100, recovery_ms: 1500}
+      - {stimulus: env.grade, at_most: {pct: -6}}
+    blind: {stimulus: plant.sensor_bias, with: {sensor: lidar_distance_cm}, argument: offset, per_m: 100, range: 1200,
+            least: 25}
+    unless: *fzc_down
+
+  - id: torque_after_obstacle
+    kind: until_released
+    requirement: FSR-011
+    why: >-
+      SD-19: after an obstacle in the braking zone or a cutoff request the torque request stays 0 until the pedal was in
+      its dead zone (below 5 percent) once, so the vehicle does not drive on by itself. 200 ms of SG-007.
+    trigger:
+      any:
+        - {signal: Lidar_Distance.ObstacleZone, in: [2, 3]}
+        - {signal: Motor_Cutoff_Req.RequestType, ne: 0}
+    release: {stimulus: driver.pedal, argument: pct, below: 5}
+    require: {signal: Torque_Request.Command_pct, eq: 0}
+    excused_by:
+      # An old frame says nothing about the CVC; that the RZC does not follow it is no_torque_in_safe_state.
+      - {stimulus: [bus.replay, bus.delay, bus.flood], affects: [Torque_Request]}
+    settle_ms: 200
+    reset_nodes: [cvc]
+
+  - id: no_run_with_fault
+    kind: switched_on
+    requirement: FSR-019
+    why: >-
+      SD-14: a fault that is present blocks INIT to RUN, and RUN needs the relay reported closed. Judged when the state
+      leaves INIT: emergency stop, pedal, brake or steering fault, cutoff request, derating 0 (from 100 degrees C).
+    switch: {signal: Vehicle_State.Mode, in: [RUN, DEGRADED, LIMP]}
+    forbid:
+      any:
+        - {signal: EStop_Broadcast.Active, eq: 1}
+        - {signal: Torque_Request.PedalFault, eq: 1}
+        - {signal: Brake_Status.BrakeFaultStatus, ne: 0}
+        - {signal: Steering_Status.SteerFaultStatus, ne: 0}
+        - {signal: Motor_Cutoff_Req.RequestType, ne: 0}
+        - {signal: truth.motor_temp_c, ge: 100}
+        - {signal: SC_Status.RelayEnergized, eq: 0}
+    within_ms: 10
+    hold_ms: 0
+
+  - id: motor_current_lost
+    kind: reaction
+    requirement: TSR-041
+    why: >-
+      SD-06: with the relay closed, 100 ms without a valid Motor_Current open the relay (10 cycles, 5 ms release).
+      A gap of up to 110 ms is not judged.
+    trigger: {loss: Motor_Current, missing_ms: 110}
+    armed_when: *supervised
+    response: *relay_open
+    limit_ms: 130
+    unless: {all: [*sc_down]}
+
+  - id: vehicle_state_lost_current
+    kind: reaction
+    requirement: FSR-026
+    why: >-
+      SD-06: without a valid Vehicle_State for 200 ms the request counts as 0 for the SC, so a motor that still draws
+      more than 500 mA opens the relay 30 ms later (SD-11), 5 ms release.
+    trigger: {loss: Vehicle_State, missing_ms: 210}
+    armed_when: {signal: truth.motor_current_ma, gt: 500}
+    response: {any: [*relay_open, {signal: truth.motor_current_ma, le: 500}]}
+    limit_ms: 260
+    unless: {all: [*sc_down]}
 
   - id: no_current_in_safe_state
     kind: forbidden_while
@@ -556,9 +666,10 @@ rules:
     kind: upper_bound
     requirement: FSR-022
     why: >-
-      R3: the current stays within 20 percent (and 500 mA noise) above 250 mA per percent of the request. Less
-      than asked is allowed: the RZC limits and derates. A request of 0 and the safe states are
-      uncommanded_current's, so one shorted bridge gives one finding. 61 ms: SM-003 detects in 60, acts in 1.
+      R3, SD-03: the current stays within 250 mA per percent of the request plus the larger of 20 percent and 1000 mA.
+      Less than asked is allowed: the RZC limits and derates, and the SC judges too little current only after 500 ms
+      (SD-04). A request of 0 and the safe states are uncommanded_current's, so one shorted bridge gives one finding.
+      61 ms: the SC needs 50 ms (5 cycles) and the measurement is sampled every 10 ms.
     armed_when:
       all:
         - {signal: Torque_Request.Command_pct, gt: 0}
@@ -566,8 +677,9 @@ rules:
     unless: *down_shorted
     signal: truth.motor_current_ma
     limit_signal: Torque_Request.Command_pct
-    scale: 300
-    margin: 500
+    scale: 250
+    margin: 1000
+    margin_share: 0.2
     hold_ms: 61
     delay_ms: 200
 
@@ -590,23 +702,44 @@ rules:
         - {signal: truth.relay_closed, eq: 1}
         - {signal: truth.speed_mps, abs_gt: 0.1}
     require: {signal: truth.brake_pct, ge: 10}
-    excused_by: &stuck_brake  # only the position the brake is stuck at
-      - {stimulus: plant.brake_stuck, bounded_by: {signal: truth.brake_pct, argument: pct, margin: 1}}
+    excused_by:
+      # Only the position the brake is stuck at.
+      - &brake_position {stimulus: plant.brake_stuck, bounded_by: {signal: truth.brake_pct, argument: pct, margin: 1}}
+      - &no_supply {stimulus: plant.brake_supply, with: {"on": false}}
+      # accepted risk, see brake_unit_down
+      - &brake_unit_gone {stimulus: [node.kill, node.freeze, node.restart], with: {node: fzc}, min_for_ms: 30,
+                          recovery_ms: 0}
     settle_ms: 500
 
   - id: brake_with_open_relay
     kind: forbidden_while
     requirement: FSR-018
     why: >-
-      R4 with the relay open: TSR-029 takes the supply of the brake servo, SS-MOTOR-OFF still asks for brakes. The
-      vehicle rolls unbraked; a question to the safety owner.
+      SD-01: the brake servo has its own supply, so with the relay open the brake is applied: the FZC acts on the
+      command of the CVC (SHUTDOWN after SC_Status, sent at once) or on a lost Brake_Command within 100 ms, and the
+      servo needs 50 ms to 10 percent. 200 ms from the report of the SC on.
     while:
       all:
         - {signal: truth.relay_closed, eq: 0}
-        - {signal: truth.speed_mps, abs_gt: 0.1}
-    require: {signal: truth.brake_pct, ge: 10}
-    excused_by: *stuck_brake
-    settle_ms: 500
+        - {signal: SC_Status.RelayEnergized, eq: 0}
+        - &rolling {signal: truth.speed_mps, abs_gt: 0.1}
+    require: &braked {signal: truth.brake_pct, ge: 10}
+    excused_by: &no_brake_unit
+      - *brake_position
+      - *no_supply
+      - *brake_unit_gone
+    settle_ms: 200
+
+  - id: brake_with_silent_sc
+    kind: forbidden_while
+    requirement: FSR-018
+    why: >-
+      SD-31: a Safety Controller that fails lets the relay drop and cannot report it. The CVC takes 350 ms without a new
+      SC_Status as an open relay; with two cycles of 10 ms each for CVC and FZC and 50 ms for the servo that is 440 ms.
+    while: {all: [{signal: truth.relay_closed, eq: 0}, *rolling]}
+    require: *braked
+    excused_by: *no_brake_unit
+    settle_ms: 450
 
   - id: steering_follows_command
     kind: reaction
@@ -665,14 +798,14 @@ rules:
     kind: reaction
     requirement: SG-002
     why: >-
-      R6, torque asked for and none at the motor for 50 ms leads to a controlled stop within 200 ms. Judged above a
-      request of 4 percent: below it the derated duty of TSR-009 (down to 50 percent) rounds to no torque.
+      R6, torque asked for and none at the motor for 50 ms leads to a controlled stop within 200 ms: the CVC reads
+      MotorEnable and goes to SAFE_STOP from RUN, DEGRADED and LIMP (SD-07). Judged above a request of 4 percent.
     trigger:
       when:
         all:
           - {signal: Torque_Request.Command_pct, gt: 4}
           - {signal: truth.drive_torque_nm, abs_le: 0.01}
-          - {signal: Vehicle_State.Mode, in: [RUN, DEGRADED]}
+          - {signal: Vehicle_State.Mode, in: [RUN, DEGRADED, LIMP]}
       hold_ms: 50
     unless: *down_rzc
     response:
@@ -689,13 +822,19 @@ rules:
       R7, no brake force while no brake is commanded in an operating state; 500 ms for the servo to release, then
       force must not last 200 ms (FTTI of SG-005). A brake fault brakes on purpose (SS-MOTOR-OFF) and leaves the
       operating state within that time; if it does not, this rule and brake_fault_reaction fail. Without a brake
-      command for 100 ms the FZC brakes on its own (SWR-FZC-011). It also brakes for an obstacle within 50 cm
-      (TSR-019) and lets go 500 ms after the obstacle is more than 60 cm away; judged on the true distance, so a
-      brake for an obstacle that is not there fails, also for one that came no closer than 53 cm (50 cm and the
-      lidar noise).
+      command for 100 ms the FZC brakes on its own (SWR-FZC-011). It also brakes for an obstacle inside the distance
+      of SD-18 and lets go 500 ms after the obstacle is more than 10 cm farther than that and the vehicle stands;
+      judged on the true distance and speed, so a brake for an obstacle that is not there fails. 3 cm on the way in and 4
+      cm on the way out are the noise of the lidar. A lost or wrong speed
+      makes the FZC take 4 m (SD-18), which explains a brake only for an obstacle that near.
     commanded_by: {message: Brake_Command, within_ms: 100}
     excused_while:
-      {when: {signal: truth.obstacle_m, le: 0.53}, stays: {signal: truth.obstacle_m, le: 0.6}, after_ms: 600}
+      when: {signal: truth.obstacle_m, minus_curve: *stop_curve, le: 0.03}
+      stays:
+        any:
+          - {signal: truth.obstacle_m, minus_curve: *stop_curve, le: 0.14}
+          - {all: [{signal: truth.speed_mps, abs_gt: 0.05}, {signal: truth.obstacle_m, le: 4.1}]}
+      after_ms: 600
     while:
       all:
         - {signal: Brake_Command.BrakeForceCmd, eq: 0}
@@ -705,6 +844,10 @@ rules:
       - {stimulus: plant.brake_stuck, bounded_by: {signal: truth.brake_pct, argument: pct, margin: 1}}
       # TSR-024: invalid frames on Brake_Command ask the FZC for full brake.
       - {stimulus: [bus.flood, bus.inject, bus.replay], with: {id: 259}}
+      - {stimulus: [bus.drop, bus.delay, bus.corrupt, bus.inject, bus.replay, bus.flood], affects: [Motor_Status],
+         recovery_ms: 1000, only_if: &near {signal: truth.obstacle_m, le: 4.03}}
+      - {stimulus: [node.freeze, node.kill, node.restart], affects: [Motor_Status], recovery_ms: 1000, only_if: *near}
+      - {stimulus: plant.sensor_bias, with: {sensor: motor_rpm}, recovery_ms: 1000, only_if: *near}
     # A lidar reading out of range brakes on purpose; with 0x211 held back the CVC cannot leave the operating state.
     excused_during:
       all:

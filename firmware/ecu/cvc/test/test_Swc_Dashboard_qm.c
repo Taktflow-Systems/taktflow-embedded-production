@@ -656,13 +656,11 @@ void test_I2c_single_failure_recovers(void)
 }
 
 /* ------------------------------------------------------------------
- * SWR-CVC-028: DTC not re-reported after fault latch
+ * SWR-CVC-028: DTC reported while the display fault lasts
  * ------------------------------------------------------------------ */
 
-/** @verifies SWR-CVC-028
- *  Equivalence class: VALID — DTC reported once on fault latch
- *  Boundary: display_fault transitions TRUE -> remains TRUE */
-void test_DTC_reported_once_on_fault_latch(void)
+/** @verifies SWR-CVC-028 - a latched display fault is reported on every refresh: Dem confirms at the 3rd report */
+void test_DTC_reported_while_fault_latched(void)
 {
     uint8 i;
 
@@ -676,12 +674,11 @@ void test_DTC_reported_once_on_fault_latch(void)
     uint8 dtc_count_at_latch = mock_dem_call_count;
     TEST_ASSERT_TRUE(dtc_count_at_latch > 0u);
 
-    /* Further cycles should not re-report DTC (display_fault latched) */
     for (i = 0u; i < 40u; i++) {
         Swc_Dashboard_MainFunction();
     }
 
-    TEST_ASSERT_EQUAL_UINT8(dtc_count_at_latch, mock_dem_call_count);
+    TEST_ASSERT_EQUAL_UINT8(dtc_count_at_latch + 2u, mock_dem_call_count);
 }
 
 /* ------------------------------------------------------------------
@@ -752,7 +749,7 @@ int main(void)
     RUN_TEST(test_Fault_display_no_faults_shows_ok);
     RUN_TEST(test_Fault_display_single_bit_shows_hex);
     RUN_TEST(test_I2c_single_failure_recovers);
-    RUN_TEST(test_DTC_reported_once_on_fault_latch);
+    RUN_TEST(test_DTC_reported_while_fault_latched);
     RUN_TEST(test_Pedal_display_zero);
     RUN_TEST(test_Pedal_display_full_scale);
 

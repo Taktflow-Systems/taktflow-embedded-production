@@ -273,10 +273,10 @@ void test_Dem_MainFunction_broadcasts_dtc(void)
     Dem_MainFunction();
 
     TEST_ASSERT_EQUAL_UINT8(1u, mock_pdur_tx_count);
-    /* DBC DTC_Broadcast_Number: low 16 bits of the DTC, big-endian; byte 2 reserved */
-    TEST_ASSERT_EQUAL_HEX8(0xA1u, mock_pdur_last_data[0]);
-    TEST_ASSERT_EQUAL_HEX8(0xB2u, mock_pdur_last_data[1]);
-    TEST_ASSERT_EQUAL_HEX8(0x00u, mock_pdur_last_data[2]);
+    /* DBC DTC_Broadcast_Number: the full 24 bit DTC, big-endian (SD-26) */
+    TEST_ASSERT_EQUAL_HEX8(0xC0u, mock_pdur_last_data[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xA1u, mock_pdur_last_data[1]);
+    TEST_ASSERT_EQUAL_HEX8(0xB2u, mock_pdur_last_data[2]);
 }
 
 /** @verifies SWR-BSW-018 — MainFunction skips if broadcast PDU not configured */
