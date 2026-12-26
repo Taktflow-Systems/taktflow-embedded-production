@@ -100,6 +100,8 @@ SC_SRCS = $(wildcard $(ECU)/sc/src/*.c) $(PLAT)/src/sc_hw_posix.c $(BSW)/service
 APP_SRCS = $(filter-out %_tms570.c %startup.S %/sc_os_cfg.c,$(SC_SRCS))
 else
 # --- AUTOSAR BSW ECUs ---
+# The simulated board has the steering and brake input sensors (Spi_Posix.c), whatever its timing
+CFLAGS += -DCVC_DRIVER_INPUT_FITTED=TRUE
 CFLAGS += $(BSW_INC) -I$(ECU)/$(TARGET)/include -I$(ECU)/$(TARGET)/cfg -I$(ECU)/$(TARGET)/cfg/platform_$(TIMING)
 
 BSW_SRCS = \
