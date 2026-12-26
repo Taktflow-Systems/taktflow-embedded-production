@@ -19,6 +19,7 @@
 #include "unity.h"
 #include "Dem.h"
 #include "Dcm.h"
+#include "CanTp.h"
 #include "PduR.h"
 #include "CanIf.h"
 #include "Can.h"
@@ -87,15 +88,17 @@ static const Dcm_DidTableType test_did_table[] = {
 
 static Dcm_ConfigType dcm_cfg;
 
-/* PduR routing table: PDU 0 -> DCM */
+/* PduR routing table: PDU 0 -> CanTp, which takes the ISO-TP frames apart for DCM */
 #define PDUR_RX_DIAG_PDU  0u
 #define PDUR_DCM_UPPER_ID 0u
 
 static const PduR_RoutingTableType pdur_routes[] = {
-    { PDUR_RX_DIAG_PDU, PDUR_DEST_DCM, PDUR_DCM_UPPER_ID }
+    { PDUR_RX_DIAG_PDU, PDUR_DEST_CANTP, PDUR_DCM_UPPER_ID }
 };
 
 static PduR_ConfigType pdur_cfg;
+
+static const CanTp_ConfigType cantp_cfg = { PDUR_RX_DIAG_PDU, 0u, 0u, PDUR_DCM_UPPER_ID };
 
 /* CanIf RX config: CAN ID 0x7DF -> PDU 0 (diag request) */
 #define CANIF_DIAG_RX_CAN_ID  0x7DFu
@@ -132,11 +135,21 @@ static void reset_mocks(void)
  * Helper: inject UDS request via CanIf RX indication and process
  * ==================================================================== */
 
+/** Byte of the response behind the length byte of the single frame */
+#define UDS_RESPONSE(i)  mock_can_tx_data[(i) + 1u]
+
 static void inject_uds_request(const uint8* data, uint8 length)
 {
-    /* Simulate CAN reception: CanIf routes to PduR, PduR routes to DCM */
-    CanIf_RxIndication(CANIF_DIAG_RX_CAN_ID, data, length);
-    /* DCM processes in MainFunction */
+    uint8 frame[8] = { 0u };
+    uint8 i;
+
+    /* ISO-TP single frame: the length is in the first byte */
+    frame[0] = length;
+    for (i = 0u; (i < length) && (i < 7u); i++) {
+        frame[i + 1u] = data[i];
+    }
+    /* CAN reception: CanIf -> PduR -> CanTp -> DCM */
+    CanIf_RxIndication(CANIF_DIAG_RX_CAN_ID, frame, 8u);
     Dcm_MainFunction();
 }
 
@@ -166,6 +179,7 @@ void setUp(void)
     dcm_cfg.TxPduId     = 0u;
     dcm_cfg.S3TimeoutMs = 5000u;
     Dcm_Init(&dcm_cfg);
+    CanTp_Init(&cantp_cfg);
 }
 
 void tearDown(void) { }
@@ -201,11 +215,11 @@ void test_int_dem_report_then_dcm_read_status(void)
 
     /* Verify positive response with confirmed DTC status */
     TEST_ASSERT_EQUAL_UINT8(1u, mock_can_tx_count);
-    TEST_ASSERT_EQUAL_HEX8(0x62u, mock_can_tx_data[0]);                  /* SID + 0x40 */
-    TEST_ASSERT_EQUAL_HEX8((uint8)(DID_DTC_STATUS >> 8u), mock_can_tx_data[1]);
-    TEST_ASSERT_EQUAL_HEX8((uint8)(DID_DTC_STATUS & 0xFFu), mock_can_tx_data[2]);
+    TEST_ASSERT_EQUAL_HEX8(0x62u, UDS_RESPONSE(0));                  /* SID + 0x40 */
+    TEST_ASSERT_EQUAL_HEX8((uint8)(DID_DTC_STATUS >> 8u), UDS_RESPONSE(1));
+    TEST_ASSERT_EQUAL_HEX8((uint8)(DID_DTC_STATUS & 0xFFu), UDS_RESPONSE(2));
     TEST_ASSERT_BITS(DEM_STATUS_CONFIRMED_DTC, DEM_STATUS_CONFIRMED_DTC,
-                     mock_can_tx_data[3]);
+                     UDS_RESPONSE(3));
 }
 
 /* ====================================================================
@@ -234,8 +248,8 @@ void test_int_dem_clear_then_dcm_reads_clean(void)
 
     /* Verify DTC status byte is 0 (all clear) */
     TEST_ASSERT_EQUAL_UINT8(1u, mock_can_tx_count);
-    TEST_ASSERT_EQUAL_HEX8(0x62u, mock_can_tx_data[0]);
-    TEST_ASSERT_EQUAL_HEX8(0x00u, mock_can_tx_data[3]);
+    TEST_ASSERT_EQUAL_HEX8(0x62u, UDS_RESPONSE(0));
+    TEST_ASSERT_EQUAL_HEX8(0x00u, UDS_RESPONSE(3));
 }
 
 /* ====================================================================
@@ -254,8 +268,8 @@ void test_int_dcm_uds_session_switch(void)
 
     /* Verify positive response */
     TEST_ASSERT_EQUAL_UINT8(1u, mock_can_tx_count);
-    TEST_ASSERT_EQUAL_HEX8(0x50u, mock_can_tx_data[0]);  /* 0x10 + 0x40 */
-    TEST_ASSERT_EQUAL_HEX8(0x03u, mock_can_tx_data[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x50u, UDS_RESPONSE(0));  /* 0x10 + 0x40 */
+    TEST_ASSERT_EQUAL_HEX8(0x03u, UDS_RESPONSE(1));
     TEST_ASSERT_EQUAL(DCM_EXTENDED_SESSION, Dcm_GetCurrentSession());
 
     /* Reset mock for next response */
@@ -270,7 +284,7 @@ void test_int_dcm_uds_session_switch(void)
 
     /* Verify positive response for ReadDID */
     TEST_ASSERT_EQUAL_UINT8(1u, mock_can_tx_count);
-    TEST_ASSERT_EQUAL_HEX8(0x62u, mock_can_tx_data[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x62u, UDS_RESPONSE(0));
 }
 
 /* ====================================================================
@@ -285,9 +299,9 @@ void test_int_dcm_unknown_sid_nrc(void)
 
     /* NRC: 0x7F (negative response SID), 0xFF (rejected SID), 0x11 (not supported) */
     TEST_ASSERT_EQUAL_UINT8(1u, mock_can_tx_count);
-    TEST_ASSERT_EQUAL_HEX8(DCM_NEGATIVE_RESPONSE_SID, mock_can_tx_data[0]);
-    TEST_ASSERT_EQUAL_HEX8(0xFFu, mock_can_tx_data[1]);
-    TEST_ASSERT_EQUAL_HEX8(DCM_NRC_SERVICE_NOT_SUPPORTED, mock_can_tx_data[2]);
+    TEST_ASSERT_EQUAL_HEX8(DCM_NEGATIVE_RESPONSE_SID, UDS_RESPONSE(0));
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, UDS_RESPONSE(1));
+    TEST_ASSERT_EQUAL_HEX8(DCM_NRC_SERVICE_NOT_SUPPORTED, UDS_RESPONSE(2));
 }
 
 /* ====================================================================
@@ -309,8 +323,8 @@ void test_int_dcm_response_routes_through_pdur(void)
     TEST_ASSERT_EQUAL_HEX32(CANIF_DIAG_TX_CAN_ID, mock_can_tx_id);
 
     /* Verify TesterPresent positive response content */
-    TEST_ASSERT_EQUAL_HEX8(0x7Eu, mock_can_tx_data[0]);
-    TEST_ASSERT_EQUAL_HEX8(0x00u, mock_can_tx_data[1]);
+    TEST_ASSERT_EQUAL_HEX8(0x7Eu, UDS_RESPONSE(0));
+    TEST_ASSERT_EQUAL_HEX8(0x00u, UDS_RESPONSE(1));
 }
 
 /* ====================================================================

@@ -90,17 +90,17 @@ static uint8 sig0_shadow;
 
 /* Com signal config: 1 signal, 8 bits at bit 0 in PDU 0 */
 static Com_SignalConfigType com_signals[] = {
-    { 0u, 0u, 8u, COM_UINT8, 0u, &sig0_shadow }
+    { 0u, 0u, 8u, COM_UINT8, 0u, &sig0_shadow, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT }
 };
 
-/* Com TX PDU config */
+/* Com TX PDU config: sent in every call of Com_MainFunction_Tx */
 static const Com_TxPduConfigType com_tx_pdus[] = {
-    { 0u, 8u, 100u }
+    { 0u, 8u, 10u, COM_TX_MODE_PERIODIC, FALSE, 0u, 0u, 0u }
 };
 
 /* Com RX PDU config */
 static const Com_RxPduConfigType com_rx_pdus[] = {
-    { 0u, 8u, 1000u }
+    { 0u, 8u, 1000u, FALSE, 0u, 0u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE }
 };
 
 static Com_ConfigType com_cfg;

@@ -109,15 +109,15 @@ static uint8 sig_torque_shadow;
 
 static const Com_SignalConfigType int_com_signals[] = {
     /* SignalId, BitPosition, BitSize, Type,      PduId,      ShadowBuffer */
-    {  SIG_TORQUE_ID, 16u,    8u,     COM_UINT8, TEST_PDU_TX, &sig_torque_shadow }
+    {  SIG_TORQUE_ID, 16u,    8u,     COM_UINT8, TEST_PDU_TX, &sig_torque_shadow, COM_RTE_SIGNAL_NONE, COM_NO_UPDATE_BIT }
 };
 
 static const Com_TxPduConfigType int_com_tx_pdus[] = {
-    { TEST_PDU_TX, 8u, 10u }   /* PDU 0, DLC 8, 10ms cycle */
+    { TEST_PDU_TX, 8u, 10u, COM_TX_MODE_PERIODIC, FALSE, 0u, 0u, 0u }   /* PDU 0, DLC 8, 10ms cycle */
 };
 
 static const Com_RxPduConfigType int_com_rx_pdus[] = {
-    { TEST_PDU_RX, 8u, 100u }  /* PDU 0, DLC 8, 100ms timeout */
+    { TEST_PDU_RX, 8u, 100u, FALSE, 0u, 0u, COM_DEM_EVENT_NONE, 0u, 0u, COM_RTE_SIGNAL_NONE }  /* PDU 0, DLC 8, 100ms timeout */
 };
 
 static Com_ConfigType int_com_cfg;
