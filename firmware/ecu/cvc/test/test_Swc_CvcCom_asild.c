@@ -87,6 +87,10 @@ typedef uint8           Std_ReturnType;
 #define CVC_SIG_CVC_HEARTBEAT_OPERATING_MODE  40u
 #define CVC_SIG_ESTOP_BROADCAST_SOURCE           72u
 #define CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD   150u
+#define CVC_SIG_STEER_COMMAND_STEER_RATE_LIMIT  151u
+#define CVC_SIG_BRAKE_COMMAND_BRAKE_MODE        152u
+#define CVC_SIG_DRIVER_INPUT_BRAKE_REQUEST      170u
+#define CVC_SIG_DRIVER_STEER_SHAPED             205u
 #define CVC_SIG_VEHICLE_STATE_TORQUE_REQUEST      189u
 #define CVC_SIG_VEHICLE_STATE_SPEED_LIMIT       188u
 #define CVC_COMM_OK                0u
@@ -103,7 +107,9 @@ typedef uint8           Std_ReturnType;
 #define CVC_COM_SIG_VEHICLE_STATE_SPEED_LIMIT                 17u
 #define CVC_COM_SIG_TORQUE_REQUEST_COMMAND_PCT                21u
 #define CVC_COM_SIG_STEER_COMMAND_STEER_ANGLE_CMD             29u
+#define CVC_COM_SIG_STEER_COMMAND_STEER_RATE_LIMIT            30u
 #define CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD             35u
+#define CVC_COM_SIG_BRAKE_COMMAND_BRAKE_MODE                  36u
 #define CVC_COM_SIG_BODY_CONTROL_CMD_HEADLIGHT_CMD            38u
 #define CVC_COM_SIG_BODY_CONTROL_CMD_TAIL_LIGHT_ON            39u
 #define CVC_COM_SIG_BODY_CONTROL_CMD_HAZARD_ACTIVE            40u
@@ -410,9 +416,101 @@ void test_ScSilent_not_counted_before_first_frame(void)
  * SWR-CVC-017: State-Gated TX Tests (Safe-State Actuation)
  * ================================================================== */
 
+/** Sends for so many cycles in this state; returns the brake on the bus. After setUp the brake of INIT is applied */
+static uint8 brake_after(uint8 state, uint32 driver, uint16 cycles)
+{
+    uint16 i;
+
+    mock_vehicle_state = state;
+    mock_rte_signals[CVC_SIG_DRIVER_INPUT_BRAKE_REQUEST] = driver;
+    for (i = 0u; i < cycles; i++) {
+        Swc_CvcCom_TransmitSchedule(0u);
+    }
+    return mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD];
+}
+
+/** @verifies SWR-CVC-039, TSR-058 -- the brake of INIT is released with 200 %/s, 0 after 500 ms */
+void test_Brake_release_rate(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(98u, brake_after(CVC_STATE_RUN, 0u, 1u));
+    TEST_ASSERT_EQUAL_UINT8(2u,  brake_after(CVC_STATE_RUN, 0u, 48u));
+    TEST_ASSERT_EQUAL_UINT8(0u,  brake_after(CVC_STATE_RUN, 0u, 1u));
+    TEST_ASSERT_EQUAL_UINT8(0u,  brake_after(CVC_STATE_RUN, 0u, 100u));
+}
+
+/** @verifies SWR-CVC-039, TSR-058 -- a rising request is sent at once, a falling one ends at the request */
+void test_Brake_rising_request_is_not_limited(void)
+{
+    (void)brake_after(CVC_STATE_RUN, 0u, 60u);
+    TEST_ASSERT_EQUAL_UINT8(100u, brake_after(CVC_STATE_RUN, 100u, 1u));
+    TEST_ASSERT_EQUAL_UINT8(98u,  brake_after(CVC_STATE_RUN, 97u, 1u));
+    TEST_ASSERT_EQUAL_UINT8(97u,  brake_after(CVC_STATE_RUN, 97u, 1u));
+    TEST_ASSERT_EQUAL_UINT8(99u,  brake_after(CVC_STATE_RUN, 99u, 1u));
+}
+
+/** @verifies SWR-CVC-039 -- a value above 100 in the slot is full brake */
+void test_Brake_request_is_clamped(void)
+{
+    (void)brake_after(CVC_STATE_RUN, 0u, 60u);
+    TEST_ASSERT_EQUAL_UINT8(100u, brake_after(CVC_STATE_RUN, 0xFFFFFFFFu, 1u));
+}
+
+/** @verifies SWR-CVC-039, FSR-029 -- plan section 6: demand, mode and steering rate in every state */
+void test_Arbitration_in_every_state(void)
+{
+    static const struct { uint8 state; uint8 none; uint8 some; uint8 mode_none; uint8 mode_some; uint8 rate; } row[] = {
+        { CVC_STATE_SHUTDOWN,  100u, 100u, CVC_BRAKE_MODE_SAFE, CVC_BRAKE_MODE_SAFE,   CVC_STEER_RATE_RUN      },
+        { CVC_STATE_SAFE_STOP, 100u, 100u, CVC_BRAKE_MODE_SAFE, CVC_BRAKE_MODE_SAFE,   CVC_STEER_RATE_RUN      },
+        { CVC_STATE_INIT,      100u, 100u, CVC_BRAKE_MODE_SAFE, CVC_BRAKE_MODE_SAFE,   CVC_STEER_RATE_RUN      },
+        { CVC_STATE_LIMP,      0u,   40u,  CVC_BRAKE_MODE_NONE, CVC_BRAKE_MODE_DRIVER, CVC_STEER_RATE_LIMP     },
+        { CVC_STATE_DEGRADED,  0u,   40u,  CVC_BRAKE_MODE_NONE, CVC_BRAKE_MODE_DRIVER, CVC_STEER_RATE_DEGRADED },
+        { CVC_STATE_RUN,       0u,   40u,  CVC_BRAKE_MODE_NONE, CVC_BRAKE_MODE_DRIVER, CVC_STEER_RATE_RUN      },
+    };
+    uint8 r;
+
+    for (r = 0u; r < (uint8)(sizeof(row) / sizeof(row[0])); r++) {
+        setUp();
+        TEST_ASSERT_EQUAL_UINT8(row[r].none, brake_after(row[r].state, 0u, 60u));
+        TEST_ASSERT_EQUAL_UINT8(row[r].mode_none, mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_MODE]);
+        TEST_ASSERT_EQUAL_UINT8(row[r].some, brake_after(row[r].state, 40u, 1u));
+        TEST_ASSERT_EQUAL_UINT8(row[r].mode_some, mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_MODE]);
+        TEST_ASSERT_EQUAL_UINT32(row[r].some, mock_rte_signals[CVC_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD]);
+        TEST_ASSERT_EQUAL_UINT32(row[r].mode_some, mock_rte_signals[CVC_SIG_BRAKE_COMMAND_BRAKE_MODE]);
+        TEST_ASSERT_EQUAL_UINT8(row[r].rate, mock_com_sent_u8[CVC_COM_SIG_STEER_COMMAND_STEER_RATE_LIMIT]);
+        TEST_ASSERT_EQUAL_UINT32(row[r].rate, mock_rte_signals[CVC_SIG_STEER_COMMAND_STEER_RATE_LIMIT]);
+    }
+}
+
+/** @verifies SWR-CVC-039, FSR-029 -- the safe state brakes fully although the driver releases */
+void test_Safe_state_wins_over_the_driver(void)
+{
+    (void)brake_after(CVC_STATE_RUN, 20u, 60u);
+    TEST_ASSERT_EQUAL_UINT8(100u, brake_after(CVC_STATE_SAFE_STOP, 0u, 1u));
+    TEST_ASSERT_EQUAL_UINT8(100u, brake_after(CVC_STATE_SAFE_STOP, 0u, 100u));
+}
+
+/** @verifies SWR-CVC-017, SWR-CVC-038 -- the shaped angle goes out signed in 0.01 deg, in the safe state too */
+void test_TX_steer_is_the_shaped_angle(void)
+{
+    static const sint16 angle[] = { 4300, 1, 0, -1, -4300 };
+    uint8 i;
+    uint8 state;
+
+    for (state = CVC_STATE_INIT; state <= CVC_STATE_SHUTDOWN; state++) {
+        for (i = 0u; i < 5u; i++) {
+            mock_vehicle_state = state;
+            mock_rte_signals[CVC_SIG_DRIVER_STEER_SHAPED] = (uint32)(sint32)angle[i];
+            Swc_CvcCom_TransmitSchedule(0u);
+            TEST_ASSERT_EQUAL_INT16(angle[i], mock_com_sent_steer_s16);
+            TEST_ASSERT_EQUAL_INT16(angle[i], (sint16)(uint16)mock_rte_signals[CVC_SIG_STEER_COMMAND_STEER_ANGLE_CMD]);
+        }
+    }
+}
+
 /** @verifies SWR-CVC-017 — TX sends brake=0 in RUN state */
 void test_TX_brake_zero_in_run_state(void)
 {
+    (void)brake_after(CVC_STATE_RUN, 0u, 50u);
     mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD] = 0xAAu;
     mock_vehicle_state = CVC_STATE_RUN;
 
@@ -444,8 +542,8 @@ void test_TX_brake_zero_in_every_driving_state(void)
 
     for (i = 0u; i < 3u; i++) {
         mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD] = 0xAAu;
-        mock_vehicle_state = driving[i];
-        Swc_CvcCom_TransmitSchedule(0u);
+        (void)brake_after(CVC_STATE_INIT, 0u, 1u);
+        (void)brake_after(driving[i], 0u, 50u);
         TEST_ASSERT_EQUAL_UINT8(0u, mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD]);
     }
 }
@@ -472,8 +570,7 @@ void test_TX_brake_max_in_shutdown(void)
         mock_com_sent_u8[CVC_COM_SIG_BRAKE_COMMAND_BRAKE_FORCE_CMD]);
 }
 
-/** @verifies SWR-CVC-017 — TX sends steer=center (0 deg) in SAFE_STOP state.
- *  Plain degrees encoding: 0 = center, no DBC scaling */
+/** @verifies SWR-CVC-017 — TX sends steer=center (0 deg) in SAFE_STOP when the wheel was centred */
 void test_TX_steer_center_in_safe_stop(void)
 {
     mock_vehicle_state = CVC_STATE_SAFE_STOP;
@@ -723,6 +820,12 @@ int main(void)
     RUN_TEST(test_ScSilent_not_counted_before_first_frame);
 
     /* SWR-CVC-017: State-gated TX (safe-state actuation) */
+    RUN_TEST(test_Brake_release_rate);
+    RUN_TEST(test_Brake_rising_request_is_not_limited);
+    RUN_TEST(test_Brake_request_is_clamped);
+    RUN_TEST(test_Arbitration_in_every_state);
+    RUN_TEST(test_Safe_state_wins_over_the_driver);
+    RUN_TEST(test_TX_steer_is_the_shaped_angle);
     RUN_TEST(test_TX_brake_zero_in_run_state);
     RUN_TEST(test_TX_brake_max_in_init);
     RUN_TEST(test_TX_brake_zero_in_every_driving_state);

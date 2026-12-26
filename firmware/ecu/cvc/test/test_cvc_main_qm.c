@@ -12,8 +12,10 @@
 #undef main
 /* the RTE table declares these without their arguments; it does not call them */
 #define Swc_Pedal_Init Rte_Unused_Swc_Pedal_Init
+#define Swc_DriverInput_Init Rte_Unused_Swc_DriverInput_Init
 #include "../cfg/Rte_Cfg_Cvc.c"
 #undef Swc_Pedal_Init
+#undef Swc_DriverInput_Init
 #include "cvc_dem_bus.h"
 
 static jmp_buf main_loop_reached;
@@ -169,6 +171,7 @@ void test_every_reported_event_has_its_own_code(void)
         CVC_DTC_ESTOP_ACTIVATED, CVC_DTC_BATT_UNDERVOLT, CVC_DTC_SELF_TEST_FAIL, CVC_DTC_DISPLAY_COMM,
         CVC_DTC_NVM_CRC_FAIL, CVC_DTC_CREEP_FAULT, CVC_DTC_MOTOR_CUTOFF_RX, CVC_DTC_BRAKE_FAULT_RX,
         CVC_DTC_STEERING_FAULT_RX, CVC_DTC_DRIVE_LOST, CVC_DTC_WATCHDOG_FAULT,
+        CVC_DTC_STEER_INPUT, CVC_DTC_BRAKE_INPUT,
         CVC_DTC_COMM_FZC_TIMEOUT, CVC_DTC_COMM_RZC_TIMEOUT
     };
     uint8 i;
@@ -291,6 +294,8 @@ void Swc_Heartbeat_Init(void) {  }
 void Swc_Heartbeat_MainFunction(void) {  }
 void Swc_Pedal_Init(const Swc_Pedal_ConfigType *a0) { (void)a0; }
 void Swc_Pedal_MainFunction(void) {  }
+void Swc_DriverInput_Init(const Swc_DriverInput_ConfigType *a0) { (void)a0; }
+void Swc_DriverInput_MainFunction(void) {  }
 void Swc_VehicleState_Init(void) {  }
 void Swc_VehicleState_MainFunction(void) {  }
 void Swc_VehicleState_OnEvent(uint8 a0) { (void)a0; }

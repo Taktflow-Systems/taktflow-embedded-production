@@ -45,6 +45,7 @@ typedef uint8           Std_ReturnType;
 #define CVC_SIG_TORQUE_REQUEST_DIRECTION   167u
 #define CVC_SIG_MOTOR_CUTOFF       28u
 #define CVC_SIG_OBSTACLE_ZONE      95u
+#define CVC_SIG_DRIVER_INPUT_BRAKE_REQUEST  69u
 #define CVC_LIDAR_ZONE_BRAKING     2u
 #define CVC_COM_RX_LIDAR_DISTANCE 10u
 
@@ -426,6 +427,32 @@ void test_Torque_needs_release_after_stop(void)
         run_cycles(8192u, 8192u, 250u);
         TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
     }
+}
+
+/** @verifies SWR-CVC-040, TSR-059 - more than 10 percent brake takes the torque in the same cycle, 10 does not */
+void test_Driver_brake_cuts_the_torque(void)
+{
+    run_cycles(8192u, 8192u, 250u);
+    mock_rte_signals[CVC_SIG_DRIVER_INPUT_BRAKE_REQUEST] = 10u;
+    run_cycles(8192u, 8192u, 5u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
+    mock_rte_signals[CVC_SIG_DRIVER_INPUT_BRAKE_REQUEST] = 11u;
+    run_cycles(8192u, 8192u, 1u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+}
+
+/** @verifies SWR-CVC-040, TSR-059 - D9: the torque returns only after the accelerator was released once */
+void test_Torque_needs_release_after_driver_brake(void)
+{
+    run_cycles(8192u, 8192u, 250u);
+    mock_rte_signals[CVC_SIG_DRIVER_INPUT_BRAKE_REQUEST] = 50u;
+    run_cycles(8192u, 8192u, 5u);
+    mock_rte_signals[CVC_SIG_DRIVER_INPUT_BRAKE_REQUEST] = 0u;
+    run_cycles(8192u, 8192u, 300u);
+    TEST_ASSERT_EQUAL_UINT32(0u, mock_rte_signals[CVC_SIG_TORQUE_REQUEST]);
+    run_cycles(100u, 100u, 1u);
+    run_cycles(8192u, 8192u, 250u);
+    TEST_ASSERT_TRUE(mock_rte_signals[CVC_SIG_TORQUE_REQUEST] > 10u);
 }
 
 /** @verifies SD-19 - a release during the stop counts, a new press during the stop takes it back */
@@ -1231,6 +1258,8 @@ int main(void)
     RUN_TEST(test_Obstacle_zone_takes_the_torque);
     RUN_TEST(test_Cutoff_request_takes_the_torque);
     RUN_TEST(test_Torque_ramps_after_obstacle);
+    RUN_TEST(test_Driver_brake_cuts_the_torque);
+    RUN_TEST(test_Torque_needs_release_after_driver_brake);
     RUN_TEST(test_Obstacle_zone_survives_a_lost_message);
     RUN_TEST(test_Torque_needs_release_after_stop);
     RUN_TEST(test_Release_during_stop);

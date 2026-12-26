@@ -64,7 +64,9 @@
 #define CVC_EVT_THERMAL_STOP       19u
 #define CVC_EVT_LIDAR_FAULT        20u
 #define CVC_EVT_DRIVE_LOST         21u
-#define CVC_EVT_COUNT              22u
+#define CVC_EVT_INPUT_DEGRADED     22u
+#define CVC_EVT_INPUT_FAULT        23u
+#define CVC_EVT_COUNT              24u
 #define CVC_STATE_INVALID          0xFFu
 
 /* Fault latching (from Cvc_App.h) */
@@ -1098,6 +1100,10 @@ void test_later_events_every_state(void)
         { CVC_EVT_LIDAR_FAULT,  { CVC_STATE_INIT, CVC_STATE_DEGRADED, CVC_STATE_DEGRADED, CVC_STATE_LIMP,
                                   CVC_STATE_SAFE_STOP, CVC_STATE_SHUTDOWN } },
         { CVC_EVT_DRIVE_LOST,   { CVC_STATE_INIT, CVC_STATE_SAFE_STOP, CVC_STATE_SAFE_STOP, CVC_STATE_SAFE_STOP,
+                                  CVC_STATE_SAFE_STOP, CVC_STATE_SHUTDOWN } },
+        { CVC_EVT_INPUT_DEGRADED, { CVC_STATE_INIT, CVC_STATE_DEGRADED, CVC_STATE_DEGRADED, CVC_STATE_LIMP,
+                                    CVC_STATE_SAFE_STOP, CVC_STATE_SHUTDOWN } },
+        { CVC_EVT_INPUT_FAULT,  { CVC_STATE_INIT, CVC_STATE_SAFE_STOP, CVC_STATE_SAFE_STOP, CVC_STATE_SAFE_STOP,
                                   CVC_STATE_SAFE_STOP, CVC_STATE_SHUTDOWN } },
     };
     uint8 r;
