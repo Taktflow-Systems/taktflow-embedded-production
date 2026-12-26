@@ -407,13 +407,12 @@ jobs:
             firmware/lib/vendor/unity/unity.c
           ./test_rte
 
-  # -------------------------------------------------------------------
-  # Traceability Matrix (non-blocking, generates report)
-  # -------------------------------------------------------------------
-
       - name: Build and run the BSW integration tests (11 programs)
         run: make -C test/framework -j4 test
 
+  # -------------------------------------------------------------------
+  # Traceability Matrix (non-blocking, generates report)
+  # -------------------------------------------------------------------
   traceability:
     name: Traceability Matrix
     runs-on: ubuntu-latest
