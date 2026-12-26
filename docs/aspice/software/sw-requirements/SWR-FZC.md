@@ -77,7 +77,9 @@ The FZC software shall read the steering AS5048A angle sensor via SPI1 every 10 
 - **Verification method**: Unit test + SIL + fault injection
 - **Status**: draft
 
-The FZC software shall compare the commanded steering angle (received from CVC via CAN ID 0x201) with the measured steering angle (from AS5048A) every 10 ms. The software shall maintain a debounce counter that increments when |commanded - measured| exceeds 5 degrees and resets when within threshold. When the counter reaches 5 (50 ms), the software shall declare a steering position fault and initiate return-to-center (SWR-FZC-004).
+The FZC software shall compare the commanded steering angle (received from CVC via CAN ID 0x102) with the measured steering angle (from AS5048A) every 10 ms. The software shall maintain a debounce counter that increments when |commanded - measured| exceeds 5 degrees and resets when within threshold. When the counter reaches 5 (50 ms), the software shall declare a steering position fault and initiate return-to-center (SWR-FZC-004).
+
+**Changed 2026-12-26 (XP-51)**: command ID 0x102 (was 0x201). Review of the new text by the safety owner is open.
 
 ---
 
@@ -144,6 +146,8 @@ If return-to-center fails (200 ms timeout without reaching center), the FZC soft
 
 The FZC software shall apply rate limiting to the steering angle command before converting to PWM. Each 10 ms cycle, the maximum permitted change shall be 0.3 degrees (30 degrees/second * 0.01 s). If the delta between the new command and the current position exceeds 0.3 degrees, the software shall clamp the output to current_position +/- 0.3 degrees. The software shall also clamp the absolute angle to -43 to +43 degrees (2-degree margin from mechanical stops at +/-45 degrees).
 
+**Changed 2026-12-26 (XP-51)**: the received command (CAN 0x102) is in 0.01 deg. The rate limit of the FZC is unchanged; the CVC limits both directions (TSR-057). Review of the new text by the safety owner is open.
+
 ---
 
 ### SWR-FZC-008: Steering Servo PWM Output
@@ -202,9 +206,11 @@ Upon brake system fault detection (PWM mismatch or servo non-response), the FZC 
 - **Verification method**: SIL + fault injection
 - **Status**: draft
 
-The FZC software shall maintain a timestamp of the last valid brake command CAN message reception (CAN ID 0x200, passing E2E check). If the elapsed time since the last valid message exceeds 100 ms, the software shall command maximum braking (100%, 2.0 ms pulse on TIM2). The auto-brake state shall be latching: release requires 5 consecutive valid CAN brake commands from the CVC with sequential E2E alive counters, confirming stable communication recovery. From initialization, and after the latch was released, until the next valid brake command the software shall command maximum braking without reporting a fault.
+The FZC software shall maintain a timestamp of the last valid brake command CAN message reception (CAN ID 0x103, passing E2E check; loss judged by the `Com` reception status, not by the success of an RTE read; an invalid frame does not change the applied value and three failed E2E checks in a row start the timeout reaction). If the elapsed time since the last valid message exceeds 100 ms, the software shall command maximum braking (100%, 2.0 ms pulse on TIM2). The auto-brake state shall be latching: release requires 5 consecutive valid CAN brake commands from the CVC with sequential E2E alive counters, confirming stable communication recovery. From initialization, and after the latch was released, until the next valid brake command the software shall command maximum braking without reporting a fault.
 
 **Changed 2026-12-26 (SD-42)**: the timeout began only with the first command. Review of the new text by the safety owner is open.
+
+**Changed 2026-12-26 (XP-51)**: command ID 0x103 (was 0x200); reception status and invalid frames. Review of the new text by the safety owner is open.
 
 ---
 
@@ -488,10 +494,12 @@ The FZC software shall receive and process the following CAN messages:
 |--------|--------|---------|--------|--------------|
 | 0x001 | CVC | E-stop broadcast | 10 ms (when active) | Apply max brake + center steering |
 | 0x100 | CVC | Vehicle state + torque request | 10 ms | SAFE_STOP assumed |
-| 0x200 | CVC | Brake command | 10 ms | Auto-brake (100%) after 100 ms timeout |
-| 0x201 | CVC | Steering command | 10 ms | Return-to-center after 100 ms timeout |
+| 0x103 | CVC | Brake command | 10 ms | Auto-brake (100%) after 100 ms timeout |
+| 0x102 | CVC | Steering command | 10 ms | Return-to-center after 100 ms timeout |
 
 Each received message shall be validated via E2E check before processing.
+
+**Changed 2026-12-26 (XP-51)**: brake command 0x103 and steering command 0x102 (were 0x200 and 0x201). Review of the new text by the safety owner is open.
 
 ---
 
@@ -532,7 +540,7 @@ Event-driven messages shall be transmitted within 10 ms of the triggering event.
 - **Verification method**: SIL + fault injection
 - **Status**: draft
 
-The FZC software shall maintain a timestamp of the last valid steering command CAN message reception (CAN ID 0x201, passing E2E check). If the elapsed time since the last valid message exceeds 100 ms, the software shall initiate return-to-center (SWR-FZC-004) and set the steering to local control mode (CAN commands ignored until 5 consecutive valid messages received). This provides fail-safe steering behavior independent of CAN communication.
+The FZC software shall maintain a timestamp of the last valid steering command CAN message reception (CAN ID 0x102, passing E2E check; loss judged by the `Com` reception status, not by the success of an RTE read; an invalid frame does not change the applied value and three failed E2E checks in a row start the timeout reaction). If the elapsed time since the last valid message exceeds 100 ms, the software shall initiate return-to-center (SWR-FZC-004) and set the steering to local control mode (CAN commands ignored until 5 consecutive valid messages received). This provides fail-safe steering behavior independent of CAN communication.
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-SWR-FZC-028 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Steering command timeout requirement SWR-FZC-028 is correctly ASIL D. The 100 ms timeout threshold matches the brake command timeout in SWR-FZC-011, providing consistent CAN timeout behavior across FZC actuators. The return-to-center action on timeout is the correct fail-safe for steering. The local control mode with 5-consecutive-valid-messages recovery requirement mirrors the auto-brake release logic, ensuring stable communication is confirmed before returning to CVC control. This provides a defense-in-depth layer beyond E2E protection. Traces to SYS-010 and SYS-034 are appropriate; no TSR/SSR traces are listed, which could be an intentional omission for a derived functional requirement.

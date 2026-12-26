@@ -371,6 +371,8 @@ The FZC shall limit the rate of change of the steering angle command to a maximu
 
 **Rationale**: Rate limiting prevents sudden steering inputs from CAN corruption or software faults. The angle clamp prevents the servo from reaching mechanical end stops, avoiding stalling and overheating.
 
+**Changed 2026-12-26 (XP-51)**: the steering angle command (CAN 0x102) is in 0.01 deg. The FZC rate limit stays as it is; the CVC limits the rate in both directions (TSR-057). Review of the new text by the safety owner is open.
+
 <!-- HITL-LOCK START:COMMENT-BLOCK-TSR014 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Requirement specifies steering rate limiting (30 deg/s, 0.3 deg per 10 ms cycle) and mechanical range clamping (-43 to +43 deg with 2-degree margin from stops). ASIL C is appropriate for FSR-008/SG-003. The 0.3 deg/cycle calculation is arithmetically correct (30 * 0.01). The mechanical stop margin prevents servo stalling and overheating. Traces down to SSR-FZC-007 are consistent. Note that the 30 deg/s rate limit here matches the return-to-center rate in TSR-012, which is good for consistency but means the return-to-center maneuver operates at the maximum allowed rate with zero margin.
 <!-- HITL-LOCK END:COMMENT-BLOCK-TSR014 -->
@@ -430,9 +432,11 @@ Upon detection of a brake system fault (PWM mismatch per TSR-015, or loss of bra
 - **Verification method**: Test (SIL + fault injection)
 - **Status**: draft
 
-The FZC shall maintain a timeout counter for the brake command CAN message from the CVC (CAN ID 0x200). If no valid brake command (passing E2E verification with correct data ID, sequential alive counter, and valid CRC-8) is received within 100 ms, the FZC shall autonomously command maximum braking force (100% brake servo, 2.0 ms pulse width). The auto-brake shall remain applied until the CVC re-establishes valid CAN communication and explicitly sends a brake release command with E2E protection. The auto-brake state shall be latching: a single valid CAN message shall not release auto-brake; the CVC must send 5 consecutive valid brake commands to confirm communication recovery. From its start until the first valid brake command the FZC shall command maximum braking force; this is not a fault and ends with that command.
+The FZC shall maintain a timeout counter for the brake command CAN message from the CVC (CAN ID 0x103). The loss is judged by the reception status of `Com`, not by the success of an RTE read. An invalid frame shall not change the applied brake value; the timeout reaction applies, and three failed E2E checks in a row start it at once. If no valid brake command (passing E2E verification with correct data ID, sequential alive counter, and valid CRC-8) is received within 100 ms, the FZC shall autonomously command maximum braking force (100% brake servo, 2.0 ms pulse width). The auto-brake shall remain applied until the CVC re-establishes valid CAN communication and explicitly sends a brake release command with E2E protection. The auto-brake state shall be latching: a single valid CAN message shall not release auto-brake; the CVC must send 5 consecutive valid brake commands to confirm communication recovery. From its start until the first valid brake command the FZC shall command maximum braking force; this is not a fault and ends with that command.
 
 **Changed 2026-12-26 (SD-42)**: the timeout began only with the first command. Review of the new text by the safety owner is open.
+
+**Changed 2026-12-26 (XP-51)**: command ID 0x103 (was 0x200, which is Steering_Status); loss by reception status; an invalid frame holds the applied value. Review of the new text by the safety owner is open.
 
 **Rationale**: The 100 ms timeout is a tradeoff between false trigger avoidance (normal CAN jitter is under 20 ms) and timely response to CAN loss. The 5-message recovery requirement prevents a single lucky message from releasing auto-brake during intermittent bus failure.
 
@@ -1328,6 +1332,129 @@ This cross-plausibility check detects hardware faults in the motor driver (e.g.,
 
 ---
 
+### 4.12 Driver Input Domain (SG-003, SG-004, SG-005)
+
+---
+
+#### TSR-053: CVC Acquisition and Check of the Driver Input
+
+- **ASIL**: D
+- **Traces up**: FSR-027, FSR-028 (SG-003, SG-004)
+- **Traces down**: SSR-CVC-036, SSR-CVC-037
+- **Allocated to**: CVC
+- **Verification method**: Test (unit test + SIL + fault injection)
+- **Status**: draft
+
+The CVC shall sample both steering channels and both brake channels every 10 ms. A read failure, a value outside the calibrated range, a signal frozen beyond the stuck criterion (not more than the noise band for 1 s while the other channel moves by five bands), or a difference of more than 5 deg (steering) or 5 percent (brake) for 2 samples shall mark that input invalid. A confirmed fault stays until a restart. The status values are: 0 ok, 1 not confirmed, 2 one brake sensor lost or the two disagree (DEGRADED), 3 fault (SAFE_STOP). A status other than 0 blocks the start from INIT (SD-14). A board without the four sensors is built with `CVC_DRIVER_INPUT_FITTED` FALSE: wheel centred, brake released, no fault. The CVC reports request and status of both inputs on CAN 0x104 (`Driver_Input`, QM, display and test only).
+
+**Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
+
+**Rationale**: Two channels and a comparison find a single sensor fault before it moves the vehicle.
+
+---
+
+#### TSR-054: Reaction to an Invalid Steering Input
+
+- **ASIL**: D
+- **Traces up**: FSR-027 (SG-003)
+- **Traces down**: SSR-CVC-037
+- **Allocated to**: CVC
+- **Verification method**: Test (unit test + SIL + fault injection)
+- **Status**: draft
+
+With an invalid steering input the CVC shall hold the last valid angle, set the trouble code 0x00D006 and enter SAFE_STOP within 100 ms of the first faulty sample. The fault stays until a restart.
+
+**Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
+
+**Rationale**: A held angle does not turn a vehicle in a turn straight. A restart is the only proof that the input works again.
+
+---
+
+#### TSR-055: Reaction to an Invalid Brake Input
+
+- **ASIL**: D
+- **Traces up**: FSR-028 (SG-004, SG-005)
+- **Traces down**: SSR-CVC-037
+- **Allocated to**: CVC
+- **Verification method**: Test (unit test + SIL + fault injection)
+- **Status**: draft
+
+With disagreeing brake channels the CVC shall use the higher of the two plausible values and enter DEGRADED; a single differing sample holds the last value. With no plausible channel it shall enter SAFE_STOP (brake 100, torque 0). It shall set the trouble code 0x00E206. The reaction shall be on the bus within 50 ms of the first faulty sample. A confirmed fault stays until a restart.
+
+**Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
+
+**Rationale**: Losing the brake is ASIL D, braking too much is ASIL A, so the higher value counts (D4).
+
+---
+
+#### TSR-056: Steering Angle Limit by Speed and State
+
+- **ASIL**: C
+- **Traces up**: FSR-027 (SG-003)
+- **Traces down**: SSR-CVC-038
+- **Allocated to**: CVC
+- **Verification method**: Test (unit test + SIL)
+- **Status**: draft
+
+The CVC shall limit the steering command to 43 deg up to 1.0 m/s, falling linearly to 15 deg at 3.35 m/s (calibratable), and to 15 deg in LIMP. A missing or stale speed counts as 3.35 m/s.
+
+**Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
+
+**Rationale**: Full lock at speed is unsafe. The speed table is a calibration value.
+
+---
+
+#### TSR-057: Steering Command Rate
+
+- **ASIL**: C
+- **Traces up**: FSR-027 (SG-003)
+- **Traces down**: SSR-CVC-038
+- **Allocated to**: CVC
+- **Verification method**: Test (unit test + SIL)
+- **Status**: draft
+
+The CVC shall change the steering command by at most 30 deg/s in RUN, 15 deg/s in DEGRADED and 7.5 deg/s in LIMP, in both directions, also towards the centre. A tighter limit after a state or speed change is reached at that rate. In INIT the command is 0 deg. In SAFE_STOP and SHUTDOWN the command holds while the vehicle moves (30 rpm or more, or speed unknown) and goes to the centre at standstill, at 30 deg/s.
+
+**Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
+
+**Rationale**: The FZC has no rate limit towards the centre. A jump leaves the servo behind and reads as a steering fault.
+
+---
+
+#### TSR-058: Brake Demand Arbitration
+
+- **ASIL**: D
+- **Traces up**: FSR-028, FSR-029 (SG-004)
+- **Traces down**: SSR-CVC-039
+- **Allocated to**: CVC
+- **Verification method**: Test (unit test + SIL)
+- **Status**: draft
+
+The brake command (CAN 0x103) shall be the maximum of the driver request and the safe-state demand (100 percent in INIT, SAFE_STOP and SHUTDOWN, SD-41). A rising brake request is never limited. The release is limited to 2 percent per 10 ms (200 percent per second, the speed of the servo).
+
+**Changed 2026-12-26 (XP-51)**: new requirement. The release limit is an addition to the plan: a pumped pedal would start the travel check of the FZC again and hide a stuck servo (finding R43 of `docs/platform/reports/drive-chain.md`). Review of the new text by the safety owner is open.
+
+**Rationale**: The driver can never lower a safe-state demand, and a driver can always brake harder at once.
+
+---
+
+#### TSR-059: Torque Inhibit While Braking
+
+- **ASIL**: B
+- **Traces up**: FSR-030 (SG-004)
+- **Traces down**: SSR-CVC-040
+- **Allocated to**: CVC
+- **Verification method**: Test (unit test + SIL)
+- **Status**: draft
+
+While the driver brake request is above 10 percent the CVC shall send torque request 0. Torque returns only after the accelerator was released once.
+
+**Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
+
+**Rationale**: No surprise start when the brake is released (D9).
+
+---
+
 ## 5. Requirements Traceability Summary
 
 ### 5.1 FSR to TSR Mapping
@@ -1360,12 +1487,16 @@ This cross-plausibility check detects hardware faults in the motor driver (e.g.,
 | FSR-024 | D | TSR-046, TSR-047 |
 | FSR-025 | D | TSR-048, TSR-049 |
 | FSR-026 | D | TSR-052 |
+| FSR-027 | D | TSR-053, TSR-054, TSR-056, TSR-057 |
+| FSR-028 | D | TSR-053, TSR-055, TSR-058 |
+| FSR-029 | D | TSR-058 |
+| FSR-030 | B | TSR-059 |
 
 ### 5.2 TSR to ECU Allocation Summary
 
 | ECU | TSRs Allocated |
 |-----|---------------|
-| CVC (STM32G474RE) | TSR-001, TSR-002, TSR-003, TSR-004, TSR-022, TSR-023, TSR-024, TSR-025, TSR-026, TSR-031, TSR-033, TSR-034, TSR-035, TSR-036, TSR-037, TSR-038, TSR-039, TSR-043, TSR-046, TSR-047 |
+| CVC (STM32G474RE) | TSR-001, TSR-002, TSR-003, TSR-004, TSR-022, TSR-023, TSR-024, TSR-025, TSR-026, TSR-031, TSR-033, TSR-034, TSR-035, TSR-036, TSR-037, TSR-038, TSR-039, TSR-043, TSR-046, TSR-047, TSR-053, TSR-054, TSR-055, TSR-056, TSR-057, TSR-058, TSR-059 |
 | FZC (STM32G474RE) | TSR-010, TSR-011, TSR-012, TSR-013, TSR-014, TSR-015, TSR-016, TSR-017, TSR-018, TSR-019, TSR-020, TSR-021, TSR-022, TSR-023, TSR-024, TSR-025, TSR-026, TSR-031, TSR-038, TSR-044, TSR-046, TSR-047, TSR-048 |
 | RZC (STM32G474RE) | TSR-005, TSR-006, TSR-007, TSR-008, TSR-009, TSR-022, TSR-023, TSR-024, TSR-025, TSR-026, TSR-031, TSR-038, TSR-040, TSR-046, TSR-047 |
 | SC (TMS570LC43x) | TSR-022, TSR-024, TSR-027, TSR-028, TSR-029, TSR-030, TSR-031, TSR-038, TSR-041, TSR-042, TSR-045, TSR-046, TSR-049, TSR-050, TSR-051, TSR-052 |
@@ -1374,11 +1505,11 @@ This cross-plausibility check detects hardware faults in the motor driver (e.g.,
 
 | ASIL | Count | TSRs |
 |------|-------|------|
-| D | 27 | TSR-001, TSR-002, TSR-003, TSR-004, TSR-005, TSR-010, TSR-011, TSR-012, TSR-013, TSR-015, TSR-016, TSR-017, TSR-022, TSR-023, TSR-024, TSR-028, TSR-029, TSR-030, TSR-031, TSR-032, TSR-035, TSR-036, TSR-037, TSR-046, TSR-047, TSR-048, TSR-049, TSR-052 |
-| C | 17 | TSR-007, TSR-014, TSR-018, TSR-019, TSR-020, TSR-021, TSR-025, TSR-026, TSR-027, TSR-038, TSR-039, TSR-040, TSR-041, TSR-042, TSR-045, TSR-050, TSR-051 |
-| B | 4 | TSR-033, TSR-034, TSR-043, TSR-044 |
+| D | 31 | TSR-053, TSR-054, TSR-055, TSR-058, TSR-001, TSR-002, TSR-003, TSR-004, TSR-005, TSR-010, TSR-011, TSR-012, TSR-013, TSR-015, TSR-016, TSR-017, TSR-022, TSR-023, TSR-024, TSR-028, TSR-029, TSR-030, TSR-031, TSR-032, TSR-035, TSR-036, TSR-037, TSR-046, TSR-047, TSR-048, TSR-049, TSR-052 |
+| C | 19 | TSR-007, TSR-014, TSR-018, TSR-019, TSR-020, TSR-021, TSR-025, TSR-026, TSR-027, TSR-038, TSR-039, TSR-040, TSR-041, TSR-042, TSR-045, TSR-050, TSR-051, TSR-056, TSR-057 |
+| B | 5 | TSR-033, TSR-034, TSR-043, TSR-044, TSR-059 |
 | A | 4 | TSR-006, TSR-008, TSR-009 |
-| **Total** | **52** | |
+| **Total** | **59** | |
 
 ## 6. Open Items and Assumptions
 

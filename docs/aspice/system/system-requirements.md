@@ -295,6 +295,21 @@ The system shall limit the steering angle command rate of change to a maximum of
 
 ---
 
+### SYS-057: Driver Steering Input
+
+- **Traces up**: STK-006
+- **Traces down**: TSR-053, TSR-054, TSR-056, TSR-057, SWR-CVC-036, SWR-CVC-037, SWR-CVC-038, SWR-CVC-039
+- **Safety relevance**: ASIL D
+- **Verification method**: Test
+- **Verification criteria**: A steering wheel position of +20 deg at standstill in RUN gives a steering command of 20.00 deg on CAN 0x102. A difference of more than 5 deg between the two channels for 2 samples gives SAFE_STOP within 100 ms.
+- **Status**: draft
+
+The system shall read the driver's steering wheel angle with two independent channels and derive the steering command from it, limited by speed and vehicle state. In SAFE_STOP and SHUTDOWN the driver input shall be ignored.
+
+**Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
+
+---
+
 ## 6. Functional System Requirements — Braking
 
 ### SYS-014: Brake Command Reception and Servo Control
@@ -362,6 +377,21 @@ The system shall trigger emergency braking when the lidar sensor reports an obst
 <!-- HITL-LOCK START:COMMENT-BLOCK-SYS017 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-26:** ASIL C is appropriate -- emergency braking from obstacle detection is an additional safety layer beyond operator-commanded braking (SYS-014, ASIL D) and auto-brake on CAN loss (SYS-016, ASIL D). The TFMini-S is a consumer-grade sensor, so ASIL C is the ceiling without redundancy. **Why:** The 20 cm threshold with 30 ms response is achievable given the 100 Hz lidar update rate. **Tradeoff:** Single forward-facing lidar provides no lateral or rear coverage; multi-sensor fusion would improve safety but exceeds platform scope. **Alternative:** Ultrasonic backup sensor would provide diverse redundancy, but TFMini-S plausibility checking (SYS-020) provides adequate fault detection at ASIL C.
 <!-- HITL-LOCK END:COMMENT-BLOCK-SYS017 -->
+
+---
+
+### SYS-058: Driver Service Brake Input
+
+- **Traces up**: STK-007
+- **Traces down**: TSR-053, TSR-055, TSR-058, TSR-059, SWR-CVC-036, SWR-CVC-037, SWR-CVC-039, SWR-CVC-040
+- **Safety relevance**: ASIL D
+- **Verification method**: Test
+- **Verification criteria**: A brake position of 40 percent in RUN gives a brake command of at least 40 percent on CAN 0x103 within 50 ms and torque request 0. One lost brake channel gives DEGRADED, two give SAFE_STOP, within 50 ms.
+- **Status**: draft
+
+The system shall read the driver's service brake with two independent channels and derive the brake command from it. A safe-state demand shall have priority. While the driver brakes the system shall request no drive torque.
+
+**Changed 2026-12-26 (XP-51)**: new requirement. Review of the new text by the safety owner is open.
 
 ---
 
@@ -1061,8 +1091,8 @@ The following matrix provides complete bidirectional traceability from stakehold
 | STK-003 | SYS-030, SYS-032 |
 | STK-004 | SYS-025, SYS-026 |
 | STK-005 | SYS-001, SYS-002, SYS-003, SYS-004, SYS-005, SYS-006, SYS-007, SYS-008, SYS-009, SYS-029, SYS-030, SYS-047, SYS-049, SYS-050 |
-| STK-006 | SYS-010, SYS-011, SYS-012, SYS-013, SYS-029, SYS-030, SYS-047, SYS-050 |
-| STK-007 | SYS-014, SYS-015, SYS-016, SYS-017, SYS-029, SYS-030, SYS-050 |
+| STK-006 | SYS-010, SYS-011, SYS-012, SYS-013, SYS-029, SYS-030, SYS-047, SYS-050, SYS-057 |
+| STK-007 | SYS-014, SYS-015, SYS-016, SYS-017, SYS-029, SYS-030, SYS-050, SYS-058 |
 | STK-008 | SYS-017, SYS-018, SYS-019, SYS-020, SYS-048 |
 | STK-009 | SYS-021, SYS-022, SYS-023, SYS-024, SYS-025, SYS-026, SYS-027, SYS-034, SYS-046 |
 | STK-010 | SYS-028 |
@@ -1149,13 +1179,15 @@ The following matrix provides complete bidirectional traceability from stakehold
 | SYS-054 | STK-021 |
 | SYS-055 | STK-001, STK-002, STK-028, STK-029, STK-031 |
 | SYS-056 | STK-032 |
+| SYS-057 | STK-006 |
+| SYS-058 | STK-007 |
 
 ### 18.2 Traceability Completeness Check
 
 | Check | Result |
 |-------|--------|
 | All 32 STK requirements trace to at least one SYS? | YES — 31 of 32 trace directly. STK-027 is a process requirement (build/demo) addressed by project infrastructure, not a system requirement. |
-| All 56 SYS requirements trace to at least one STK? | YES — every SYS-NNN has at least one STK parent. |
+| All 58 SYS requirements trace to at least one STK? | YES — every SYS-NNN has at least one STK parent. |
 | No orphan SYS requirements (no STK parent)? | YES — 0 orphans. |
 | No orphan STK requirements (no SYS child)? | YES — 0 orphans (STK-027 acknowledged as process scope). |
 
@@ -1168,8 +1200,8 @@ The following matrix provides complete bidirectional traceability from stakehold
 | Category | Count | SYS Range |
 |----------|-------|-----------|
 | Drive-by-Wire | 9 | SYS-001 to SYS-009 |
-| Steering | 4 | SYS-010 to SYS-013 |
-| Braking | 4 | SYS-014 to SYS-017 |
+| Steering | 5 | SYS-010 to SYS-013, SYS-057 |
+| Braking | 5 | SYS-014 to SYS-017, SYS-058 |
 | Obstacle Detection | 3 | SYS-018 to SYS-020 |
 | Safety Monitoring | 7 | SYS-021 to SYS-027 |
 | Emergency Stop | 1 | SYS-028 |
@@ -1181,13 +1213,13 @@ The following matrix provides complete bidirectional traceability from stakehold
 | Operator Interface | 3 | SYS-044 to SYS-046 |
 | Interface | 4 | SYS-047 to SYS-050 |
 | Non-Functional | 6 | SYS-051 to SYS-056 |
-| **Total** | **56** | |
+| **Total** | **58** | |
 
 ### 19.2 By Safety Relevance
 
 | ASIL | Count | SYS IDs |
 |------|-------|---------|
-| ASIL D | 24 | SYS-001, SYS-002, SYS-003, SYS-004, SYS-010, SYS-011, SYS-012, SYS-014, SYS-015, SYS-016, SYS-024, SYS-026, SYS-027, SYS-029, SYS-030, SYS-031, SYS-032, SYS-033, SYS-047, SYS-050, SYS-051, SYS-052, SYS-053, SYS-055 |
+| ASIL D | 26 | SYS-057, SYS-058, SYS-001, SYS-002, SYS-003, SYS-004, SYS-010, SYS-011, SYS-012, SYS-014, SYS-015, SYS-016, SYS-024, SYS-026, SYS-027, SYS-029, SYS-030, SYS-031, SYS-032, SYS-033, SYS-047, SYS-050, SYS-051, SYS-052, SYS-053, SYS-055 |
 | ASIL C | 13 | SYS-007, SYS-013, SYS-017, SYS-018, SYS-019, SYS-020, SYS-021, SYS-022, SYS-023, SYS-025, SYS-034, SYS-046, SYS-048 |
 | ASIL B | 1 | SYS-028 |
 | ASIL A | 3 | SYS-005, SYS-006, SYS-049 |
@@ -1197,7 +1229,7 @@ The following matrix provides complete bidirectional traceability from stakehold
 
 | Method | Count |
 |--------|-------|
-| Test (T) | 42 |
+| Test (T) | 44 |
 | Analysis (A) | 6 |
 | Demonstration (D) | 7 |
 | Inspection (I) | 1 |

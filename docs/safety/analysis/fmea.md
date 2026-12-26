@@ -131,6 +131,12 @@ The CVC is the vehicle brain: it reads dual pedal sensors, manages the vehicle s
 | FM-CVC-010 | CVC CAN receiver (FDCAN + TJA1051T) | CAN RX failure (no messages received) | CVC cannot receive feedback from FZC (steering angle, brake status) or RZC (motor current, speed, temperature) | CVC operates blind: no feedback on actuator status. CVC cannot detect RZC/FZC faults through CAN. CVC detects RX timeout internally and transitions to DEGRADED. SC provides independent monitoring. **Impacts SG-002, SG-003, SG-004 (ASIL B-D)** | 6 | CVC internal CAN RX timeout counters (one per expected message). Alive counter staleness detection (part of E2E, SM-004). CVC self-diagnostic: if no messages received from any node for > 200 ms, CVC assumes bus failure and transitions to SAFE_STOP. | CVC transitions to SAFE_STOP on persistent RX silence. SC continues independent monitoring of all ECUs. Redundant detection: SC detects the same failure through heartbeat anomaly (CVC may send but not receive, so CVC heartbeat continues but CVC commands become stale). | RPN-010 |
 | FM-CVC-011 | CVC MCU (STM32G474RE) | Software hang (infinite loop, deadlock, stack overflow) | CVC stops executing all functions: no sensor reading, no CAN transmission, no state machine updates | All downstream ECUs lose CAN commands from CVC. FZC auto-brakes (SM-012), RZC defaults to zero torque. SC detects CVC heartbeat timeout and opens kill relay. System enters SHUTDOWN. **Impacts all safety goals** | 9 | SM-020: External watchdog (TPS3823) forces hardware reset within 1.6 seconds. SM-019: SC heartbeat monitoring detects CVC silence within 150 ms. SM-012: FZC auto-brake on CAN timeout. | Multi-layer detection: (1) External watchdog resets CVC. (2) SC detects heartbeat loss and opens kill relay. (3) FZC/RZC implement independent timeout-based safe defaults. After CVC reset: full INIT self-test before returning to RUN. DTC logged for watchdog reset cause. | RPN-011 |
 | FM-CVC-012 | CVC SPI bus (SPI1) | SPI bus failure (MISO stuck, clock lost, bus short) | Both pedal sensors become unreadable simultaneously | CVC cannot read either pedal sensor. This is equivalent to both sensors failing (common cause via shared bus). CVC detects SPI communication errors (CRC/parity error on AS5048A response, timeout). Torque request set to zero. **Impacts SG-001 (ASIL D), SG-002 (ASIL B)** | 9 | SPI transaction timeout detection (< 1 ms per transaction). AS5048A parity bit verification on every read. SM-001: Both sensors return invalid data -- plausibility check fails on invalid readings. CVC detects SPI bus error and sets torque = 0 within one control cycle (10 ms). | SPI bus failure is a single point of failure for pedal input. Mitigation: CVC detects SPI errors within 10 ms and transitions to SAFE_STOP. SC cross-plausibility (SM-003) provides independent backup. Design consideration: separate SPI buses for each sensor would eliminate this common cause (addressed in DFA CCF-002). Current design accepts this as a detectable single point. | RPN-012 |
+| FM-CVC-013 | Driver steering sensors (AS5048A x2) | One stuck, lost or offset | CVC reads a failure, a value out of range or a difference of more than 5 deg | Steering input fault, the angle holds, SAFE_STOP. **Impacts SG-003 (ASIL D)** | 7 | SM-025: read, range, stuck and difference check, two samples; stuck after 1 s of movement of the other sensor | Trouble code 0x00D006. No independent monitor (DFA CCF-007). Review of the new text is open (XP-51, 2026-12-26) | RPN-051 |
+| FM-CVC-014 | Driver steering sensors (AS5048A x2) | Both agree on a wrong value (common cause) | The check passes | The vehicle steers without the driver asking. **Violates SG-003 (ASIL D)** | 9 | None. Angle and rate limits bound the result (TSR-056, TSR-057) | Separate supply and bus for the channels (DFA-W-006) | RPN-052 |
+| FM-CVC-015 | Driver brake sensors (AS5048A x2) | One lost, stuck or the two disagree | Difference or read failure on one channel | The higher plausible value counts, DEGRADED. **Impacts SG-004 (ASIL D), SG-005 (ASIL A)** | 5 | SM-025 | Trouble code 0x00E206. A stuck high sensor keeps the brake applied | RPN-053 |
+| FM-CVC-016 | Driver brake input | Both sensors or the CVC give no or too little request | No plausible value gives SAFE_STOP; two agreeing low values pass | Loss of braking by the driver. **Violates SG-004 (ASIL D)** | 10 | SM-025 for lost sensors only; no detection of agreeing wrong values | SC does not watch the input. FZC lidar brake stays available. DFA CCF-007 | RPN-054 |
+| FM-CVC-017 | Driver brake input | Request without a driver wish (both sensors high or CVC error) | Brake demand rises | Unintended braking and torque 0. **Impacts SG-005 (ASIL A)** | 5 | SM-025 for differing sensors | Braking is the safe side against SG-004 (D4) | RPN-055 |
+| FM-CVC-018 | Arbitration or shaping (CVC software) | Wrong command sent for a correct input | No local effect | Wrong brake or steering command. **Impacts SG-003, SG-004 (ASIL D)** | 9 | Unit and SIL tests only; FZC checks the servo against the command, not against the driver | No independent monitor (DFA-W-007) | RPN-056 |
 
 ### 5.2 FZC Subsystem (Front Zone Controller -- STM32G474RE)
 
@@ -235,6 +241,8 @@ The power supply provides 12V (motor, relay, servos), 5V (lidar, Pi), and 3.3V (
 | 1 | 0 | 0% | None |
 | **Unassigned (RPN pending)** | **11** | **22%** | Severity 5-8 range, non-critical |
 
+**Note (2026-12-26, XP-51)**: the counts in 6.1 and 6.2 are of the 50 modes of version 1.0. FM-CVC-013 to FM-CVC-018 of the driver input are not counted.
+
 ### 6.3 Safety Goal Impact Summary
 
 | Safety Goal | ASIL | Failure Modes Affecting | Most Critical FM |
@@ -258,6 +266,9 @@ The following failure modes have severity >= 9 and require the highest level of 
 | FM-CVC-005 | Both pedal sensors | Agree on wrong value (CCF) | 10 | SG-001 (D) | SM-003 (SC cross-plausibility), SM-002 (overcurrent), SM-005 (kill relay) | 3 layers: SC SW (different vendor), RZC HW (BTS7960), SC HW (relay) |
 | FM-CVC-011 | CVC MCU | Software hang | 9 | All SGs | SM-020 (ext. WDT), SM-019 (SC heartbeat), SM-012 (FZC auto-brake), SM-005 (kill relay) | 4 layers: TPS3823 HW, SC SW, FZC SW, SC HW (relay) |
 | FM-CVC-012 | CVC SPI bus | Bus failure | 9 | SG-001 (D) | SM-001 (detects SPI errors), SM-003 (SC cross-plausibility), SM-005 (kill relay) | 3 layers: CVC SW, SC SW (different vendor), SC HW (relay) |
+| FM-CVC-014 | Driver steering sensors | Both agree wrong | 9 | SG-003 (D) | SM-010 and TSR-056/057 limits only | 1 layer: CVC SW |
+| FM-CVC-016 | Driver brake input | No or too little request | 10 | SG-004 (D) | SM-025 (lost sensors only) | 1 layer: CVC SW |
+| FM-CVC-018 | Arbitration and shaping | Wrong command | 9 | SG-003, SG-004 (D) | SM-026, tests | 1 layer: CVC SW |
 | FM-FZC-002 | Steering servo | Oscillation | 10 | SG-003 (D) | SM-008 (rate check), SM-009 (rate limiting), SM-010 (angle limits), SM-005 (kill relay) | 3 layers: FZC SW, FZC SW (multiple checks), SC HW (relay) |
 | FM-FZC-004 | Brake servo | Stuck | 10 | SG-004 (D) | SM-011 (brake monitoring), SM-013 (motor cutoff), SM-005 (kill relay) | 3 layers: FZC SW, CVC+RZC SW, SC HW (relay, motor only) |
 | FM-FZC-009 | FZC MCU | Software hang | 10 | SG-003, SG-004 (D) | SM-020 (ext. WDT), SM-019 (SC heartbeat), SM-005 (kill relay) | 3 layers: TPS3823 HW, SC SW, SC HW (relay) |
@@ -332,9 +343,9 @@ Occurrence (O) and Detection (D) ratings require component-specific failure rate
 |-------------|------|--------------|-------|
 | SG-001 | D | FM-CVC-001, FM-CVC-003, FM-CVC-005, FM-CVC-012, FM-RZC-001, FM-RZC-010, FM-CAN-004 | 7 |
 | SG-002 | B | FM-CVC-002, FM-RZC-002, FM-RZC-004, FM-RZC-007, FM-RZC-009 | 5 |
-| SG-003 | D | FM-FZC-001, FM-FZC-002, FM-FZC-003, FM-FZC-008, FM-FZC-009 | 5 |
-| SG-004 | D | FM-FZC-004, FM-FZC-008, FM-FZC-009 | 3 |
-| SG-005 | A | FM-FZC-005, FM-FZC-007 | 2 |
+| SG-003 | D | FM-FZC-001, FM-FZC-002, FM-FZC-003, FM-FZC-008, FM-FZC-009, FM-CVC-013, FM-CVC-014, FM-CVC-018 | 8 |
+| SG-004 | D | FM-FZC-004, FM-FZC-008, FM-FZC-009, FM-CVC-015, FM-CVC-016, FM-CVC-018 | 6 |
+| SG-005 | A | FM-FZC-005, FM-FZC-007, FM-CVC-015, FM-CVC-017 | 4 |
 | SG-006 | A | FM-RZC-003, FM-RZC-005, FM-RZC-006, FM-RZC-008, FM-PWR-004 | 5 |
 | SG-007 | C | FM-FZC-006, FM-FZC-007, FM-PWR-002 | 3 |
 | SG-008 | C | FM-CVC-006, FM-SC-001, FM-SC-002, FM-SC-003, FM-SC-004, FM-SC-005, FM-SC-006, FM-SC-007, FM-SC-008, FM-CAN-001, FM-CAN-002 | 11 |
@@ -356,6 +367,8 @@ Occurrence (O) and Detection (D) ratings require component-specific failure rate
 | SM-019 (Heartbeat monitoring) | FM-CVC-009, FM-CVC-011, FM-FZC-009, FM-RZC-010, FM-SC-001 | 5 |
 | SM-020 (External watchdog) | FM-CVC-011, FM-FZC-009, FM-RZC-010, FM-SC-008 | 4 |
 | SM-021 (Lockstep) | FM-SC-003, FM-SC-006, FM-SC-008 | 3 |
+| SM-025 (Driver input plausibility) | FM-CVC-013, FM-CVC-015, FM-CVC-016 | 3 |
+| SM-026 (Driver and safe-state arbitration) | FM-CVC-018 | 1 |
 
 ### 11.3 Cross-Reference to DFA
 

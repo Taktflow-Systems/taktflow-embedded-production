@@ -415,6 +415,32 @@ The Safety Controller provides an independent, diverse monitoring layer. Its fai
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** Section 4.9 defines the cross-cutting mechanisms SM-022 (vehicle state machine) and SM-023 (E-stop broadcast). The state machine diagram is clear and shows all valid state transitions with entry conditions. SM-022 correctly defines operational limits per state (RUN, DEGRADED, LIMP, SAFE_STOP, SHUTDOWN). SM-023 (E-stop) achieves 12 ms total response time with a high-priority CAN ID (0x001), well within the 50 ms FTTI. The E-stop being hardware interrupt-driven (GPIO PC13 with hardware debounce) provides the lowest latency detection path. The state machine coordinates with BswM on all ECUs for synchronized degradation response (described in Section 5.3), which is an important AUTOSAR-like design pattern. One observation: the state machine allows DEGRADED to transition back to NORMAL after fault clearance and a 5-second recovery timer, but LIMP cannot transition directly to NORMAL -- this asymmetry is appropriate and conservative.
 <!-- HITL-LOCK END:COMMENT-BLOCK-FSC-SEC10 -->
 
+### 4.10 Driver Steering and Service Brake (SG-003, SG-004, SG-005)
+
+**Changed 2026-12-26 (XP-51)**: new mechanisms for the driver input. Review of the new text by the safety owner is open.
+
+#### SM-025: Driver Input Plausibility
+
+- **Mechanism**: The CVC reads two sensors for the steering wheel and two for the service brake every 10 ms. Each reading is checked for read failure, range, stuck signal (no movement beyond the noise band for 1 s while the other sensor moves) and difference of the channels (5 deg, 5 percent). Two faulty samples in a row confirm a fault. A confirmed fault stays until a restart.
+- **Fault reaction**: Steering: the last valid angle holds, trouble code 0x00D006, SAFE_STOP. Brake: with one sensor lost or the two disagreeing the higher plausible value counts, trouble code 0x00E206, DEGRADED; with no plausible sensor SAFE_STOP. A faulty input blocks the start from INIT.
+- **ECU**: CVC (`Swc_DriverInput`, `Swc_VehicleState`)
+- **Not fitted**: boards without the four sensors are built with `CVC_DRIVER_INPUT_FITTED` FALSE: wheel centred, brake released, no fault.
+- **Limit**: two sensors of one type on one SPI bus and one MCU (DFA CCF-007). The Safety Controller does not watch the driver input.
+- **Traces to**: FSR-027, FSR-028
+
+#### SM-026: Arbitration of Driver and Safe-State Demand
+
+- **Mechanism**: The brake demand is the higher of the driver request and the safe-state demand (100 percent in INIT, SAFE_STOP, SHUTDOWN). A rising demand is sent at once; the release is limited to 2 percent per 10 ms, the speed of the servo. In SAFE_STOP and SHUTDOWN the driver steering is ignored: the angle holds while the vehicle moves and goes to the centre at standstill.
+- **ECU**: CVC (`Swc_CvcCom`, `Swc_DriverInput`)
+- **Traces to**: FSR-029
+- **Lidar brake path**: the gap named in the plan is closed. The FZC applies its own lidar brake request (SSR-FZC-012), on top of the CVC command.
+
+#### SM-027: Torque Inhibit While Braking
+
+- **Mechanism**: While the driver brake request is above 10 percent the CVC sends torque request 0. Torque returns only after the accelerator was released once.
+- **ECU**: CVC (`Swc_Pedal`)
+- **Traces to**: FSR-030
+
 ## 5. Warning and Degradation Concept
 
 ### 5.1 Warning Strategy
@@ -513,6 +539,9 @@ The following matrix shows which safety mechanisms are allocated to which ECU. "
 | SM-022: Vehicle state machine | P | S | S | M | SG-001 to SG-008 |
 | SM-023: E-stop broadcast | P | S | S | M | SG-001, SG-008 |
 | SM-024: Standstill torque cross-plausibility | — | — | — | P | SG-001 |
+| SM-025: Driver input plausibility | P | — | — | — | SG-003, SG-004, SG-005 |
+| SM-026: Driver and safe-state arbitration | P | S | — | — | SG-003, SG-004 |
+| SM-027: Torque inhibit while braking | P | — | — | — | SG-004 |
 
 <!-- HITL-LOCK START:COMMENT-BLOCK-FSC-SEC12 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** The safety mechanism allocation matrix (Section 6) provides a clear P/S/M assignment for all 23 safety mechanisms across the 4 ECUs. Key observations: SM-004 (CAN E2E) is correctly assigned as P to all physical ECUs and M to SC. SM-005 (kill relay) is P to SC only, which is correct for the energize-to-run pattern. SM-020 (external watchdog) is P to all physical ECUs, reflecting its per-ECU implementation. The "Safety Goals Addressed" column provides quick traceability. One observation: SM-022 (vehicle state machine) and SM-023 (E-stop) address "SG-001 to SG-008" and "SG-001, SG-008" respectively, which confirms these are cross-cutting mechanisms. The matrix correctly shows the SC as the only ECU with hardware-enforced independent safety authority (SM-005 kill relay).
@@ -548,10 +577,17 @@ The following table verifies that each safety mechanism achieves its safe state 
 | SM-022: Vehicle state machine | 10 ms | 10 ms | 20 ms | 50 ms | 30 ms | Yes |
 | SM-023: E-stop broadcast | 1 ms | 10 ms | 11 ms | 50 ms | 39 ms | Yes |
 | SM-024: Standstill cross-plausibility | 30 ms | 5 ms (relay) | 35 ms | 50 ms | 15 ms | Yes |
+| SM-025: Driver input plausibility | 20 ms | 20 ms | 40 ms | 50 ms | 10 ms | Yes (Note 5) |
+| SM-026: Driver and safe-state arbitration | 10 ms | 10 ms | 20 ms | 50 ms | 30 ms | Yes |
+| SM-027: Torque inhibit while braking | 10 ms | 10 ms | 20 ms | 50 ms | 30 ms | Yes |
 
 **Changed 2026-12-25 (SD-02, SD-11)**: rows SM-019 (140 ms to 85 ms) and SM-024 (25 ms to 35 ms). Review of the new text by the safety owner is open.
 
+**Changed 2026-12-26 (XP-51)**: rows SM-025 to SM-027. The times are from the design, not measured. Review of the new text by the safety owner is open.
+
 ### Timing Notes
+
+**Note 5 (SM-025)**: the times count from the first faulty sample. A sensor that stands still inside the 5 deg or 5 percent band is only found after 1 s of movement of the other sensor.
 
 **Note 1 — SM-003 (Cross-plausibility)**: Total time (56 ms) marginally exceeds the 50 ms FTTI for SG-001. This is acceptable because SM-003 is a tertiary defense mechanism. SM-001 (dual pedal plausibility, 30 ms) and SM-002 (overcurrent cutoff, 11 ms) provide FTTI-compliant primary and secondary coverage for SG-001. SM-003 addresses residual faults not caught by the primary mechanisms.
 

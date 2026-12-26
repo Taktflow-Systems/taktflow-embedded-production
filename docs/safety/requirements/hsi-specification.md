@@ -196,6 +196,10 @@ Region 6 provides stack overflow detection. Any access to this 256-byte guard zo
 | PA7 | SPI1_MOSI | SPI1 | AF5 | Output | CVC_SPI_MOSI | AS5048A x2 | Commands to sensors |
 | PA4 | PEDAL_CS1 | GPIO | -- | Output | CVC_CS1_N | AS5048A #1 | Active LOW, 10k pull-up |
 | PA15 | PEDAL_CS2 | GPIO | -- | Output | CVC_CS2_N | AS5048A #2 | Active LOW, 10k pull-up |
+| open | STEER_IN_CS1 | GPIO | -- | Output | open | AS5048A steering wheel #1 (SPI1) | Active LOW. No board has the sensor (XP-51) |
+| open | STEER_IN_CS2 | GPIO | -- | Output | open | AS5048A steering wheel #2 (SPI1) | Active LOW. No board has the sensor (XP-51) |
+| open | BRAKE_IN_CS1 | GPIO | -- | Output | open | AS5048A service brake #1 (SPI1) | Active LOW. No board has the sensor (XP-51) |
+| open | BRAKE_IN_CS2 | GPIO | -- | Output | open | AS5048A service brake #2 (SPI1) | Active LOW. No board has the sensor (XP-51) |
 | PA11 | FDCAN1_RX | FDCAN1 | AF9 | Input | CAN_RX | TJA1051T/3 RXD | CAN receive |
 | PA12 | FDCAN1_TX | FDCAN1 | AF9 | Output | CAN_TX | TJA1051T/3 TXD | CAN transmit |
 | PB8 | I2C1_SCL | I2C1 | AF4 | Bidir | CVC_SCL | SSD1306 OLED | 4.7k pull-up, 400 kHz |
@@ -206,6 +210,8 @@ Region 6 provides stack overflow detection. Any access to this 256-byte guard zo
 | PB1 | STATUS_LED_ALT | GPIO | -- | Output | CVC_LED2 | External green LED | 330 ohm series resistor |
 
 Note: On the Nucleo-64 board, PA5 serves double duty as the onboard LED and SPI1_SCK. For the CVC, SPI1_SCK takes priority. An external status LED on PB1 is used instead.
+
+**Changed 2026-12-26 (XP-51)**: four chip selects on SPI1 for the driver input added (four AS5048A, D1). The pins are open: no board has the sensors, and boards are built with `CVC_DRIVER_INPUT_FITTED` FALSE. The firmware uses the SPI channels 6 and 7 (steering) and 8 and 9 (brake). Review of the new text by the safety owner is open.
 
 ### 4.2 Peripheral Configuration
 

@@ -17,18 +17,20 @@ generated: "2026-03-10 21:37 UTC"
 
 ## Coverage Summary
 
-**Total requirements**: 482
+**Total requirements**: 505
+
+**Changed 2026-12-26 (XP-51)**: rows for SYS-057, SYS-058, FSR-027 to 030, TSR-053 to 059, SSR-CVC-036 to 040 and SWR-CVC-036 to 040 added by hand, because `scripts/trace-gen.py` is not in the repository. Review of the new text by the safety owner is open.
 
 | Level | Total | Traced Up | Traced Down | Tested | Coverage |
 |-------|-------|-----------|-------------|--------|----------|
 | STK | 32 | — | 25 | 23 | 78% |
-| SYS | 56 | 56 | 55 | 52 | 98% |
+| SYS | 58 | 58 | 57 | 54 | 98% |
 | SG | 8 | — | 8 | 8 | 100% |
-| FSR | 26 | 26 | 26 | 25 | 100% |
-| TSR | 52 | 52 | 52 | 50 | 100% |
-| SSR | 82 | 82 | 81 | 81 | 98% |
+| FSR | 30 | 30 | 30 | 29 | 100% |
+| TSR | 59 | 59 | 59 | 57 | 100% |
+| SSR | 87 | 87 | 86 | 86 | 99% |
 | HSR | 25 | 25 | 0 | — | 0% |
-| SWR | 201 | 199 | 0 | 187 | 93% |
+| SWR | 206 | 204 | 0 | 192 | 93% |
 
 ## Full Traceability Chains
 
@@ -646,6 +648,12 @@ generated: "2026-03-10 21:37 UTC"
 | SG-003 | FSR-007 | TSR-013 | HSR-FZC-006 | SWR-FZC-006 | — | firmware/ecu/fzc/test/test_Swc_Steeri... | — | COVERED |
 | SG-003 | FSR-007 | TSR-013 | SSR-FZC-006 | SWR-FZC-006 | — | firmware/ecu/fzc/test/test_Swc_Steeri... | — | COVERED |
 | SG-003 | FSR-008 | TSR-014 | SSR-FZC-007 | SWR-FZC-007 | — | firmware/ecu/fzc/test/test_Swc_Steeri... | — | COVERED |
+| SG-003 | FSR-027 | TSR-053 | SSR-CVC-036 | SWR-CVC-036 | firmware/ecu/cvc/src/Swc_DriverInput.c | firmware/ecu/cvc/test/test_Swc_Driver... | — | COVERED |
+| SG-003 | FSR-027 | TSR-053 | SSR-CVC-037 | SWR-CVC-037 | firmware/ecu/cvc/src/Swc_DriverInput.c | firmware/ecu/cvc/test/test_Swc_Driver... | — | COVERED |
+| SG-003 | FSR-027 | TSR-054 | SSR-CVC-037 | SWR-CVC-037 | firmware/ecu/cvc/src/Swc_DriverInput.c, ... | firmware/ecu/cvc/test/test_Swc_Driver... | — | COVERED |
+| SG-003 | FSR-027 | TSR-056 | SSR-CVC-038 | SWR-CVC-038 | firmware/ecu/cvc/src/Swc_DriverInput.c | firmware/ecu/cvc/test/test_Swc_Driver... | — | COVERED |
+| SG-003 | FSR-027 | TSR-057 | SSR-CVC-038 | SWR-CVC-038 | firmware/ecu/cvc/src/Swc_DriverInput.c | firmware/ecu/cvc/test/test_Swc_Driver... | — | COVERED |
+| SG-003 | FSR-029 | TSR-058 | SSR-CVC-039 | SWR-CVC-039 | firmware/ecu/cvc/src/Swc_CvcCom.c, ... | firmware/ecu/cvc/test/test_Swc_CvcCom... | — | COVERED |
 | SG-003 | FSR-013 | TSR-022 | HSR-CVC-004 | SWR-BSW-001 | firmware/bsw/mcal/Can/include/Can.h, ... | — | test/sil/scenarios/sil_001_... | COVERED |
 | SG-003 | FSR-013 | TSR-022 | HSR-CVC-004 | SWR-BSW-011 | firmware/bsw/ecual/CanIf/include/CanI... | test/framework/src/test_int_can_busof... | test/sil/scenarios/sil_009_... | COVERED |
 | SG-003 | FSR-013 | TSR-022 | HSR-CVC-004 | SWR-BSW-015 | firmware/bsw/services/Com/include/Com... | test/framework/src/test_int_can_busof... | test/sil/scenarios/sil_005_... | COVERED |
@@ -1189,6 +1197,12 @@ generated: "2026-03-10 21:37 UTC"
 | SG-004 | FSR-025 | TSR-016 | SSR-FZC-009 | SWR-FZC-010 | — | firmware/ecu/fzc/test/test_Swc_Brake_... | — | COVERED |
 | SG-004 | FSR-025 | TSR-048 | SSR-FZC-024 | SWR-FZC-012 | firmware/ecu/fzc/src/main.c | firmware/ecu/fzc/test/test_Swc_Brake_... | — | COVERED |
 | SG-004 | FSR-025 | TSR-049 | SSR-SC-015 | SWR-SC-024 | firmware/ecu/sc/include/sc_plausibili... | firmware/ecu/sc/test/test_sc_plausibi... | — | COVERED |
+| SG-004 | FSR-028 | TSR-053 | SSR-CVC-036 | SWR-CVC-036 | firmware/ecu/cvc/src/Swc_DriverInput.c | firmware/ecu/cvc/test/test_Swc_Driver... | — | COVERED |
+| SG-004 | FSR-028 | TSR-053 | SSR-CVC-037 | SWR-CVC-037 | firmware/ecu/cvc/src/Swc_DriverInput.c | firmware/ecu/cvc/test/test_Swc_Driver... | — | COVERED |
+| SG-004 | FSR-028 | TSR-055 | SSR-CVC-037 | SWR-CVC-037 | firmware/ecu/cvc/src/Swc_DriverInput.c, ... | firmware/ecu/cvc/test/test_Swc_Driver... | — | COVERED |
+| SG-004 | FSR-028 | TSR-058 | SSR-CVC-039 | SWR-CVC-039 | firmware/ecu/cvc/src/Swc_CvcCom.c | firmware/ecu/cvc/test/test_Swc_CvcCom... | — | COVERED |
+| SG-004 | FSR-029 | TSR-058 | SSR-CVC-039 | SWR-CVC-039 | firmware/ecu/cvc/src/Swc_CvcCom.c | firmware/ecu/cvc/test/test_Swc_CvcCom... | — | COVERED |
+| SG-004 | FSR-030 | TSR-059 | SSR-CVC-040 | SWR-CVC-040 | firmware/ecu/cvc/src/Swc_Pedal.c | firmware/ecu/cvc/test/test_Swc_Pedal_... | — | COVERED |
 | SG-005 | FSR-009 | TSR-015 | HSR-FZC-002 | SWR-FZC-009 | — | firmware/ecu/fzc/test/test_Swc_Brake_... | — | COVERED |
 | SG-005 | FSR-009 | TSR-015 | SSR-FZC-008 | SWR-FZC-009 | — | firmware/ecu/fzc/test/test_Swc_Brake_... | — | COVERED |
 | SG-005 | FSR-009 | TSR-016 | SSR-FZC-009 | SWR-FZC-010 | — | firmware/ecu/fzc/test/test_Swc_Brake_... | — | COVERED |
@@ -1441,6 +1455,7 @@ generated: "2026-03-10 21:37 UTC"
 | SG-005 | FSR-024 | TSR-047 | SSR-RZC-017 | SWR-CVC-032 | firmware/ecu/rzc/src/main.c | firmware/ecu/cvc/test/test_Swc_Schedu... | — | COVERED |
 | SG-005 | FSR-024 | TSR-047 | SSR-RZC-017 | SWR-FZC-029 | firmware/ecu/rzc/src/main.c | firmware/ecu/fzc/test/test_Swc_FzcSch... | — | COVERED |
 | SG-005 | FSR-024 | TSR-047 | SSR-RZC-017 | SWR-RZC-028 | firmware/ecu/rzc/src/main.c | firmware/ecu/rzc/test/test_Swc_RzcSch... | — | COVERED |
+| SG-005 | FSR-028 | TSR-055 | SSR-CVC-037 | SWR-CVC-037 | firmware/ecu/cvc/src/Swc_DriverInput.c | firmware/ecu/cvc/test/test_Swc_Driver... | — | COVERED |
 | SG-006 | FSR-004 | TSR-006 | HSR-RZC-001 | SWR-BSW-007 | firmware/bsw/mcal/Adc/include/Adc.h, ... | — | — | **PARTIAL** |
 | SG-006 | FSR-004 | TSR-006 | HSR-RZC-001 | SWR-BSW-014 | firmware/bsw/ecual/IoHwAb/include/IoH... | — | — | **PARTIAL** |
 | SG-006 | FSR-004 | TSR-006 | HSR-RZC-001 | SWR-BSW-019 | firmware/bsw/services/WdgM/include/Wd... | test/framework/src/test_int_heartbeat... | test/sil/scenarios/sil_003_... | COVERED |
@@ -2503,7 +2518,7 @@ generated: "2026-03-10 21:37 UTC"
 | STK-031 | Bidirectional Traceability | — | — | SYS-055 | — |
 | STK-032 | SAP QM Integration Demonstration | — | — | SYS-056 | — |
 
-### SYS (56 requirements)
+### SYS (58 requirements)
 
 | ID | Title | ASIL | Parents | Children | Tested |
 |---|---|---|---|---|---|
@@ -2563,6 +2578,8 @@ generated: "2026-03-10 21:37 UTC"
 | SYS-054 | Flash Memory Utilization | QM | STK-021 | SWR-ALL-004 | — |
 | SYS-055 | Bidirectional Traceability Chain | D | STK-031 | — | — |
 | SYS-056 | SAP QM Mock Integration | QM | STK-032 | SWR-GW-005, SWR-GW-006 | — |
+| SYS-057 | Driver Steering Input | D | STK-006 | TSR-053, TSR-054, TSR-056... | Yes |
+| SYS-058 | Driver Service Brake Input | D | STK-007 | TSR-053, TSR-055, TSR-058... | Yes |
 
 ### SG (8 requirements)
 
@@ -2577,7 +2594,7 @@ generated: "2026-03-10 21:37 UTC"
 | SG-007 | Ensure Obstacle Detection -- FTTI = 200 ms | — | — | FSR-011, FSR-012, FSR-013... | — |
 | SG-008 | Ensure Independent Safety Monitoring Availabili... | — | — | FSR-013, FSR-014, FSR-015... | — |
 
-### FSR (26 requirements)
+### FSR (30 requirements)
 
 | ID | Title | ASIL | Parents | Children | Tested |
 |---|---|---|---|---|---|
@@ -2607,8 +2624,12 @@ generated: "2026-03-10 21:37 UTC"
 | FSR-024 | Safe State Transition Within FTTI | D | SG-001, SG-002, SG-003... | TSR-046, TSR-047 | — |
 | FSR-025 | Loss of Braking Detection and Motor Cutoff | D | SG-004 | TSR-048, TSR-049, TSR-016 | — |
 | FSR-026 | Standstill Motor Current Cross-Plausibility | D | SG-001 | TSR-052, SSR-SC-018 | — |
+| FSR-027 | Driver Steering Input from Two Channels | D | SG-003 | TSR-053, TSR-054, TSR-056, TSR-057 | — |
+| FSR-028 | Driver Service Brake Input from Two Channels | D | SG-004, SG-005 | TSR-053, TSR-055, TSR-058 | — |
+| FSR-029 | Safe-State Demand Has Priority over the Driver | D | SG-003, SG-004 | TSR-058 | — |
+| FSR-030 | No Drive Torque While the Driver Brakes | B | SG-004 | TSR-059 | — |
 
-### TSR (52 requirements)
+### TSR (59 requirements)
 
 | ID | Title | ASIL | Parents | Children | Tested |
 |---|---|---|---|---|---|
@@ -2664,8 +2685,15 @@ generated: "2026-03-10 21:37 UTC"
 | TSR-050 | SC Startup Self-Test Sequence | C | FSR-016, FSR-017, SG-008 | SSR-SC-016, HSR-SC-005, SWR-SC-016... | — |
 | TSR-051 | SC Runtime Periodic Self-Test | C | FSR-017, SG-008 | SSR-SC-017, HSR-SC-005, SWR-SC-020 | — |
 | TSR-052 | SC Standstill Motor Current Cross-Plausibility | D | FSR-026, SG-001 | SSR-SC-018 | — |
+| TSR-053 | CVC Acquisition and Check of the Driver Input | D | FSR-027, FSR-028 | SSR-CVC-036, SSR-CVC-037 | — |
+| TSR-054 | Reaction to an Invalid Steering Input | D | FSR-027 | SSR-CVC-037 | — |
+| TSR-055 | Reaction to an Invalid Brake Input | D | FSR-028 | SSR-CVC-037 | — |
+| TSR-056 | Steering Angle Limit by Speed and State | C | FSR-027 | SSR-CVC-038 | — |
+| TSR-057 | Steering Command Rate | C | FSR-027 | SSR-CVC-038 | — |
+| TSR-058 | Brake Demand Arbitration | D | FSR-028, FSR-029 | SSR-CVC-039 | — |
+| TSR-059 | Torque Inhibit While Braking | B | FSR-030 | SSR-CVC-040 | — |
 
-### SSR (82 requirements)
+### SSR (87 requirements)
 
 | ID | Title | ASIL | Parents | Children | Tested |
 |---|---|---|---|---|---|
@@ -2692,6 +2720,11 @@ generated: "2026-03-10 21:37 UTC"
 | SSR-CVC-021 | CVC CAN Bus Recovery Attempt | C | TSR-039 | SWR-CVC-025 | — |
 | SSR-CVC-022 | CVC OLED Warning Display Update | B | TSR-043 | SWR-CVC-027 | — |
 | SSR-CVC-023 | CVC WCET Compliance for Safety Runnables | D | TSR-046, TSR-047 | SWR-BSW-027, SWR-CVC-032 | — |
+| SSR-CVC-036 | Driver Input Acquisition | D | TSR-053 | SWR-CVC-036 | — |
+| SSR-CVC-037 | Driver Input Plausibility and Validity | D | TSR-053, TSR-054, TSR-055 | SWR-CVC-037 | — |
+| SSR-CVC-038 | Steering Shaping | C | TSR-056, TSR-057 | SWR-CVC-038 | — |
+| SSR-CVC-039 | Arbitration of Driver and Safe State | D | TSR-058, FSR-029 | SWR-CVC-039 | — |
+| SSR-CVC-040 | Torque Inhibit While Braking | B | TSR-059 | SWR-CVC-040 | — |
 | SSR-FZC-001 | Steering Angle Sensor SPI Read | D | TSR-010 | SWR-BSW-006, SWR-FZC-001 | — |
 | SSR-FZC-002 | Steering Command-vs-Feedback Comparison | D | TSR-011 | SWR-FZC-002 | — |
 | SSR-FZC-003 | Steering Sensor Range and Rate Check | D | TSR-011 | SWR-FZC-003 | — |
@@ -2782,7 +2815,7 @@ generated: "2026-03-10 21:37 UTC"
 | HSR-SC-005 | SC TMS570LC43x Lockstep CPU Configuration | D | TSR-050, TSR-051 | — | — |
 | HSR-SC-006 | SC Power Supply Independence | D | TSR-029, TSR-030 | — | — |
 
-### SWR (201 requirements)
+### SWR (206 requirements)
 
 | ID | Title | ASIL | Parents | Children | Tested |
 |---|---|---|---|---|---|
@@ -2864,6 +2897,11 @@ generated: "2026-03-10 21:37 UTC"
 | SWR-CVC-033 | UDS Service Routing via CAN | A | SYS-037, SYS-038, SYS-039... | — | Yes |
 | SWR-CVC-034 | DTC Reporting via Dem | A | SYS-038, SYS-041 | — | Yes |
 | SWR-CVC-035 | CVC Data Identifiers (DIDs) | A | SYS-039 | — | Yes |
+| SWR-CVC-036 | Driver Input Acquisition | D | SYS-057, SYS-058, SSR-CVC-036... | — | Yes |
+| SWR-CVC-037 | Driver Input Plausibility and Reaction | D | SYS-057, SYS-058, SSR-CVC-037... | — | Yes |
+| SWR-CVC-038 | Steering Shaping | C | SYS-057, SSR-CVC-038... | — | Yes |
+| SWR-CVC-039 | Arbitration of Driver and Safe State | D | SYS-057, SYS-058, SSR-CVC-039... | — | Yes |
+| SWR-CVC-040 | Torque Inhibit While Braking | B | SYS-058, SSR-CVC-040... | — | Yes |
 | SWR-FZC-001 | Steering Angle Sensor SPI Read | D | SYS-011, SYS-047, TSR-010... | — | Yes |
 | SWR-FZC-002 | Steering Command-vs-Feedback Comparison | D | SYS-011, TSR-011, SSR-FZC-002... | — | Yes |
 | SWR-FZC-003 | Steering Sensor Range and Rate Check | D | SYS-011, TSR-011, SSR-FZC-003 | — | Yes |

@@ -225,6 +225,8 @@ The following malfunctioning behaviors are systematically derived from each item
 | MB-011 | Unintended steering movement (wrong angle command) | F-STR | FZC | CAN message corruption, FZC software logic error, or servo PWM calculation fault |
 | MB-012 | Loss of steering response (servo not responding) | F-STR | FZC | Servo mechanical failure, PWM output fault, servo power loss, or FZC software hang |
 | MB-013 | Steering angle sensor failure (no feedback) | F-STR | FZC | AS5048A SPI failure, sensor disconnection, or magnet displacement |
+| MB-028 | Steering input or its processing gives a wrong angle request (XP-51) | F-STR | CVC | Driver steering sensor offset or stuck, SPI1 error, CVC software error |
+| MB-029 | Steering input request lost or frozen (XP-51) | F-STR | CVC | Driver steering sensor stuck or disconnected, SPI1 failure, CVC software hang |
 
 ### 5.4 Braking Malfunctions (F-BRK)
 
@@ -233,6 +235,8 @@ The following malfunctioning behaviors are systematically derived from each item
 | MB-014 | Loss of braking (servo not applying force) | F-BRK | FZC | Servo mechanical failure, PWM output fault, servo power loss, or FZC software hang |
 | MB-015 | Unintended braking (brake applied without command) | F-BRK | FZC | CAN message corruption with brake command, FZC software error, servo PWM glitch |
 | MB-016 | Brake force insufficient (partial application) | F-BRK | FZC | Servo mechanical wear, linkage loosening, servo power brownout |
+| MB-030 | Brake input or its processing gives no or too little request (XP-51) | F-BRK | CVC | Driver brake sensor stuck low or lost, SPI1 failure, CVC software error |
+| MB-031 | Brake input or its processing requests braking the driver did not want (XP-51) | F-BRK | CVC | Driver brake sensor stuck high or offset, CVC software error |
 
 ### 5.5 Distance Sensing Malfunctions (F-DIST)
 
@@ -317,6 +321,28 @@ The following events extend the analysis to cover additional operational situati
 <!-- HITL-LOCK START:COMMENT-BLOCK-HARA-HE4 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** The additional hazardous events (HE-016 to HE-020) extend the analysis to cover additional operational situations and malfunctions. ASIL verification: HE-016 (S3/E3/C3 = C) is correct. HE-017 (S3/E4/C3 = D) is correct -- this is a critical finding as unintended vehicle motion from rest with pedestrians present warrants the highest ASIL. HE-018 (S2/E3/C2 = A) is correct. HE-019 (S3/E3/C3 = C) is correct. HE-020 (S3/E2/C3 = B) is correct. Note that HE-016 through HE-020 are NOT traced in the Safety Goals document (SG) Section 4, which only lists HE-001 through HE-015. This is a traceability gap -- the SG document must account for all 20 hazardous events, not just the first 15. The HARA Section 9.3 safety goals preview does reference HE-016 and HE-017 but not HE-018, HE-019, or HE-020 explicitly.
 <!-- HITL-LOCK END:COMMENT-BLOCK-HARA-HE4 -->
+
+### 6.3 Hazardous Events of the Driver Input (XP-51)
+
+The driver steers and uses the service brake through the CVC. The new malfunctions lead to these events:
+
+| Malfunction | Hazardous events | Safety goal (numbering of `safety-goals.md`) | Mechanisms (FSC) |
+|---|---|---|---|
+| MB-028 | HE-003 | SG-003 | SM-025 |
+| MB-029 | HE-004 | SG-003 | SM-025 |
+| MB-030 | HE-005 | SG-004 | SM-025, SM-026 |
+| MB-031 | HE-006 | SG-005 | SM-025 |
+
+New events:
+
+| HE-ID | Operational Situation | Malfunction | Hazardous Event | S | E | C | ASIL |
+|-------|----------------------|-------------|-----------------|---|---|---|------|
+| HE-021 | OS-4: Braking | Accelerator pressed or its input stuck while the driver brakes (MB-001, or both pedals pressed) | Drive torque stays while the driver brakes: longer stopping distance, collision | S3 | E3 | C2 | **B** |
+| HE-022 | OS-3: Turning at low speed | Safe-state reaction moves the steering to centre while the vehicle turns | The vehicle leaves its path: collision with kerb, person or other vehicle | S3 | E2 | C3 | **B** |
+
+HE-021 traces to SG-004 (SM-027). HE-022 traces to SG-003 (SM-026). Full lock at speed that the driver asks for is not a malfunction; it is limited by speed and state (TSR-056, TSR-057).
+
+**Changed 2026-12-26 (XP-51)**: the driver input path was not analysed. Ratings accepted as proposals (SD-29, D8), subject to the dependent failure analysis. Review of the new text by the safety owner is open.
 
 ## 7. S/E/C Rating Justifications
 
@@ -488,6 +514,18 @@ The following events extend the analysis to cover additional operational situati
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** The S/E/C justifications for HE-016 through HE-020 maintain the same quality and depth as the primary events. HE-017 (unintended vehicle motion from rest) correctly identifies the pedestrian risk scenario and the driver's likely unpreparedness when stationary, justifying S3/E4/C3 = ASIL D. HE-019 (motor enable stuck) provides a clear explanation of why the BTS7960 enable pin fault creates a scenario where the motor "fights the brakes," which is distinct from simple unintended acceleration. HE-020 (babbling node) correctly notes that the SC can detect abnormal CAN bus activity, which links to SM-019 in the FSC.
 <!-- HITL-LOCK END:COMMENT-BLOCK-HARA-HE6 -->
 
+### 7.21 HE-021: Drive Torque Stays While the Driver Brakes (XP-51)
+
+- **S3**: the longer stopping distance can end in a collision with a person or vehicle.
+- **E3**: braking is frequent, both inputs active at once is not.
+- **C2**: the driver can press the brake harder or release the accelerator.
+
+### 7.22 HE-022: Safe-State Reaction Centres the Steering in a Turn (XP-51)
+
+- **S3**: leaving the path in a turn can cause severe injury.
+- **E2**: a safe state during a turn is rare.
+- **C3**: the driver input is ignored in SAFE_STOP, so the driver cannot correct.
+
 ## 8. ASIL Determination Matrix
 
 The following matrix is the ISO 26262-3 Table 4 ASIL determination table, used to assign ASIL based on the combination of Severity (S), Exposure (E), and Controllability (C).
@@ -551,10 +589,10 @@ The following matrix is the ISO 26262-3 Table 4 ASIL determination table, used t
 |------|-------|--------|
 | **D** | 4 | HE-001, HE-004, HE-005, HE-017 |
 | **C** | 6 | HE-003, HE-009, HE-011, HE-014, HE-016, HE-019 |
-| **B** | 4 | HE-002, HE-012, HE-013, HE-020 |
+| **B** | 6 | HE-002, HE-012, HE-013, HE-020, HE-021, HE-022 |
 | **A** | 4 | HE-006, HE-007, HE-010, HE-018 |
 | **QM** | 2 | HE-008, HE-015 |
-| **Total** | **20** | |
+| **Total** | **22** | |
 
 ### 9.2 Highest ASIL per Function
 
@@ -588,6 +626,8 @@ The following safety goals are derived from the HARA results. Full safety goal s
 | SG-012 | The system shall prevent unintended motor direction reversal during driving | C | HE-014 |
 | SG-013 | The system shall ensure motor enable can always be deactivated by the control system | C | HE-019 |
 
+**Note on the two goal numberings (finding F9, 2026-12-26)**: the table above is a preview with SG-001 to SG-013. The Safety Goals document groups the events into SG-001 to SG-008, with other numbers. All requirements, mechanisms and the events HE-021 and HE-022 use the numbers of `safety-goals.md`.
+
 <!-- HITL-LOCK START:COMMENT-BLOCK-HARA-HE8 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** The HARA summary correctly counts 4 ASIL D, 6 ASIL C, 4 ASIL B, 4 ASIL A, and 2 QM hazardous events across the 20 total. The highest ASIL per function table is accurate and consistent with the hazardous event assignments. However, there is a significant discrepancy between the safety goals preview in Section 9.3 (13 safety goals, SG-001 through SG-013) and the Safety Goals document (SG) which defines only 8 safety goals (SG-001 through SG-008) by grouping related hazardous events. This discrepancy should be resolved -- either the HARA preview should be updated to reflect the final 8 SG grouping, or the SG document should be updated to include all 13. The current state creates confusion about the intended number of safety goals. Additionally, SG-004 in the preview ("prevent unintended vehicle motion from stationary state") maps to HE-017, but in the SG document SG-004 is "prevent unintended loss of braking" (from HE-005), and HE-017 is not explicitly mapped.
 <!-- HITL-LOCK END:COMMENT-BLOCK-HARA-HE8 -->
@@ -599,8 +639,8 @@ The following safety goals are derived from the HARA results. Full safety goal s
 | Function | Malfunctions | Hazardous Events |
 |----------|-------------|-----------------|
 | F-DBW | MB-001 to MB-010 | HE-001, HE-002, HE-007, HE-008, HE-014, HE-015, HE-016, HE-017, HE-018, HE-019 |
-| F-STR | MB-011 to MB-013 | HE-003, HE-004 |
-| F-BRK | MB-014 to MB-016 | HE-005, HE-006 |
+| F-STR | MB-011 to MB-013, MB-028, MB-029 | HE-003, HE-004, HE-022 |
+| F-BRK | MB-014 to MB-016, MB-030, MB-031 | HE-005, HE-006, HE-021 |
 | F-DIST | MB-017 to MB-019 | HE-009, HE-010 |
 | F-SAF | MB-020 to MB-022, MB-026 | HE-012, HE-013 |
 | CAN Bus | MB-023 to MB-025 | HE-011, HE-020 |

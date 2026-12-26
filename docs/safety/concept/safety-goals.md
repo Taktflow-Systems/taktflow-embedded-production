@@ -145,6 +145,10 @@ The following hazardous events were identified in the HARA. They are grouped int
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** SG-003 correctly inherits ASIL D from HE-004 (loss of steering during turning). The grouping of HE-003 and HE-004 is logical since both relate to steering control integrity. The updated safe state (SS-MOTOR-OFF, changed from SS-STEER-CENTER in v1.1) is the correct decision for this platform -- without mechanical fallback steering, degraded-speed operation is not viable. The rationale explicitly documents why SAFE_STOP is chosen over degraded operation, which is excellent engineering judgment. The 100 ms FTTI accounts for servo mechanical response time, which is physically grounded.
 <!-- HITL-LOCK END:COMMENT-BLOCK-SG4 -->
 
+**Driver input (XP-51)**: HE-022 (a safe-state reaction centres the steering in a turn, ASIL B) also traces to SG-003. The driver input causes MB-028 and MB-029 lead to HE-003 and HE-004.
+
+**Changed 2026-12-26 (XP-51, D3)**: with a healthy steering path the steering servo is not disabled in SAFE_STOP and SHUTDOWN. The CVC ignores the driver, holds the last angle while the vehicle moves (30 rpm or more, or speed unknown) and goes to the centre at standstill. A steering fault found by the FZC keeps the FZC reaction of SS-MOTOR-OFF for Steering Fault. With the relay open the servo has no power. Review of the new text by the safety owner is open.
+
 #### SG-004: Prevent Unintended Loss of Braking
 
 - **Safety Goal**: The system shall prevent unintended loss of braking capability during braking operations.
@@ -159,6 +163,10 @@ The following hazardous events were identified in the HARA. They are grouped int
 <!-- HITL-LOCK START:COMMENT-BLOCK-SG5 -->
 **HITL Review (An Dao) — Reviewed: 2026-02-27:** SG-004 addresses the critical loss-of-braking scenario at ASIL D. The safe state (SS-MOTOR-OFF) is a fail-safe approach: removing drive torque as the primary mitigation when the brake actuator fails. This is the correct strategy for a single-actuator brake system with no mechanical fallback. The 50 ms FTTI is tight but justified by the immediate danger of continued driving without braking. One consideration: the safe state description says "Motor torque = 0 (fail-safe), H-bridge disabled" but does not mention brake application -- since the brake servo has failed (that is the triggering fault), the safe state cannot include brake application. This should be explicitly noted in the safe state description to avoid confusion with SS-MOTOR-OFF for SG-001 which does include brake application.
 <!-- HITL-LOCK END:COMMENT-BLOCK-SG5 -->
+
+**Driver input (XP-51)**: HE-021 (drive torque stays while the driver brakes, ASIL B) also traces to SG-004. MB-030 leads to HE-005.
+
+**Changed 2026-12-26 (XP-51)**: the driver is now a source of the brake demand. Review of the new text by the safety owner is open.
 
 #### SG-005: Prevent Unintended Braking
 
@@ -235,6 +243,8 @@ The following hazardous events were identified in the HARA. They are grouped int
 4. FZC commands brake servo to maximum braking position.
 5. CVC transitions to SAFE_STOP mode, OLED displays fault indicator.
 6. Dem stores associated DTC with freeze-frame data.
+
+**Changed 2026-12-26 (XP-51, D3)**: "steering servo disabled" applies to a steering fault of the FZC only. Otherwise the CVC holds the last steering angle while the vehicle moves and centres it at standstill. Review of the new text by the safety owner is open.
 
 **Exit conditions:**
 - Operator cycles ignition (power off, then power on).
@@ -460,6 +470,8 @@ This section provides the complete bidirectional traceability between hazardous 
 | HE-013 | E-stop not functional | ASIL B | SG-008 | ASIL C | Grouped. SG inherits ASIL C from HE-011 / HE-014. |
 | HE-014 | Unintended motor reversal | ASIL C | SG-008 | ASIL C | Grouped. Co-dominant ASIL C event. |
 | HE-015 | Battery overvoltage/undervoltage | QM | SG-006 | ASIL A | Grouped with HE-007 and HE-008. SG inherits ASIL A from HE-007. |
+| HE-021 | Drive torque stays while the driver brakes | ASIL B | SG-004 | ASIL D | Driver input (XP-51, 2026-12-26, review open). |
+| HE-022 | Safe-state reaction centres the steering in a turn | ASIL B | SG-003 | ASIL D | Driver input (XP-51, 2026-12-26, review open). |
 
 ### 8.2 Safety Goal to Safe State Mapping
 
